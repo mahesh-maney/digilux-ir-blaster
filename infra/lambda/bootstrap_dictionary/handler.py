@@ -16,11 +16,16 @@ Runs once per deploy as a custom resource. It is a *migration*, not a dump:
   - An AUDIT record is written for every migration.
 
 Rollback (`RequestType=Delete`) removes nothing: the dictionary is retained data.
+
+Response contract: this function runs behind the CDK `cr.Provider` framework,
+which reports to CloudFormation itself. The handler therefore never contacts
+`ResponseURL`. It returns `{PhysicalResourceId, Data}` on success and RAISES on
+failure; the framework turns the exception into a FAILED response. Sending a
+response here as well would race the framework's own SUCCESS and could hide a
+refused migration.
 """
-import json
 import os
 import time
-import urllib.request
 
 import boto3
 from botocore.exceptions import ClientError
@@ -35,11 +40,18 @@ _ddb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-s
 # never touches the live dictionary. Falls back to the live table (same keys,
 # disjoint staged_version attribute) when no staging table is provisioned.
 STAGING_TABLE = os.environ.get("STAGING_TABLE", "")
+# Stable across versions: an Update must not change the physical id, or
+# CloudFormation would issue a Delete for the "old" resource.
+PHYSICAL_ID = "ir-button-dictionary"
+
+
+class MigrationError(Exception):
+    """A refused or failed migration. Raised so the provider reports FAILED."""
 
 
 def handler(event, context):
     if event.get("RequestType") == "Delete":
-        return _send(event, "SUCCESS", {"deleted": False})
+        return _result(event, {"deleted": False})
 
     props = event.get("ResourceProperties") or {}
     target_version = int(props.get("DictionaryVersion", 1))
@@ -49,15 +61,15 @@ def handler(event, context):
     try:
         validate_definition()
     except ValueError as exc:
-        return _send(event, "FAILED", {"error": f"invalid definition: {exc}"})
+        raise MigrationError(f"invalid definition: {exc}") from exc
 
     records = seed_records(target_version)
     table = _ddb.Table(BUTTONS_TABLE)
 
     current = _current_version(table)
     if current is not None and target_version < current:
-        return _send(event, "FAILED", {
-            "error": f"refusing downgrade from version {current} to {target_version}"})
+        raise MigrationError(
+            f"refusing downgrade from version {current} to {target_version}")
 
     existing = _all_existing(table)
 
@@ -67,10 +79,10 @@ def handler(event, context):
     for record in records:
         bound = by_id.get(record["operation_id"])
         if bound is not None and bound != record["button_id"]:
-            return _send(event, "FAILED", {
-                "error": (f"operation_id {record['operation_id']} is bound to {bound}; "
-                          f"definition attempts to bind it to {record['button_id']}. "
-                          f"Permanent IDs are never rebound.")})
+            raise MigrationError(
+                f"operation_id {record['operation_id']} is bound to {bound}; "
+                f"definition attempts to bind it to {record['button_id']}. "
+                f"Permanent IDs are never rebound.")
 
     # ── #3: version-staged migration ───────────────────────────────────────
     # Every change is written under a `staged` marker keyed by the target
@@ -105,8 +117,7 @@ def handler(event, context):
     for record in staged:
         op = int(record["operation_id"])
         if op in by_id and by_id[op] != record["button_id"]:
-            return _send(event, "FAILED", {
-                "error": f"staged definition binds operation_id {op} twice"})
+            raise MigrationError(f"staged definition binds operation_id {op} twice")
         by_id[op] = record["button_id"]
 
     # Promote: apply staged rows to live. Promoted rows are marked with the
@@ -133,8 +144,7 @@ def handler(event, context):
                 unchanged += 1
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                return _send(event, "FAILED",
-                             {"error": f"promotion failed at {button_id}: {exc}"})
+                raise MigrationError(f"promotion failed at {button_id}: {exc}") from exc
             failed += 1
 
     deactivated = 0
@@ -155,7 +165,7 @@ def handler(event, context):
     _record_control(table, target_version, current)
     _audit(event, target_version, inserted, reactivated, deactivated, unchanged)
 
-    return _send(event, "SUCCESS", {
+    return _result(event, {
         "dictionary_version": target_version,
         "previous_version": current,
         "inserted": inserted,
@@ -229,20 +239,14 @@ def _audit(event, version, inserted, reactivated, deactivated, unchanged) -> Non
         pass
 
 
-def _send(event, status, data):
-    body = json.dumps({
-        "Status": status,
-        "Reason": data.get("error", "dictionary migration complete")[:1000],
-        "PhysicalResourceId": event.get("PhysicalResourceId")
-        or f"ir-button-dictionary-v{data.get('dictionary_version', 0)}",
-        "StackId": event["StackId"],
-        "RequestId": event["RequestId"],
-        "LogicalResourceId": event["LogicalResourceId"],
-        "Data": data,
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        event["ResponseURL"], data=body, method="PUT",
-        headers={"Content-Type": "", "Content-Length": str(len(body))},
-    )
-    urllib.request.urlopen(req, timeout=30)
-    return data
+def _result(event, data: dict) -> dict:
+    """Shape a success for the provider framework.
+
+    CloudFormation `Data` values are surfaced through Fn::GetAtt as strings,
+    so every value is stringified (and None becomes "") to keep the response
+    valid regardless of what the migration counted.
+    """
+    return {
+        "PhysicalResourceId": event.get("PhysicalResourceId") or PHYSICAL_ID,
+        "Data": {k: "" if v is None else str(v) for k, v in data.items()},
+    }

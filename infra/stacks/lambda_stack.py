@@ -248,12 +248,10 @@ class LambdaStack(Stack):
             timeout = timeout or overrides.get("timeout", 15)
             memory = memory or overrides.get("memory", 256)
 
-            # Rate limiting is meaningful on the write path only. A read route
-            # served 1:1 from DynamoDB does not need an extra DynamoDB write
-            # before every read — the gateway throttle covers that traffic.
-            # Defaults: on for the learn function, off everywhere else.
-            # #9: every API Lambda is rate-limited by default; the config list
-            # decides which, and a function can opt out explicitly.
+            # #9: every API Lambda (learn, catalog, codes) is rate-limited by
+            # default; non-API functions are not. The per-function
+            # `lambdaSettings.<fn>.rateLimitEnabled` is the only switch — there
+            # is deliberately no global default in config.
             rate_limit_enabled = overrides.get(
                 "rateLimitEnabled",
                 name.lower() in ("learn", "catalog", "codes"),

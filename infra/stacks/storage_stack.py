@@ -111,8 +111,8 @@ class StorageStack(Stack):
             removal_policy=RemovalPolicy.RETAIN,
         )
 
-        # Rate limiter counters. TTL is required, not optional: without it the
-        # table grows unbounded with one item per identity per window.
+        # Idempotency-Key records (claim -> outcome). TTL bounds retention to
+        # the replay window; without it the table grows by one item per request.
         self.idempotency = dynamodb.Table(
             self,
             "IrIdempotency",
@@ -126,6 +126,8 @@ class StorageStack(Stack):
             removal_policy=RemovalPolicy.RETAIN,
         )
 
+        # Rate limiter buckets. TTL is required, not optional: without it the
+        # table grows unbounded with one item per identity per window.
         self.rate_limit = dynamodb.Table(
             self,
             "IrRateLimit",

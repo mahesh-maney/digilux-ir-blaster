@@ -339,12 +339,13 @@ second row. Retries now increment `occurrences` instead.
 | INF-11 | No rollback strategy | Every function publishes an immutable version behind alias `live`. Rollback = repoint the alias. |
 | INF-12 | Monitoring incomplete | Errors, throttles, p99 duration and stream iterator age, all routed to the alert topic. 20 alarms total. |
 
-### Rate limiting is write-path only
+### Rate limiting is per function
 
-`RATE_LIMIT_ENABLED` is set **per function**, not globally: `true` for `learn`,
-`false` for `catalog` and `codes`. A read route served 1:1 from DynamoDB does
-not need an extra DynamoDB write before every read; the gateway throttle covers
-that traffic. Override per function under `lambdaSettings`:
+`RATE_LIMIT_ENABLED` is set **per function**, not globally: `true` for every
+API Lambda (`learn`, `catalog`, `codes`, requirement #9), off for the stream
+notifier and the dictionary bootstrap. This costs one limiter write per read
+request — an accepted trade-off. There is no top-level `rateLimitEnabled`;
+`lambdaSettings` is the only source. Opt a function out explicitly:
 
 ```json
 "catalog": { "rateLimitEnabled": false }
