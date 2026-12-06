@@ -41,6 +41,9 @@ def enabled(name: str, default: bool = False) -> bool:
 RATE_LIMIT_ENABLED = enabled("RATE_LIMIT_ENABLED", True)
 RATE_LIMIT_TABLE = os.environ.get("RATE_LIMIT_TABLE", "")
 RATE_LIMIT_AGGREGATE = int(os.environ.get("RATE_LIMIT_AGGREGATE", "0"))
+RATE_LIMIT_TTL_SECONDS = int(os.environ.get("RATE_LIMIT_TTL_SECONDS", "3600"))
+# #10: fail-closed is the safe default when writes are involved.
+RATE_LIMIT_FAIL_CLOSED = enabled("RATE_LIMIT_FAIL_CLOSED", True)
 
 # Audit trail
 AUDIT_ENABLED = enabled("AUDIT_ENABLED", True)

@@ -32,7 +32,10 @@ def _dispatch(request):
 
     # Normalise before hashing so equivalent requests are one identity (LRN-13).
     canonical_code = ir_code.validate(fields["button_code"])
-    op_id = _operation_id(button_id)
+    # #5: operation_id comes from the authoritative table, not the seed module.
+    from ir_shared import dictionary
+
+    op_id = dictionary.resolve(button_id, fields["device_type"])["operation_id"]
 
     fingerprint = repository.request_hash(
         fields["manufacturer"], fields["device_type"], fields["model_number"],
@@ -46,6 +49,13 @@ def _dispatch(request):
     # receive a response is re-established.
     if config.VERIFY_CONTROLLER:
         registry.verify(request.controller_id)
+        # #1 (round 4): identity provisioning must include an encryption key.
+        # Accepting a learn from a controller we cannot encrypt a response for
+        # would record codes the device can never receive.
+        if config.encryption_enabled():
+            from ir_shared import crypto
+
+            crypto.assert_provisioned(request.controller_id)
 
     if claimed["state"] == "REPLAY":
         outcome = claimed["outcome"]
@@ -74,12 +84,10 @@ def _dispatch(request):
         "operation_id": op_id,
     }
 
-    # #3: the insert outcome is known before the write (it is an INSERT or it is
-    # not), so the completion record can be written in the same transaction.
-    pending_outcome = {"status": 201, "code": "IR_CODE_INSERTED",
-                       "data": {**base, "action": "INSERTED"}, "target": target}
-    completion = idempotency.completion_item(
-        request.actor, ROUTE, idem_key, pending_outcome)
+    # #2: the repository owns completion composition because only it knows the
+    # outcome (INSERT / UPDATE / CONFLICT). Every outcome is written in the same
+    # transaction as its business effect.
+    idem_ctx = {"principal": request.actor, "route": ROUTE, "key": idem_key}
 
     try:
         result = repository.upsert_code(
@@ -91,7 +99,7 @@ def _dispatch(request):
             button_id=button_id,
             button_code=canonical_code,
             operation_id=op_id,
-            completion_item=completion,
+            idem=idem_ctx,
         )
     except errors.AppError:
         # A rejected request is not a completed business mutation; release the
@@ -132,15 +140,6 @@ def _dispatch(request):
                               "target": target})
 
     return (data, code, "IR code accepted", status)
-
-
-def _operation_id(button_id: str) -> int:
-    from ir_shared.button_dictionary import operation_id
-
-    op_id = operation_id(button_id)
-    if op_id is None:
-        raise errors.AppError("INVALID_BUTTON_ID", f"Unknown button_id: {button_id}")
-    return op_id
 
 
 handler = middleware.handle(_dispatch, permission="learn", route_class=ROUTE,

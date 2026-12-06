@@ -42,6 +42,7 @@ except ImportError:  # pragma: no cover - reported by require_available()
 
 ENC = "A256GCM"
 ALG = "dir"
+# #12: the maximum propagation delay for a key rotation or revocation.
 KEY_CACHE_SECONDS = int(os.environ.get("ENCRYPTION_KEY_CACHE_SECONDS", "300"))
 MAX_CACHE_ENTRIES = 512
 
@@ -50,6 +51,20 @@ _secrets = boto3.client(
 )
 # kid -> (loaded_at, key bytes)
 _cache: dict[str, tuple[float, bytes]] = {}
+
+
+def assert_provisioned(controller_id: str) -> None:
+    """#1: fail early if this identity has no encryption key provisioned.
+
+    Checked at request admission, not at response time, so a misprovisioned
+    controller is rejected before any state change.
+    """
+    payload = _secret_payload()
+    kid = _resolve_kid(controller_id, payload)   # raises if unprovisioned
+    key = _key_from(payload, kid)
+    if len(key) != 32:
+        raise errors.AppError("CONFIGURATION_ERROR", "Encryption key must be 32 bytes")
+    _cache[kid] = (time.time(), key)
 
 
 def require_available() -> None:

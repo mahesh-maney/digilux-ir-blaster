@@ -74,6 +74,23 @@ receive a `Request` and return `(data, code, message, status)`, or raise
 | 16 | Response size includes envelope and encryption expansion (~1.4×) before the limit check. |
 | 17 | A `Decimal`-aware JSON encoder is used for every response body. |
 
+### Round 4 remediation (final outstanding list)
+
+| # | Fix |
+|---|---|
+| 1 | `crypto.assert_provisioned()` runs at request admission, so a controller without a key is rejected before any state change. |
+| 2 | Idempotency completion is composed **per outcome** inside the repository. INSERT, UPDATE and CONFLICT each write it in their own transaction — verified against moto: three calls, three stored outcomes (201/200/409). |
+| 3 | Response size uses the same Decimal-safe encoder as the response path; a `Decimal` payload no longer raises or mis-measures. |
+| 4 | Alert dedup claims the marker **before** publishing (atomic conditional put). Delivery is documented at-least-once, biased to losing one alert over duplicating pages. |
+| 5 | Runtime validation reads the dictionary **table only**. The Python module is imported nowhere except the bootstrap seeder. |
+| 6 | Suppressed alerts publish one bounded digest listing the affected conflict ids; the rate cap still never drops a conflict record. |
+| 8 | IR validation rejects zero/negative frequency, non-integer RAW samples, empty arrays, >2s samples, and honours hz vs khz. |
+| 9 | Rate limiting is on for catalog, codes and learn, configurable per function, with an aggregate cap. |
+| 10 | **Token bucket** replaces the fixed window: `capacity = burst`, `refill = limit/s`. Verified: burst of 3 honoured, one token refilled after 1s. Fail-closed defaults to true. |
+| 11 | Encrypted size is computed exactly (JWE header + iv + ciphertext+tag, base64url, four dots), not estimated at 1.4×. |
+| 12 | `invalidate_key_cache(controller_id)` supports targeted eviction; propagation bound is `ENCRYPTION_KEY_CACHE_SECONDS` (default 300s, documented). |
+| 13 | Migration writes the control row last, so an interrupted run re-applies idempotently rather than appearing complete. |
+
 ### COM-01 note
 
 Encryption is implemented (RFC 7516, `alg=dir`, `enc=A256GCM`, fresh 96-bit

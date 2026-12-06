@@ -153,20 +153,11 @@ def validate_idempotency_key(value) -> str:
 
 def validate_button_for_device(button_id: str, device_type: str) -> None:
     """LRN-12: a button must be applicable to the declared device type."""
-    from .button_dictionary import BUTTONS
+    # #5: no static dictionary at runtime. Validation is delegated to the
+    # authoritative table-backed lookup.
+    from . import dictionary
 
-    entry = BUTTONS.get(button_id)
-    if not entry:
-        raise errors.AppError("INVALID_BUTTON_ID", f"Unknown button_id: {button_id}")
-    category = entry[2]
-    declared = (device_type or "").strip()
-    if declared and not device_types.applicable(category, declared):
-        raise errors.AppError(
-            "INVALID_BUTTON_ID",
-            f"{button_id} is not applicable to device type {declared}",
-            details={"button_id": button_id, "category": category,
-                     "device_type": declared},
-        )
+    dictionary.resolve(button_id, device_type)
 
 
 def canonical_device_type(device_type: str) -> str:

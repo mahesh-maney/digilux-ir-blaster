@@ -237,11 +237,17 @@ def upsert_code_with_completion(controller_id: str, request_id: str,
 def upsert_code(controller_id: str, request_id: str, manufacturer: str,
                 device_type: str, model_number: str, button_id: str,
                 button_code, operation_id: int,
-                completion_item: dict | None = None) -> dict:
-    """Atomic conditional upsert. Returns action INSERTED|UPDATED|CONFLICT.
+                idem: dict | None = None) -> dict:
+    """Conditional upsert with atomic idempotency completion (#2).
 
-    The code item and its catalog markers are written in one transaction
-    (CAT-01), so a model can never exist as a code without being discoverable.
+    All three outcomes — INSERT, UPDATE, CONFLICT — write the idempotency
+    completion record in the SAME transaction as the business effect, so a
+    crash between the mutation and "request completed" is impossible and a
+    retry cannot mutate twice.
+
+    `idem` carries {"principal", "route", "key", "ttl"} and is owned by the
+    caller; the repository composes the completion item per outcome because
+    only here is the outcome known.
     """
     ck = catalog_key(manufacturer, device_type, model_number)
     sk = item_sk(button_id)
@@ -257,9 +263,6 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "operation_id": operation_id,
         "code_hash": incoming,
         "raw_signature": raw_signature(button_code),
-        # REP-07: store the structured object, not its JSON text. The hash above
-        # is computed from a canonical serialisation, so hash stability does not
-        # depend on the storage representation.
         "button_code": button_code if isinstance(button_code, dict) else {
             "format": "LEGACY", "data": str(button_code)},
         "first_learned_by": controller_id,
@@ -270,79 +273,57 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "last_request_id": request_id,
     })
 
-    written = _write_code_and_catalog(
-        manufacturer, device_type, model_number, sk, values,
-        "attribute_not_exists(catalog_key)",
-        {},
-        completion_item=completion_item,
+    # ── Path 1: INSERT ────────────────────────────────────────────────────
+    written = _transact_code_write(
+        manufacturer, device_type, model_number, sk,
+        put_item=values, update=None, condition="attribute_not_exists(catalog_key)",
+        outcome=("INSERTED", 201, "IR_CODE_INSERTED"),
+        idem=idem, base=values,
     )
     if written is not None:
         return {"action": "INSERTED", "operation_id": operation_id,
-                "catalog_maintained": True,
-                "completion_recorded": bool(written.get("_completion"))}
+                "catalog_maintained": True, "completion_recorded": idem is not None}
 
-    # REP-02: a cancelled transaction is ambiguous — the code item may simply
-    # already exist, or a concurrent writer may have collided. Resolve it with a
-    # consistent read instead of assuming "already exists", which would report
-    # a spurious conflict for a code that was never written.
     existing = codes_table().get_item(
         Key={"catalog_key": ck, "sk": sk}, ConsistentRead=True
     ).get("Item")
     if existing is None:
-        # The code does not exist, so the transaction died for a transient
-        # reason. Retry once, then fail loudly rather than misreport.
-        written = _write_code_and_catalog(
-            manufacturer, device_type, model_number, sk, values,
-            "attribute_not_exists(catalog_key)", {},
-        )
-        if written is not None:
-            return {"action": "INSERTED", "operation_id": operation_id,
-                    "catalog_maintained": True}
         raise ClientError(
             {"Error": {"Code": "TransactionConflictException",
                        "Message": "concurrent write to the code item"}},
             "TransactWriteItems",
         )
 
-    # #11: capture jitter means a RAW code that is functionally identical can
-    # hash differently. Check equivalence BEFORE declaring a conflict; an
-    # equivalent code is a metadata update, not a RED ALERT.
     if not codes_equivalent(existing, button_code):
+        # ── Path 3: CONFLICT ──────────────────────────────────────────────
         return _record_conflict(ck, sk, controller_id, request_id, incoming,
                                 manufacturer, device_type, model_number,
-                                button_id, operation_id, button_code)
+                                button_id, operation_id, button_code, idem=idem)
 
-    # The item already exists. Same code -> metadata/counter update; different
-    # code -> conflict. Both paths are conditional, so a concurrent writer
-    # cannot slip between the transaction and this update.
-    try:
-        resp = codes_table().update_item(
-            Key={"catalog_key": ck, "sk": sk},
-            UpdateExpression=_UPDATE_EXPR,
-            # The condition still guards against a concurrent differing write:
-            # equivalence was evaluated against this same consistent read, so
-            # either the hash still matches or it was changed underneath us.
-            ConditionExpression="code_hash = :h OR raw_signature = :sig",
-            ExpressionAttributeNames={"#m": "manufacturer"},
-            ExpressionAttributeValues={
-                ":m": manufacturer, ":dt": canonical_device_type(device_type),
-                ":b": normalize(manufacturer), ":mn": model_number,
-                ":bid": button_id, ":oid": operation_id, ":h": incoming,
-                ":c": controller_id, ":t": now, ":zero": 0, ":one": 1,
-                ":rid": request_id,
-                ":sig": raw_signature(button_code) or "__none__",
-            },
-            ReturnValues="UPDATED_NEW",
-        )
-    except ClientError as exc:
-        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return _record_conflict(ck, sk, controller_id, request_id, incoming,
-                                    manufacturer, device_type, model_number,
-                                    button_id, operation_id, button_code)
-        raise
+    # ── Path 2: UPDATE ────────────────────────────────────────────────────
+    update_expr = {
+        "UpdateExpression": _UPDATE_EXPR,
+        "ConditionExpression": "code_hash = :h OR raw_signature = :sig",
+        "ExpressionAttributeNames": {"#m": "manufacturer"},
+        "ExpressionAttributeValues": {
+            ":m": manufacturer, ":dt": canonical_device_type(device_type),
+            ":b": normalize(manufacturer), ":mn": model_number,
+            ":bid": button_id, ":oid": operation_id, ":h": incoming,
+            ":c": controller_id, ":t": now, ":zero": 0, ":one": 1,
+            ":rid": request_id, ":sig": raw_signature(button_code) or "__none__",
+        },
+    }
+    updated = _transact_code_write(
+        manufacturer, device_type, model_number, sk,
+        put_item=None, update=update_expr, condition=None,
+        outcome=("UPDATED", 200, "IR_CODE_UPDATED"),
+        idem=idem, base={**values, "submission_count": 0},
+    )
+    if updated is None:
+        return _record_conflict(ck, sk, controller_id, request_id, incoming,
+                                manufacturer, device_type, model_number,
+                                button_id, operation_id, button_code, idem=idem)
 
-    # A repaired gap: if markers are somehow missing for an existing code,
-    # this is the cheap place to restore them (idempotent, best effort).
     try:
         _ensure_catalog(manufacturer, device_type, model_number)
     except ClientError as exc:
@@ -352,43 +333,70 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         metrics.emit("CatalogMarkerFailure", 1, Route="learn")
 
     return {"action": "UPDATED", "operation_id": operation_id,
-            "catalog_maintained": bool(resp)}
+            "catalog_maintained": True, "completion_recorded": idem is not None}
 
 
-def classify_transaction(items_written: int, condition_failed: bool) -> str:
-    """REP-11: the insert/update decision, isolated so it can be unit-tested
-    without DynamoDB. The transaction tells us directly whether the code item
-    was written; no reliance on UPDATED_NEW attribute presence.
-    """
-    if items_written and not condition_failed:
-        return "INSERTED"
-    return "UPDATED"
+def _transact_code_write(manufacturer, device_type, model_number, sk, *,
+                         put_item, update, condition, outcome, idem, base):
+    """One transaction containing the business effect and, when supplied, the
+    idempotency completion record for `outcome`."""
+    ck = catalog_key(manufacturer, device_type, model_number)
+    key = {"catalog_key": ck, "sk": sk}
+    items = []
 
+    if put_item is not None:
+        items.append({"Put": {"TableName": CODES_TABLE,
+                              "Item": {**key, **put_item},
+                              "ConditionExpression": condition}})
+        for marker_key, marker_item in _catalog_markers(
+                manufacturer, device_type, model_number):
+            items.append({"Put": {"TableName": CODES_TABLE,
+                                  "Item": {**marker_key, **marker_item}}})
+    else:
+        items.append({"Update": {"TableName": CODES_TABLE, "Key": key, **update}})
 
-# #10: markers are written once and never removed by this code path, so once a
-# triple is known complete it stays complete for the life of the container.
-# This turns three consistent reads per learn into an in-process lookup.
-_COMPLETE: set[tuple[str, str, str]] = set()
-_COMPLETE_LIMIT = 10_000
+    if idem:
+        from . import idempotency
 
+        action, status, code = outcome
+        items.append({"Put": {
+            "TableName": os.environ.get("IDEMPOTENCY_TABLE", ""),
+            "Item": idempotency.completion_item(
+                idem["principal"], idem["route"], idem["key"],
+                {"status": status, "code": code,
+                 "data": {**_public_base(base, manufacturer, device_type,
+                                         model_number, sk),
+                          "action": action},
+                 "target": _target(base)}),
+        }})
 
-def _markers_present(manufacturer: str, device_type: str, model_number: str) -> bool:
-    """Cheap existence check for the three markers (strongly consistent)."""
-    triple = (normalize(manufacturer), canonical_device_type(device_type),
-              normalize(model_number))
-    if triple in _COMPLETE:
-        return True
-
-    table = codes_table()
-    for key, _ in _catalog_markers(manufacturer, device_type, model_number):
-        item = table.get_item(Key=key, ConsistentRead=True).get("Item")
-        if item is None:
-            return False
-
-    if len(_COMPLETE) > _COMPLETE_LIMIT:
-        _COMPLETE.clear()
-    _COMPLETE.add(triple)
+    try:
+        _ddb.meta.client.transact_write_items(
+            TransactItems=items, ReturnConsumedCapacity="NONE")
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] in (
+                "TransactionCanceledException", "ConditionalCheckFailedException",
+                "TransactionConflictException"):
+            return None
+        raise
     return True
+
+
+def _public_base(base, manufacturer, device_type, model_number, sk):
+    return {
+        "manufacturer": base.get("manufacturer", manufacturer),
+        "device_type": base.get("device_type", canonical_device_type(device_type)),
+        "model_number": base.get("model_number", model_number),
+        "button_id": base.get("button_id", ""),
+        "operation_id": base.get("operation_id", 0),
+    }
+
+
+def _target(base) -> str:
+    return "/".join((normalize(base.get("manufacturer", "")),
+                     normalize(base.get("device_type", "")),
+                     normalize(base.get("model_number", "")),
+                     normalize(base.get("button_id", ""))))
 
 
 def _catalog_markers(manufacturer: str, device_type: str, model_number: str):
@@ -419,96 +427,9 @@ def _ensure_catalog(manufacturer: str, device_type: str, model_number: str) -> N
         table.put_item(Item={**key, **item})
 
 
-def _write_code_and_catalog(manufacturer: str, device_type: str, model_number: str,
-                            sk: str, values: dict, condition: str,
-                            names: dict, completion_item: dict | None = None) -> dict | None:
-    """CAT-01: commit the code item and its discovery markers atomically.
-
-    A successful code write whose markers fail would leave the model invisible
-    to discovery while the code exists — the failure mode CAT-01 names. Using
-    TransactWriteItems makes both-or-neither: a marker condition failure rolls
-    the code write back, and vice versa.
-
-    Returns None on a condition failure (caller decides conflict vs repair),
-    or the code item as written on success.
-    """
-    ck = catalog_key(manufacturer, device_type, model_number)
-    code_key = {"catalog_key": ck, "sk": sk}
-
-    # R3-14: only transact when marker repair is actually needed. On a typical
-    # learn the brand/device/model markers already exist, so the transaction is
-    # pure overhead — 4 write units to write 1 item. Check first, and fall back
-    # to a plain conditional put when everything is already in place.
-    if _markers_present(manufacturer, device_type, model_number):
-        # The fast path cannot include the idempotency record: DynamoDB cannot
-        # span two tables in one write, and promoting every learn to a
-        # 2-table transaction is the cost this optimisation exists to avoid.
-        if completion_item is not None:
-            _ddb.meta.client.transact_write_items(TransactItems=[
-                {"Put": {"TableName": CODES_TABLE,
-                         "Item": {**code_key, **values},
-                         "ConditionExpression": condition}},
-                {"Put": {"TableName": os.environ.get("IDEMPOTENCY_TABLE", ""),
-                         "Item": completion_item}},
-            ])
-            return {**code_key, **values, "_completion": True}
-        try:
-            codes_table().put_item(
-                Item={**code_key, **values},
-                ConditionExpression=condition,
-            )
-            return {**code_key, **values}
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                return None
-            raise
-
-    code_put = {
-        "Put": {
-            "TableName": CODES_TABLE,
-            "Item": {**code_key, **values},
-            "ConditionExpression": condition,
-        }
-    }
-    # REP-01: markers are unconditional. A conditional marker write inside a
-    # transaction cancels the WHOLE transaction when the marker already exists
-    # (any second model of the same brand), which would reject a brand-new code
-    # as a conflict. Unconditional put is idempotent by construction: the item
-    # content is derived from the same identifiers on every write.
-    marker_puts = [
-        {"Put": {"TableName": CODES_TABLE, "Item": {**key, **item}}}
-        for key, item in _catalog_markers(manufacturer, device_type, model_number)
-    ]
-
-    # #3: include the idempotency completion in the same transaction so the
-    # code write and the "request completed" marker cannot diverge.
-    completion = []
-    if completion_item:
-        completion.append({"Put": {
-            "TableName": os.environ.get("IDEMPOTENCY_TABLE", ""),
-            "Item": completion_item,
-        }})
-
-    try:
-        _ddb.meta.client.transact_write_items(
-            TransactItems=[code_put, *marker_puts, *completion],
-            ReturnConsumedCapacity="NONE",
-        )
-    except ClientError as exc:
-        code = exc.response["Error"]["Code"]
-        if code in ("TransactionCanceledException", "ConditionalCheckFailedException",
-                    "TransactionConflictException"):
-            return None
-        raise
-    # The transaction path always included the completion item when supplied.
-    if completion_item is not None:
-        return {**code_key, **values, "_completion": True}
-    return {**code_key, **values}
-
-
 def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
                      device_type, model_number, button_id, operation_id,
-                     button_code) -> dict:
+                     button_code, idem: dict | None = None) -> dict:
     current = codes_table().get_item(
         Key={"catalog_key": ck, "sk": sk}, ConsistentRead=True
     ).get("Item", {})
@@ -555,7 +476,27 @@ def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
             UpdateExpression="ADD occurrences :one SET last_detected_at = :t",
             ExpressionAttributeValues={":one": 1, ":t": _now()},
         )
-    return {"action": "CONFLICT", "conflict_id": conflict_id}
+
+    # #2: a conflict is a completed business result. Record it in the same
+    # step so a retry replays the 409 instead of re-evaluating the comparison.
+    if idem:
+        from . import idempotency
+
+        idempotency.complete(
+            idem["principal"], idem["route"], idem["key"],
+            {"status": 409, "code": "IR_CODE_CONFLICT",
+             "data": {"manufacturer": manufacturer,
+                      "device_type": canonical_device_type(device_type),
+                      "model_number": model_number, "button_id": button_id,
+                      "operation_id": operation_id, "action": "REJECTED",
+                      "severity": "RED", "conflict_id": conflict_id},
+             "target": f"{normalize(manufacturer)}/"
+                       f"{canonical_device_type(device_type)}/"
+                       f"{normalize(model_number)}/{normalize(button_id)}"},
+        )
+
+    return {"action": "CONFLICT", "conflict_id": conflict_id,
+            "completion_recorded": idem is not None}
 
 
 # ── reads ─────────────────────────────────────────────────────────────────────

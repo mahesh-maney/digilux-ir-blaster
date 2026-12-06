@@ -90,3 +90,35 @@ def _now() -> float:
 
 def dictionary_version() -> int:
     return _version()
+
+
+def lookup(button_id: str) -> dict | None:
+    """Authoritative single-button lookup (#5). Reads the table, not the module."""
+    table = repository.buttons_table()
+    item = table.get_item(
+        Key={"button_id": button_id.upper()}, ConsistentRead=True
+    ).get("Item")
+    if not item or not item.get("is_active", True):
+        return None
+    if item.get("button_id") == CONTROL_PK:
+        return None
+    return item
+
+
+def resolve(button_id: str, device_type: str) -> dict:
+    """Validate a button for a device type from the authoritative table."""
+    item = lookup(button_id)
+    if item is None:
+        raise errors.AppError("INVALID_BUTTON_ID", f"Unknown button_id: {button_id}")
+    canonical = device_types.canonical(device_type)
+    applies = item.get("applicable_device_types")
+    if not isinstance(applies, list) or (canonical not in applies and "COMMON" not in applies):
+        raise errors.AppError(
+            "INVALID_BUTTON_ID",
+            f"{button_id} is not applicable to device type {device_type}",
+            details={"button_id": button_id,
+                     "category": item.get("category"), "device_type": device_type},
+        )
+    return {"button_id": item["button_id"],
+            "operation_id": int(item["operation_id"]),
+            "display_name": item.get("display_name", item["button_id"])}

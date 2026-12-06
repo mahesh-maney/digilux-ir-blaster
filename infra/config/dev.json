@@ -37,12 +37,12 @@
     "catalog": {
       "memory": 256,
       "timeout": 15,
-      "rateLimitEnabled": false
+      "rateLimitEnabled": true
     },
     "codes": {
       "memory": 256,
       "timeout": 15,
-      "rateLimitEnabled": false
+      "rateLimitEnabled": true
     },
     "conflictnotifier": {
       "memory": 256,
@@ -63,5 +63,8 @@
   "encryptionKeyCacheSeconds": 300,
   "packageEncryptionDependency": true,
   "idempotencyLeaseSeconds": 15,
-  "rateLimitEnabled": false
+  "rateLimitEnabled": false,
+  "rateLimitAggregate": 40,
+  "rateLimitFailClosed": true,
+  "rateLimitTtlSeconds": 3600
 }

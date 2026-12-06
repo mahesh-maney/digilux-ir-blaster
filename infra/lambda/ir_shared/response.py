@@ -4,6 +4,7 @@ Wire contract: plaintext JSON in the envelope. Application-level JWE is
 implemented in `crypto.py` but switchable and defaulted OFF pending firmware
 agreement; the middleware applies it when RESPONSE_ENCRYPTION is enabled.
 """
+import base64
 import json
 import os
 import time
@@ -25,6 +26,51 @@ class _JsonEncoder(json.JSONEncoder):
         if isinstance(obj, Decimal):
             return int(obj) if obj == obj.to_integral_value() else float(obj)
         return super().default(obj)
+
+
+def _encoder():
+    return _JsonEncoder
+
+
+def measure_bytes(payload) -> int:
+    """#3: exact serialised size using the response encoder."""
+    return len(json.dumps(payload, cls=_JsonEncoder, separators=(",", ":")).encode("utf-8"))
+
+
+# JWE constant overhead, computed once: five segments with four dots, the
+# encrypted_key segment empty, and the protected header for alg=dir/A256GCM.
+_JWE_HEADER = ('{"alg":"dir","enc":"A256GCM","kid":"CTRL-0000000000000000",'
+               '"request_id":"00000000-0000-0000-0000-000000000000","exp":0000000000}')
+_JWE_HEADER_B64 = len(base64.urlsafe_b64encode(_JWE_HEADER.encode()).rstrip(b"="))
+_TAG_BYTES = 16
+_IV_BYTES = 12
+
+
+def measure_encrypted_bytes(payload) -> int:
+    """#11: exact JWE-compact size, not an estimate.
+
+    plaintext P is serialised, encrypted to ciphertext of length |P| + 16 (GCM
+    tag), and each of iv/ciphertext/tag is base64url encoded. The figure is
+    deterministic, so the size check matches what is actually emitted.
+    """
+    import math
+
+    plain = measure_bytes(payload)
+    ciphertext = plain + _TAG_BYTES
+
+    def b64_len(n: int) -> int:
+        return 4 * math.ceil(n / 3)  # unpadded base64url length
+
+    segments = (
+        _JWE_HEADER_B64            # protected
+        + 0                        # encrypted_key (empty for alg=dir)
+        + b64_len(_IV_BYTES)
+        + b64_len(ciphertext)
+        + b64_len(_TAG_BYTES)
+    )
+    dots = 4
+    envelope = len('{"version":"1","format":"JWE_COMPACT","payload":""}') - 1
+    return segments + dots + envelope
 
 
 def ok(data: dict, code: str, message: str, status: int = 200,

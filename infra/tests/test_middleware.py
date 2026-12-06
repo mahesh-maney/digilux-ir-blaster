@@ -24,7 +24,26 @@ import ir_shared.audit as audit          # noqa: E402
 import ir_shared.idempotency as idem     # noqa: E402
 import ir_shared.registry as registry    # noqa: E402
 import ir_shared.pagination as pag       # noqa: E402
+import ir_shared.device_types as device_types  # noqa: E402
 import ir_shared.dictionary as dict_     # noqa: E402
+
+# #5: runtime validation reads the table; stub it for the harness.
+_APPLIES = {"POWER_ON": ["TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA"],
+            "VOLUME_UP": ["TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA"],
+            "TURBO": ["AC"]}
+
+
+def _resolve(button_id, device_type):
+    allowed = _APPLIES.get(button_id)
+    if allowed is None:
+        raise errors.AppError("INVALID_BUTTON_ID", f"Unknown button_id: {button_id}")
+    if device_types.canonical(device_type) not in allowed:
+        raise errors.AppError("INVALID_BUTTON_ID",
+                              f"{button_id} not applicable to {device_type}")
+    return {"button_id": button_id, "operation_id": 1, "display_name": button_id}
+
+
+dict_.resolve = _resolve
 import ir_shared.ratelimit as ratelimit  # noqa: E402
 import ir_shared.repository as repo      # noqa: E402
 import ir_shared.applog as applog        # noqa: E402
@@ -38,6 +57,8 @@ idem.fail = lambda *a, **k: None
 registry.verify = lambda cid: {"controller": cid}
 pag._load_key = lambda kid: b"0" * 32
 dict_orig = dict_.for_device_type
+dict_.for_device_type = lambda dt: [
+    {"button_id": "POWER_ON", "operation_id": 1, "display_name": "Power On"}]
 
 GOOD_CODE = {"format": "DECODED", "protocol": "SAMSUNG32",
              "frequency_hz": 38000, "bit_length": 32, "data": "E0E040BF"}
@@ -327,10 +348,10 @@ _config = _json.loads(
 _settings = _config["lambdaSettings"]
 check("learn rate limiting enabled",
       _settings["learn"]["rateLimitEnabled"] is True)
-check("catalog rate limiting disabled",
-      _settings["catalog"]["rateLimitEnabled"] is False)
-check("codes rate limiting disabled",
-      _settings["codes"]["rateLimitEnabled"] is False)
+check("#9 catalog rate limiting enabled",
+      _settings["catalog"]["rateLimitEnabled"] is True)
+check("#9 codes rate limiting enabled",
+      _settings["codes"]["rateLimitEnabled"] is True)
 
 # The middleware must honour the switch without touching DynamoDB.
 import ir_shared.config as _cfg  # noqa: E402

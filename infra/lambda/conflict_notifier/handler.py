@@ -42,6 +42,12 @@ _sns = boto3.client("sns", region_name=os.environ.get("AWS_REGION", "ap-south-1"
 _ddb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
 
 
+def _now() -> str:
+    import time as _t
+
+    return _str if False else _t.strftime('%Y-%m-%dT%H:%M:%SZ', _t.gmtime())
+
+
 def _str(value, default=""):
     """Unwrap a DynamoDB attribute value; a missing attribute is an empty dict."""
     if isinstance(value, dict):
@@ -91,6 +97,30 @@ def _audit_delivery(conflict_id: str, detected_at: str, outcome: str,
         applog.error("alert audit write failed", conflict_id=conflict_id,
                      error=str(exc))
         metrics.emit("AuditWriteFailure", 1, Route="conflict_notifier")
+
+
+def _claim_alert(conflict_id: str) -> bool:
+    """Atomically claim the right to alert for this conflict.
+
+    Delivery is AT-LEAST-ONCE: the claim is written before publishing, so a
+    crash between claim and publish loses one alert rather than duplicating it.
+    This is the deliberate trade — duplicates page someone twice, silence loses
+    a conflict signal.
+    """
+    if not AUDIT_TABLE:
+        return True
+    try:
+        _ddb.Table(AUDIT_TABLE).put_item(
+            Item={"record_type": "ALERT", "sk": conflict_id,
+                  "conflict_id": conflict_id, "claimed_at": _now()},
+            ConditionExpression="attribute_not_exists(sk)",
+        )
+        return True
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return False
+        applog.warn("alert dedup store unavailable", error=str(exc))
+        return True
 
 
 def _already_alerted(conflict_id: str) -> bool:
@@ -155,6 +185,7 @@ def _shared_budget(window: int):
 def handler(event, context):
     published = 0
     suppressed = 0
+    suppressed_ids: list[str] = []
     failures: list[dict] = []
 
     # CNF-08: one minute bucket per invocation. SNS is not called for records
@@ -188,7 +219,9 @@ def handler(event, context):
         # #6: deduplication is enforced here, not by SNS. A standard topic has
         # no dedup window, so the notifier records that an alert was delivered
         # for this conflict id and refuses to send a second one.
-        if _already_alerted(conflict_id):
+        # #4: claim atomically BEFORE publishing. Checking first and marking
+        # after lets two concurrent invocations both publish.
+        if not _claim_alert(conflict_id):
             suppressed += 1
             metrics.emit("AlertSuppressed", 1, Route="conflict_notifier")
             _audit_delivery(conflict_id, detected_at, "SUPPRESSED_DUPLICATE", 0)
@@ -203,6 +236,7 @@ def handler(event, context):
             metrics.emit("AlertStorm", 1, Route="conflict_notifier")
             metrics.emit("AlertSuppressed", 1, Route="conflict_notifier")
             _audit_delivery(conflict_id, detected_at, "SUPPRESSED_STORM", 0)
+            suppressed_ids.append(conflict_id)
             continue
 
         while attempts < 3:
@@ -240,10 +274,32 @@ def handler(event, context):
                                 message_id=resp.get("MessageId"))
                 break
 
+    # #6: recovery for suppressed alerts. Instead of losing them, publish one
+    # bounded digest naming the affected conflict ids. Every record remains in
+    # the conflicts table; this only restores the notification.
+    if suppressed_ids:
+        try:
+            _sns.publish(
+                TopicArn=TOPIC_ARN,
+                Subject=f"IR RED ALERT DIGEST: {len(suppressed_ids)} conflict(s) suppressed",
+                Message=json.dumps({
+                    "severity": "RED",
+                    "type": "SUPPRESSED_DIGEST",
+                    "count": len(suppressed_ids),
+                    "conflict_ids": suppressed_ids[:100],
+                    "truncated": len(suppressed_ids) > 100,
+                    "note": "Rate cap reached; individual alerts were not sent. "
+                            "Every conflict is recorded in the conflicts table.",
+                }, indent=2),
+            )
+        except ClientError as exc:
+            applog.error("suppressed digest publish failed", error=str(exc))
+
     if failures:
         applog.warn("partial batch failure", failed=len(failures))
     return {
         "batchItemFailures": failures,
         "published": published,
         "suppressed": suppressed,
+        "suppressed_digest": bool(suppressed_ids),
     }

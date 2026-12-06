@@ -4,8 +4,6 @@
 
 Both share one retrieval function.
 """
-import json
-
 from ir_shared import audit, config, errors, middleware, repository, response
 from ir_shared.validators import validate_download
 
@@ -56,15 +54,16 @@ def _dispatch(request):
 
     codes = _shape(items)
 
-    # #16: measure the response *as delivered*, including the envelope and any
-    # encryption overhead, not just the code array. A payload that fits before
-    # encryption can exceed the gateway limit after it.
-    envelope_overhead = 2048                # envelope, headers, base64 expansion
-    jwe_overhead = int(size_est := len(json.dumps(codes).encode("utf-8")) * 1.40)
+    # #3 (round 4): measure the response *as serialised*, using the same
+    # Decimal-safe encoder the response path uses. json.dumps on a Decimal
+    # raises here but succeeds later, so the estimate could be wrong or the
+    # request could fail at serialisation after passing validation.
+    size = response.measure_bytes(codes)
     if config.encryption_enabled():
-        size = jwe_overhead + envelope_overhead
-    else:
-        size = size_est + envelope_overhead
+        # Add the exact, deterministic JWE overhead rather than a ratio guess:
+        # base64 of (protected header + iv + ciphertext + tag) plus segment dots.
+        size = response.measure_encrypted_bytes(codes)
+
     if size > MAX_RESPONSE_BYTES:
         from ir_shared import metrics
         metrics.emit("ResponseTooLarge", 1, Route="codes")

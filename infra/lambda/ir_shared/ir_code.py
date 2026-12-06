@@ -26,6 +26,8 @@ from . import errors
 
 _HEX = re.compile(r"^[0-9a-fA-F]{2,512}$")
 MAX_RAW_SAMPLES = 4096
+# #8: a single mark longer than two seconds is not an IR timing.
+MAX_RAW_US = 2_000_000
 MIN_FREQ_HZ, MAX_FREQ_HZ = 20_000, 60_000
 
 # Tolerance: up to 4% of the pulse length, floored at 10us and capped at 100us.
@@ -68,7 +70,21 @@ def validate(code) -> dict:
     if fmt not in ("RAW", "DECODED"):
         raise errors.AppError("INVALID_BUTTON_CODE", f"Unsupported format: {fmt}")
 
-    freq = _int_field(code, "frequency_hz", required=False) or 38000
+    # #8: reject an explicit zero or negative carrier, and accept kHz or Hz.
+    unit = str(code.get("frequency_unit") or "hz").lower()
+    if unit not in ("hz", "khz"):
+        raise errors.AppError("INVALID_BUTTON_CODE", "frequency_unit must be hz or khz")
+    raw_freq = _int_field(code, "frequency_hz", required=False)
+    if raw_freq is None:
+        raw_freq = _int_field(code, "frequency_khz", required=False)
+        if raw_freq is not None:
+            unit = "khz"
+    if raw_freq is None:
+        freq = 38000
+    elif raw_freq <= 0:
+        raise errors.AppError("INVALID_BUTTON_CODE", "frequency must be positive")
+    else:
+        freq = raw_freq * 1000 if unit == "khz" else raw_freq
     if not MIN_FREQ_HZ <= freq <= MAX_FREQ_HZ:
         raise errors.AppError(
             "INVALID_BUTTON_CODE",
@@ -107,16 +123,32 @@ def validate(code) -> dict:
 
     # RAW
     data = code.get("data")
-    if not isinstance(data, list) or not data:
-        raise errors.AppError("INVALID_BUTTON_CODE", "RAW data must be a non-empty list")
+    # #8: an empty array and a non-list are distinct failures with clear text.
+    if not isinstance(data, list):
+        raise errors.AppError("INVALID_BUTTON_CODE", "RAW data must be a list of integers")
+    if not data:
+        raise errors.AppError("INVALID_BUTTON_CODE", "RAW data must not be empty")
     if len(data) > MAX_RAW_SAMPLES:
         raise errors.AppError(
             "INVALID_BUTTON_CODE", f"RAW data exceeds {MAX_RAW_SAMPLES} samples",
         )
     if data[-1] < 0:  # trailing gap is allowed to be negative (-1) in some formats
         data = data[:-1]
-    if any(isinstance(d, bool) or not isinstance(d, int) or d < 0 for d in data):
-        raise errors.AppError("INVALID_BUTTON_CODE", "RAW samples must be non-negative integers")
+    for index, sample in enumerate(data):
+        # #8: bool is an int subclass in Python; it is never a valid timing.
+        if isinstance(sample, bool) or not isinstance(sample, int):
+            raise errors.AppError(
+                "INVALID_BUTTON_CODE",
+                f"RAW sample {index} is not an integer",
+                details={"index": index, "type": type(sample).__name__})
+        if sample < 0:
+            raise errors.AppError(
+                "INVALID_BUTTON_CODE", f"RAW sample {index} is negative",
+                details={"index": index})
+        if sample > MAX_RAW_US:
+            raise errors.AppError(
+                "INVALID_BUTTON_CODE", f"RAW sample {index} exceeds {MAX_RAW_US}us",
+                details={"index": index})
     unit = str(code.get("timing_unit") or "us").lower()
     if unit != "us":
         raise errors.AppError("INVALID_BUTTON_CODE", "timing_unit must be 'us'")

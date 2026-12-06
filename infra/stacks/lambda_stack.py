@@ -252,12 +252,17 @@ class LambdaStack(Stack):
             # served 1:1 from DynamoDB does not need an extra DynamoDB write
             # before every read — the gateway throttle covers that traffic.
             # Defaults: on for the learn function, off everywhere else.
+            # #9: every API Lambda is rate-limited by default; the config list
+            # decides which, and a function can opt out explicitly.
             rate_limit_enabled = overrides.get(
-                "rateLimitEnabled", name.lower() == "learn"
+                "rateLimitEnabled",
+                name.lower() in ("learn", "catalog", "codes"),
             )
             fn_env = {**common_env,
                       "RATE_LIMIT_ENABLED": str(rate_limit_enabled).lower(),
             "RATE_LIMIT_AGGREGATE": str(config.get("rateLimitAggregate", 0)),
+            "RATE_LIMIT_FAIL_CLOSED": str(config.get("rateLimitFailClosed", True)).lower(),
+            "RATE_LIMIT_TTL_SECONDS": str(config.get("rateLimitTtlSeconds", 3600)),
                       **(env or {})}
             kwargs = {}
             # INF-08: reserved concurrency protects critical paths from being

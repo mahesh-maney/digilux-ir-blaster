@@ -112,8 +112,12 @@ check("CNF-03 non-retryable failure reported once",
 published.clear()
 records = [rec(f"s{i}", "INSERT", str(i)) for i in range(5)]
 out = run(records)
-check("CNF-08 cap limits publishes to the configured rate",
-      len(published) == 3, len(published))
+individual = [p for p in published if "DIGEST" not in p.get("Subject", "")]
+check("CNF-08 cap limits individual alerts",
+      len(individual) == 3, len(individual))
+check("#6 suppressed alerts produce a digest",
+      any("DIGEST" in p.get("Subject", "") for p in published),
+      [p.get("Subject") for p in published])
 check("CNF-08 suppressed records counted", out["suppressed"] == 2, out)
 check("CNF-08 suppression does not lose the batch",
       out["batchItemFailures"] == [], out)
