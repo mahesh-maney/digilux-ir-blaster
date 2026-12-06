@@ -58,7 +58,16 @@ With `--encrypt`, every body is a JWE envelope:
 {"version":"1","format":"JWE_COMPACT","payload":"<5-segment token>"}
 ```
 
-The seeded key for `demo-controller` is 32 bytes of `k`. To decode locally:
+Pipe any response through the helper instead of writing the decrypt snippet
+each time:
+
+```bash
+curl -s "$B/api/v1/ir/buttons?device_type=TV" -H 'X-Local-Controller: demo-controller' \
+| ./.venv/bin/python tools/decrypt.py
+```
+
+The seeded key for `demo-controller` is 32 bytes of `k`. If you need to do it
+by hand:
 
 ```python
 import base64, json
@@ -78,6 +87,12 @@ semantics.
 **Does not prove:** API Gateway routing and authorizer wiring, IAM permissions,
 Lambda packaging, cold starts, VPC, or the Cognito token flow. Those only
 surface on a deploy.
+
+**Shell gotcha (zsh):** variables are *not* word-split, so
+`H='-H A -H B'; curl $H ...` sends one malformed header. Put headers inline, or
+use an array: `H=(-H "A: b" -H "C: d"); curl "${H[@]}" ...`.
+
+**`Idempotency-Key` must be 8-128 characters** of `A-Z a-z 0-9 . _ : -`.
 
 **Always restart after `--encrypt` changes:** handler modules read configuration
 at import time, so the flags only take effect on a fresh process.
