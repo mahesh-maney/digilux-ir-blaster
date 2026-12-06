@@ -257,12 +257,14 @@ def main():
                        "learn": learn_h.handler}
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"IR API listening on http://127.0.0.1:{args.port}")
-    print(f"  encryption : {'enforce' if args.encrypt else 'off'}")
-    print(f"  verify     : {args.verify}")
-    print(f"  rate limit : {args.rate_limit}")
-    print("  identity   : X-Local-Sub / X-Local-Groups / X-Local-Controller")
-    print("  Ctrl-C to stop\n")
+    # flush=True: when redirected to a file stdout is block-buffered, and an
+    # empty log looks like a failed start.
+    print(f"IR API listening on http://127.0.0.1:{args.port}", flush=True)
+    print(f"  encryption : {'enforce' if args.encrypt else 'off'}", flush=True)
+    print(f"  verify     : {args.verify}", flush=True)
+    print(f"  rate limit : {args.rate_limit}", flush=True)
+    print("  identity   : X-Local-Sub / X-Local-Groups / X-Local-Controller", flush=True)
+    print("  Ctrl-C to stop\n", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
