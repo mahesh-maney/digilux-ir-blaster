@@ -362,30 +362,14 @@ synth, which is why it is explicit configuration rather than a default.
 
 ## Tests
 
-```bash
-. .venv/bin/python tests/test_middleware.py   # 44 middleware/API contract tests
-. .venv/bin/python tests/test_dictionary.py   # 16 dictionary and migration tests
-. .venv/bin/python tests/test_conflict_notifier.py   # 15 notifier contract tests
-./.venv/bin/python tests/test_repository_integration.py  # 17 tests against moto DynamoDB semantics
-```
-
-## Commands
+**327 checks across 11 suites, 93% line coverage.** Full detail in `README_tests.md`.
 
 ```bash
-python3.12 -m venv .venv
-./.venv/bin/pip install -r requirements.txt
-
-npx aws-cdk@2 synth --app "./.venv/bin/python app.py" -c env=dev     # local only
-npx aws-cdk@2 diff  --app "./.venv/bin/python app.py" -c env=dev     # read-only
-
-# DEPLOY — only after explicit approval
-npx aws-cdk@2 deploy --all --app "./.venv/bin/python app.py" -c env=dev
+for t in tests/test_*.py; do ./.venv/bin/python "$t"; done
+./.venv/bin/python -m coverage run --append tests/test_acceptance.py
+./.venv/bin/python -m coverage report
 ```
 
-## Out of scope for this build
-
-- Seed importer for `../data/processed/master.csv` (the 341,468-code library).
-  The repository starts empty and is populated by controllers via `/codes/learn`.
-- Admin correction / verification workflow for `OPEN` conflict records.
-- AC state-based (non-button) command representation.
-- WAF association on the new API (account-level, apply after review).
+All DynamoDB, SNS and IoT behaviour is exercised through **moto**, not stubs —
+that is how the standard-topic FIFO rejections and the key-material leak were
+found. Stub-based tests silently accepted both.
