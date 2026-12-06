@@ -272,6 +272,20 @@ second row. Retries now increment `occurrences` instead.
 | INF-11 | No rollback strategy | Every function publishes an immutable version behind alias `live`. Rollback = repoint the alias. |
 | INF-12 | Monitoring incomplete | Errors, throttles, p99 duration and stream iterator age, all routed to the alert topic. 20 alarms total. |
 
+### Rate limiting is write-path only
+
+`RATE_LIMIT_ENABLED` is set **per function**, not globally: `true` for `learn`,
+`false` for `catalog` and `codes`. A read route served 1:1 from DynamoDB does
+not need an extra DynamoDB write before every read; the gateway throttle covers
+that traffic. Override per function under `lambdaSettings`:
+
+```json
+"catalog": { "rateLimitEnabled": false }
+```
+
+The middleware checks the switch before calling the limiter, so a disabled
+limiter performs no DynamoDB operation at all.
+
 ### VPC: off by default, on purpose
 
 `vpc` is empty in `config/dev.json`. Turning it on requires private subnets with

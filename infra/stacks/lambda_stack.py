@@ -146,7 +146,6 @@ class LambdaStack(Stack):
             "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
             "LOG_LEVEL": config.get("logLevel", "INFO"),
             "RESPONSE_ENCRYPTION": config.get("responseEncryption", "off"),
-            "RATE_LIMIT_ENABLED": str(config.get("rateLimitEnabled", True)).lower(),
             "AUDIT_ENABLED": str(config.get("auditEnabled", True)).lower(),
             "IR_PAGE_DEFAULT": str(config.get("pageDefault", 50)),
             "IR_PAGE_MAX": str(config.get("pageMax", 200)),
@@ -207,6 +206,17 @@ class LambdaStack(Stack):
             overrides = fn_settings.get(name.lower(), {})
             timeout = timeout or overrides.get("timeout", 15)
             memory = memory or overrides.get("memory", 256)
+
+            # Rate limiting is meaningful on the write path only. A read route
+            # served 1:1 from DynamoDB does not need an extra DynamoDB write
+            # before every read — the gateway throttle covers that traffic.
+            # Defaults: on for the learn function, off everywhere else.
+            rate_limit_enabled = overrides.get(
+                "rateLimitEnabled", name.lower() == "learn"
+            )
+            fn_env = {**common_env,
+                      "RATE_LIMIT_ENABLED": str(rate_limit_enabled).lower(),
+                      **(env or {})}
             kwargs = {}
             # INF-08: reserved concurrency protects critical paths from being
             # starved by a noisy neighbour. Unset means account-pooled.
@@ -227,7 +237,7 @@ class LambdaStack(Stack):
                 role=role,
                 timeout=Duration.seconds(timeout),
                 memory_size=memory,
-                environment={**common_env, **(env or {})},
+                environment=fn_env,
                 log_group=log_group(name),
                 tracing=lambda_.Tracing.ACTIVE,
                 **kwargs,

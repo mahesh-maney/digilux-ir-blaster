@@ -17,6 +17,7 @@ import time
 from . import (
     applog,
     audit,
+    config,
     crypto,
     errors,
     metrics,
@@ -114,8 +115,12 @@ def handle(handler_fn, permission: str, route_class: str, *,
             _size_guard(event)
             identity = validators.identity(event)
             validators.require(identity, permission)
-            ratelimit.check(identity["principal"], route_class,
-                            limit=limit, burst=burst)
+            # The switch is checked here, not inside ratelimit.check, so a
+            # disabled limiter costs nothing at all and cannot hide behind an
+            # early return that still imports/creates a DynamoDB client.
+            if config.RATE_LIMIT_ENABLED:
+                ratelimit.check(identity["principal"], route_class,
+                                limit=limit, burst=burst)
 
             request = Request(event, context, rid, identity, permission,
                               route_class, started)

@@ -6,6 +6,7 @@ No AWS calls: repository, audit and rate limit are stubbed by the stubs below.
 import importlib
 import json
 import os
+import pathlib
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -225,6 +226,11 @@ check("LRN-02 revoked controller -> 403", r["statusCode"] == 403, r.get("statusC
 cfgmod.VERIFY_CONTROLLER = False
 
 # ── rate limit + Retry-After ─────────────────────────────────────────────────
+import ir_shared.config as _cfg429  # noqa: E402
+
+_cfg429.RATE_LIMIT_ENABLED = True
+
+
 def _limited(*a, **k):
     raise errors.AppError("RATE_LIMIT_EXCEEDED")
 
@@ -297,6 +303,43 @@ r = invoke(catalog, event(resource="/api/v1/ir/buttons",
 check("CAT-06 Television served as TV", r["statusCode"] == 200 and '"TV"' in r["body"],
       r.get("statusCode"))
 check("CAT-08 dictionary version is served", '"dictionary_version": 7' in r["body"], r["body"][:80])
+
+# ── rate limiting is write-path only ────────────────────────────────────────
+# The stack sets RATE_LIMIT_ENABLED per function: true for learn, false for the
+# read routes. Pin that contract so a config regression is caught here.
+import json as _json  # noqa: E402
+
+_config = _json.loads(
+    (pathlib.Path(ROOT) / "config" / "dev.json").read_text()
+)
+_settings = _config["lambdaSettings"]
+check("learn rate limiting enabled",
+      _settings["learn"]["rateLimitEnabled"] is True)
+check("catalog rate limiting disabled",
+      _settings["catalog"]["rateLimitEnabled"] is False)
+check("codes rate limiting disabled",
+      _settings["codes"]["rateLimitEnabled"] is False)
+
+# The middleware must honour the switch without touching DynamoDB.
+import ir_shared.config as _cfg  # noqa: E402
+
+_cfg.RATE_LIMIT_ENABLED = False
+_original = ratelimit.check
+
+
+def _guard(*a, **k):
+    if not _cfg.RATE_LIMIT_ENABLED:
+        raise AssertionError("limiter called while disabled")
+    return {"limited": False}
+
+
+ratelimit.check = _guard
+r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
+                               "model_number": "Bravia"}))
+check("disabled limiter is not bypassed into an error", r["statusCode"] == 200,
+      r.get("statusCode"))
+ratelimit.check = _original
+_cfg.RATE_LIMIT_ENABLED = True
 
 # ── summary ──────────────────────────────────────────────────────────────────
 print(f"\n{PASS} passed, {len(FAIL)} failed")

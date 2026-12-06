@@ -31,15 +31,18 @@
     "learn": {
       "memory": 256,
       "timeout": 10,
-      "reservedConcurrency": 20
+      "reservedConcurrency": 20,
+      "rateLimitEnabled": true
     },
     "catalog": {
       "memory": 256,
-      "timeout": 15
+      "timeout": 15,
+      "rateLimitEnabled": false
     },
     "codes": {
       "memory": 256,
-      "timeout": 15
+      "timeout": 15,
+      "rateLimitEnabled": false
     },
     "conflictnotifier": {
       "memory": 256,
