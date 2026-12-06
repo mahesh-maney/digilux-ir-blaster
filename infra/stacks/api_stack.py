@@ -49,8 +49,12 @@ class ApiStack(Stack):
                 stage_name=config.get("apiStageName", "dev"),
                 throttling_rate_limit=config.get("readRateLimit", 20),
                 throttling_burst_limit=config.get("readBurstLimit", 40),
-                logging_level=apigw.MethodLoggingLevel.INFO,
-                data_trace_enabled=False,
+                # Account-level method logging is deliberately NOT enabled here.
+                # AWS::ApiGateway::Account is an ACCOUNT-WIDE singleton already
+                # owned by the OTA stack (digiluxtest-ota-api-...CloudWatchRole).
+                # Declaring it would overwrite the platform's setting, and a
+                # rollback would not restore it. Metrics and X-Ray tracing are
+                # per-stage and safe; detailed access logs are not.
                 metrics_enabled=True,
                 tracing_enabled=True,
                 method_options={
@@ -60,7 +64,9 @@ class ApiStack(Stack):
                     ),
                 },
             ),
-            cloud_watch_role=True,
+            # RestApi defaults cloudWatchRole to True, which synthesises an
+            # account-wide AWS::ApiGateway::Account. It must be OFF.
+            cloud_watch_role=False,
         )
 
         authorizer = apigw.CognitoUserPoolsAuthorizer(
