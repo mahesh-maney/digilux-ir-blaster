@@ -90,8 +90,24 @@ def normalize(value: str) -> str:
     """
     text = unicodedata.normalize("NFKC", value or "")
     text = _ZERO_WIDTH.sub("", _CONTROL.sub(" ", text))
-    text = "_".join(_WS.sub(" ", text.strip()).split())
-    return text.replace("%", "%25").replace("#", "%23").upper()
+    text = text.strip()
+    # REP-09 collision safety: every character that has structural meaning in a
+    # key segment is percent-encoded before the whitespace substitution, so
+    # "A_B" and "A B" and "A%5FB" all remain distinct identities. Order matters:
+    # '%' first, otherwise the escapes introduced below would be re-escaped.
+    text = text.replace("%", "%25").replace("#", "%23").replace("_", "%5F")
+    # Only AFTER the original underscores are escaped do spaces become the
+    # separator, so "A_B" (encoded %5F) and "A B" (separator) stay distinct.
+    text = "_".join(text.split())
+    return text.upper()
+
+
+_BUTTON_SAFE = re.compile(r"[^A-Z0-9_]")
+
+
+def normalize_button(button_id: str) -> str:
+    """Button IDs are validated to [A-Z][A-Z0-9_]*, so no escaping is needed."""
+    return _BUTTON_SAFE.sub("", (button_id or "").strip().upper())
 
 
 # CAT-06: a single device-type vocabulary. The platform uses both "TV" and
@@ -106,7 +122,7 @@ def catalog_key(manufacturer: str, device_type: str, model_number: str) -> str:
 
 
 def item_sk(button_id: str) -> str:
-    return "BUTTON" + _SEP + normalize(button_id)
+    return "BUTTON" + _SEP + normalize_button(button_id)
 
 
 # ── code identity ─────────────────────────────────────────────────────────────
@@ -143,7 +159,7 @@ def request_hash(manufacturer: str, device_type: str, model_number: str,
 
 
 def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03d}Z"
 
 
 # ── mutations ─────────────────────────────────────────────────────────────────
@@ -169,7 +185,11 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "button_id": button_id,
         "operation_id": operation_id,
         "code_hash": incoming,
-        "button_code": canonical_code(button_code),
+        # REP-07: store the structured object, not its JSON text. The hash above
+        # is computed from a canonical serialisation, so hash stability does not
+        # depend on the storage representation.
+        "button_code": button_code if isinstance(button_code, dict) else {
+            "format": "LEGACY", "data": str(button_code)},
         "first_learned_by": controller_id,
         "created_at": now,
         "last_learned_by": controller_id,
@@ -187,6 +207,29 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         return {"action": "INSERTED", "operation_id": operation_id,
                 "catalog_maintained": True}
 
+    # REP-02: a cancelled transaction is ambiguous — the code item may simply
+    # already exist, or a concurrent writer may have collided. Resolve it with a
+    # consistent read instead of assuming "already exists", which would report
+    # a spurious conflict for a code that was never written.
+    existing = codes_table().get_item(
+        Key={"catalog_key": ck, "sk": sk}, ConsistentRead=True
+    ).get("Item")
+    if existing is None:
+        # The code does not exist, so the transaction died for a transient
+        # reason. Retry once, then fail loudly rather than misreport.
+        written = _write_code_and_catalog(
+            manufacturer, device_type, model_number, sk, values,
+            "attribute_not_exists(catalog_key)", {},
+        )
+        if written is not None:
+            return {"action": "INSERTED", "operation_id": operation_id,
+                    "catalog_maintained": True}
+        raise ClientError(
+            {"Error": {"Code": "TransactionConflictException",
+                       "Message": "concurrent write to the code item"}},
+            "TransactWriteItems",
+        )
+
     # The item already exists. Same code -> metadata/counter update; different
     # code -> conflict. Both paths are conditional, so a concurrent writer
     # cannot slip between the transaction and this update.
@@ -200,8 +243,8 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
                 ":m": manufacturer, ":dt": canonical_device_type(device_type),
                 ":b": normalize(manufacturer), ":mn": model_number,
                 ":bid": button_id, ":oid": operation_id, ":h": incoming,
-                ":bc": canonical_code(button_code), ":c": controller_id,
-                ":t": now, ":zero": 0, ":one": 1, ":rid": request_id,
+                ":c": controller_id, ":t": now, ":zero": 0, ":one": 1,
+                ":rid": request_id,
             },
             ReturnValues="UPDATED_NEW",
         )
@@ -224,6 +267,16 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
 
     return {"action": "UPDATED", "operation_id": operation_id,
             "catalog_maintained": bool(resp)}
+
+
+def classify_transaction(items_written: int, condition_failed: bool) -> str:
+    """REP-11: the insert/update decision, isolated so it can be unit-tested
+    without DynamoDB. The transaction tells us directly whether the code item
+    was written; no reliance on UPDATED_NEW attribute presence.
+    """
+    if items_written and not condition_failed:
+        return "INSERTED"
+    return "UPDATED"
 
 
 def _catalog_markers(manufacturer: str, device_type: str, model_number: str):
@@ -249,10 +302,9 @@ def _ensure_catalog(manufacturer: str, device_type: str, model_number: str) -> N
     """Idempotently write catalog markers. Only called on a first insert."""
     table = codes_table()
     for key, item in _catalog_markers(manufacturer, device_type, model_number):
-        table.put_item(
-            Item={**key, **item},
-            ConditionExpression="attribute_not_exists(catalog_key)",
-        )
+        # Unconditional: marker content is derived from the identifiers, so a
+        # repeat write is identical. A condition here makes repair impossible.
+        table.put_item(Item={**key, **item})
 
 
 def _write_code_and_catalog(manufacturer: str, device_type: str, model_number: str,
@@ -278,14 +330,13 @@ def _write_code_and_catalog(manufacturer: str, device_type: str, model_number: s
             "ConditionExpression": condition,
         }
     }
+    # REP-01: markers are unconditional. A conditional marker write inside a
+    # transaction cancels the WHOLE transaction when the marker already exists
+    # (any second model of the same brand), which would reject a brand-new code
+    # as a conflict. Unconditional put is idempotent by construction: the item
+    # content is derived from the same identifiers on every write.
     marker_puts = [
-        {
-            "Put": {
-                "TableName": CODES_TABLE,
-                "Item": {**key, **item},
-                "ConditionExpression": "attribute_not_exists(catalog_key)",
-            }
-        }
+        {"Put": {"TableName": CODES_TABLE, "Item": {**key, **item}}}
         for key, item in _catalog_markers(manufacturer, device_type, model_number)
     ]
 
@@ -309,14 +360,21 @@ def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
     current = codes_table().get_item(
         Key={"catalog_key": ck, "sk": sk}, ConsistentRead=True
     ).get("Item", {})
-    # LRN-08: deterministic id so retrying the same rejected payload cannot
-    # create a second audit row for the same conflict.
-    conflict_id = hashlib.sha256(f"{ck}|{sk}|{incoming}".encode()).hexdigest()[:32]
+    # REP-04: conflict identity is stable per (code, existing signature), so a
+    # retry of the same rejected payload cannot create a second row. The
+    # existing-side hash participates in the identity: once the master is
+    # corrected, a recurrence of the same incoming code is a *new* conflict
+    # rather than a silent overwrite of a RESOLVED record.
+    existing_hash = current.get("code_hash") or "MISSING"
+    conflict_id = hashlib.sha256(
+        f"{ck}|{sk}|{incoming}|{existing_hash}".encode()
+    ).hexdigest()[:32]
     try:
         conflicts_table().put_item(
             Item={
                 "conflict_id": conflict_id,
                 "detected_at": _now(),
+                "occurrences": 1,
                 "severity": "RED",
                 "status": "OPEN",
                 "catalog_key": ck,
@@ -339,6 +397,12 @@ def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
             raise
+        # Same conflict seen again: bump the counter, never add a row.
+        conflicts_table().update_item(
+            Key={"conflict_id": conflict_id},
+            UpdateExpression="ADD occurrences :one SET last_detected_at = :t",
+            ExpressionAttributeValues={":one": 1, ":t": _now()},
+        )
     return {"action": "CONFLICT", "conflict_id": conflict_id}
 
 
@@ -358,14 +422,25 @@ def _query_all(pk: str, begins: str = None, limit: int = None,
     return resp.get("Items", []), resp.get("LastEvaluatedKey")
 
 
+def get_code(manufacturer: str, device_type: str, model_number: str,
+             button_id: str) -> dict | None:
+    """REP-08: exact retrieval via GetItem — a prefix query would return
+    POWER_ON when POWER was requested."""
+    ck = catalog_key(manufacturer, device_type, model_number)
+    return codes_table().get_item(
+        Key={"catalog_key": ck, "sk": item_sk(button_id)}, ConsistentRead=True
+    ).get("Item")
+
+
 def list_codes(manufacturer: str, device_type: str, model_number: str,
                button_id: str | None = None) -> list[dict]:
     ck = catalog_key(manufacturer, device_type, model_number)
-    items, start = _query_all(ck, "BUTTON#" + normalize(button_id) if button_id else "BUTTON#")
+    if button_id:
+        item = get_code(manufacturer, device_type, model_number, button_id)
+        return [item] if item else []
+    items, start = _query_all(ck, "BUTTON#")
     while start:
-        more, start = _query_all(
-            ck, "BUTTON#" + normalize(button_id) if button_id else "BUTTON#", start=start
-        )
+        more, start = _query_all(ck, "BUTTON#", start=start)
         items.extend(more)
     return items
 
@@ -384,3 +459,48 @@ def list_models(manufacturer: str, device_type: str, limit: int = 50, start: dic
     pk = f"{CATALOG_ROOT}#{normalize(manufacturer)}#{canonical_device_type(device_type)}"
     items, next_key = _query_all(pk, "M#", limit, start)
     return [i["model_number"] for i in items], next_key
+
+
+# ── REP-10: catalog reconciliation ───────────────────────────────────────────
+
+def reconcile_catalog(limit: int = 100, start: dict = None) -> dict:
+    """Repair missing catalog markers for existing code items.
+
+    Marker items are derived state. If an earlier deployment (or a failed
+    transaction outside our control) left code items without markers, the model
+    exists but is invisible in discovery. This walks code items and re-derives
+    their markers — idempotent, so running it repeatedly is harmless.
+
+    Intended to run as a scheduled task, not on the request path.
+    """
+    table = codes_table()
+    kwargs = {"Limit": limit}
+    if start:
+        kwargs["ExclusiveStartKey"] = start
+
+    repaired = 0
+    scanned = 0
+    last = None
+    while True:
+        resp = table.scan(**kwargs)
+        for item in resp.get("Items", []):
+            if item.get("entry_type") == "CATALOG":
+                continue
+            if not str(item.get("sk", "")).startswith("BUTTON#"):
+                continue
+            scanned += 1
+            try:
+                _ensure_catalog(item["manufacturer"],
+                                item["device_type"],
+                                item["model_number"])
+                repaired += 1
+            except ClientError as exc:
+                applog.error("catalog reconcile failed", key=item.get("catalog_key"),
+                             error=str(exc))
+        last = resp.get("LastEvaluatedKey")
+        if not last:
+            break
+        kwargs["ExclusiveStartKey"] = last
+
+    return {"code_items_checked": scanned, "models_reconciled": repaired,
+            "next_token": last}

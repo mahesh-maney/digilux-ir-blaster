@@ -234,12 +234,35 @@ checklist explicitly forbids. Instead the publish rate is capped and overflow is
 counted (`AlertSuppressed`) and audited. Every conflict record still exists in
 the conflicts table and in the audit trail; only the *notification* is throttled.
 
+## Repository guarantees (REP-01…REP-11)
+
+| ID | Concern | Resolution |
+|---|---|---|
+| REP-01 | Marker writes fail on existing markers | Markers are **unconditional** in the transaction. A conditional marker inside a transaction cancels the whole transaction on the second model of a brand — which previously rejected a brand-new code as a conflict. |
+| REP-02 | Insert and catalog separate | One `TransactWriteItems`. A cancelled transaction is resolved with a consistent read, and retried once before failing, rather than assumed to mean "already exists". |
+| REP-03 | Durable idempotency | `ir_shared/idempotency.py` + `-idempotency` table (claim → mutate → complete) |
+| REP-04 | Random conflict IDs | `conflict_id = sha256(catalog_key, sk, incoming, **existing** hash)`. The existing-side hash is included so a recurrence after a resolution is a *new* conflict, not an overwrite. |
+| REP-05 | Eventually consistent conflict reads | `ConsistentRead=True` on conflict evidence |
+| REP-06 | RAW jitter false conflicts | Quantised in `ir_code.py` before hashing |
+| REP-07 | Structured codes flattened to strings | The **structured dict** is stored and returned; the hash is still computed from a canonical serialisation, so hash stability is unaffected |
+| REP-08 | Prefix query for an exact button | `get_code()` uses `GetItem`; prefix queries would return `POWER_ON` for `POWER` |
+| REP-09 | Normalisation collisions | `"A_B"` → `A%5FB`, `"A B"` → `A_B` — underscore is escaped *before* whitespace becomes a separator |
+| REP-10 | No repair path | `reconcile_catalog()` walks code items and re-derives markers; idempotent, meant for a scheduled task |
+| REP-11 | Insert/update classification | `classify_transaction()` is a pure function, and the transaction reports writes directly. Verified against moto's DynamoDB semantics in `tests/test_repository_integration.py`. |
+
+### Conflicts table has no sort key
+
+`conflict_id` is the sole key. A `detected_at` sort key defeats deduplication:
+the same conflict retried a moment later has a different timestamp and creates a
+second row. Retries now increment `occurrences` instead.
+
 ## Tests
 
 ```bash
 . .venv/bin/python tests/test_middleware.py   # 44 middleware/API contract tests
 . .venv/bin/python tests/test_dictionary.py   # 16 dictionary and migration tests
-./.venv/bin/python tests/test_conflict_notifier.py   # 15 notifier contract tests
+. .venv/bin/python tests/test_conflict_notifier.py   # 15 notifier contract tests
+./.venv/bin/python tests/test_repository_integration.py  # 17 tests against moto DynamoDB semantics
 ```
 
 ## Commands

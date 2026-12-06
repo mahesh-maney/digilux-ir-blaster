@@ -73,7 +73,8 @@ class StorageStack(Stack):
             "IrConflicts",
             table_name=f"{prefix}-conflicts",
             partition_key=dynamodb.Attribute(name="conflict_id", type=dynamodb.AttributeType.STRING),
-            sort_key=dynamodb.Attribute(name="detected_at", type=dynamodb.AttributeType.STRING),
+            # No sort key: conflict_id is the identity. A time-based sort key
+            # would let a retry of the same conflict create a second row.
             stream=dynamodb.StreamViewType.NEW_IMAGE,
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery_specification=_retained_pitr(),
