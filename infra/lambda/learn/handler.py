@@ -147,8 +147,8 @@ def _dispatch(request):
     return (data, code, "IR code accepted", status)
 
 
-# Not deployed: no Lambda or route points here. Kept as the Cognito-resolver
-# entry so the tests can prove a user token is always refused learn
+# Retained only so the previously deployed learn Lambda keeps a valid handler
+# until it is removed. With the Cognito resolver every call is refused
 # (users have no learn permission); controllers use device/handler.py.
 handler = middleware.handle(_dispatch, permission="learn", route_class=ROUTE,
                             limit=10, burst=20)

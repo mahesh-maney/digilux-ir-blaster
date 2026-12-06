@@ -250,13 +250,13 @@ class LambdaStack(Stack):
             timeout = timeout or overrides.get("timeout", 15)
             memory = memory or overrides.get("memory", 256)
 
-            # #9: every request-serving Lambda (catalog, codes, device) is rate-limited by
+            # #9: every API Lambda (learn, catalog, codes) is rate-limited by
             # default; non-API functions are not. The per-function
             # `lambdaSettings.<fn>.rateLimitEnabled` is the only switch — there
             # is deliberately no global default in config.
             rate_limit_enabled = overrides.get(
                 "rateLimitEnabled",
-                name.lower() in ("catalog", "codes", "device"),
+                name.lower() in ("learn", "catalog", "codes", "device"),
             )
             fn_env = {**common_env,
                       "RATE_LIMIT_ENABLED": str(rate_limit_enabled).lower(),
@@ -339,6 +339,17 @@ class LambdaStack(Stack):
         secret_arn_action(write_role)
         grant_logging(write_role)
         grant_kms(write_role)
+        self.learn_fn = make_fn("Learn", "learn.handler.handler", write_role,
+                                timeout=10)
+        # DEPRECATED (MQTT migration, phase 1 of 2). Learning moved to the
+        # device function below and the REST learn route is gone. This
+        # function is kept for exactly one deploy so the API and alarms stacks
+        # can drop their imports of it; CloudFormation refuses to delete an
+        # export that another stack still imports. The pinned exports below
+        # keep the current values alive during that deploy.
+        # Phase 2: delete this function and both export_value calls.
+        self.export_value(self.learn_fn.function_arn)
+        self.export_value(self.learn_fn.version.lambda_.function_name)
 
         # Controller verification needs live reads from IoT Core and the
         # subscription table; both are read-only and scoped as tightly as the

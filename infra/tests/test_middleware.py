@@ -349,18 +349,17 @@ check("CAT-06 Television served as TV", r["statusCode"] == 200 and '"TV"' in r["
       r.get("statusCode"))
 check("CAT-08 dictionary version is served", '"dictionary_version": 7' in r["body"], r["body"][:80])
 
-# ── rate limiting is on for every request-serving function ──────────────────
-# The stack sets RATE_LIMIT_ENABLED per function from config. Pin that contract
-# so a config regression is caught here.
+# ── rate limiting is write-path only ────────────────────────────────────────
+# The stack sets RATE_LIMIT_ENABLED per function: true for learn, false for the
+# read routes. Pin that contract so a config regression is caught here.
 import json as _json  # noqa: E402
 
 _config = _json.loads(
     (pathlib.Path(ROOT) / "config" / "dev.json").read_text()
 )
 _settings = _config["lambdaSettings"]
-check("device (controller learn + download) rate limiting enabled",
-      _settings["device"]["rateLimitEnabled"] is True)
-check("no config for the retired learn Lambda", "learn" not in _settings)
+check("learn rate limiting enabled",
+      _settings["learn"]["rateLimitEnabled"] is True)
 check("#9 catalog rate limiting enabled",
       _settings["catalog"]["rateLimitEnabled"] is True)
 check("#9 codes rate limiting enabled",

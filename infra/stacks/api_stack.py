@@ -15,7 +15,8 @@ Controllers do NOT use this API. They authenticate with their X.509
 certificate and use MQTT (controllers/{id}/ir/{learn|codes}/request), handled
 by the device Lambda — see stacks/lambda_stack.py.
 
-Throttling: stage-level baseline; every route is a read.
+Throttling: stage-level baseline plus per-method overrides for the write path
+(learn is deliberately tighter than read).
 """
 from aws_cdk import (
     Stack,

@@ -16,7 +16,7 @@
 | `test_device.py` | 46 | Controller MQTT entry: certificate-to-thing binding (spoofed/IAM/unknown senders dropped, no reply), registry refusals, learn insert/replay/conflict, forged payload identity ignored, chunked download plain **and encrypted** (each chunk decrypted), 413 guard |
 | `test_bootstrap.py` | 32 | Dictionary custom resource: provider response contract (return/raise, never `ResponseURL`), downgrade/rebind refusal, deactivation, delete |
 
-**Total: 408 checks across 13 suites.** Line coverage **93%** (`coverage run` across all suites).
+**Total: 407 checks across 13 suites.** Line coverage **93%** (`coverage run` across all suites).
 
 Everything runs against **moto** for DynamoDB/SNS/IoT (including the IoT data plane for MQTT replies).
 
