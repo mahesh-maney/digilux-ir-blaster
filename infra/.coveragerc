@@ -1,0 +1,7 @@
+[run]
+source = lambda
+omit =
+    lambda/bootstrap_dictionary/__init__.py
+[report]
+show_missing = true
+skip_covered = false

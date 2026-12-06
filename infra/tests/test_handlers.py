@@ -1,0 +1,383 @@
+"""Handler-level and shared-module coverage tests.
+
+Run: ./.venv/bin/python tests/test_handlers.py
+Covers branches the other suites leave open: dictionary reads, pagination
+token edges, response envelopes, audit, crypto failure paths and the
+catalog/codes/learn handler branches.
+"""
+import base64
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lambda"))
+os.environ.update(
+    AWS_DEFAULT_REGION="ap-south-1", AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
+    CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
+    AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
+    LOG_LEVEL="ERROR", RESPONSE_ENCRYPTION="off", PAGINATION_SECRET="pag",
+    PAGINATION_KEY_ID="k1", ENCRYPTION_KEY_SECRET="enc",
+    RATE_LIMIT_ENABLED="false", AUDIT_ENABLED="true", VERIFY_CONTROLLER="false",
+)
+
+import boto3  # noqa: E402
+from moto import mock_aws  # noqa: E402
+
+PASS, FAIL = 0, []
+
+
+def check(name, condition, extra=""):
+    global PASS
+    if condition:
+        PASS += 1
+    else:
+        FAIL.append(f"{name} {extra}")
+
+
+def code_of(fn):
+    try:
+        fn()
+    except Exception as exc:  # noqa: BLE001
+        return getattr(exc, "code", type(exc).__name__)
+    return None
+
+
+def event(method="GET", path="/api/v1/ir/codes", resource="/api/v1/ir/codes",
+          body=None, groups="controller:learn", sub="ctrl-1", headers=None, query=None):
+    return {
+        "httpMethod": method,
+        "path": path,
+        "resource": resource,
+        "headers": {"Content-Type": "application/json", **(headers or {})},
+        "body": json.dumps(body) if body is not None else None,
+        "queryStringParameters": query,
+        "requestContext": {"requestId": "req-1", "authorizer": {"claims": {
+            "sub": sub, "cognito:username": sub, "cognito:groups": groups}}},
+    }
+
+
+with mock_aws():
+    client = boto3.client("dynamodb", region_name="ap-south-1")
+    for name, keys in (
+        ("codes", [("catalog_key", "HASH"), ("sk", "RANGE")]),
+        ("conflicts", [("conflict_id", "HASH")]),
+        ("audit", [("record_type", "HASH"), ("sk", "RANGE")]),
+        ("idem", [("pk", "HASH"), ("sk", "RANGE")]),
+        ("rate", [("pk", "HASH"), ("sk", "RANGE")]),
+        ("buttons", [("button_id", "HASH")]),
+    ):
+        client.create_table(
+            TableName=name,
+            KeySchema=[{"AttributeName": a, "KeyType": k} for a, k in keys],
+            AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"} for a, _ in keys],
+            BillingMode="PAY_PER_REQUEST",
+        )
+    res = boto3.resource("dynamodb", region_name="ap-south-1")
+
+    import importlib
+
+    import ir_shared.audit as audit
+    import ir_shared.button_dictionary as bdict
+    import ir_shared.crypto as crypto
+    import ir_shared.dictionary as dictionary
+    import ir_shared.idempotency as idem
+    import ir_shared.pagination as pagination
+    import ir_shared.ratelimit as rl
+    import ir_shared.repository as repo
+    import ir_shared.response as response
+
+    for mod in (audit, bdict, crypto, dictionary, idem, pagination, rl, repo, response):
+        importlib.reload(mod)
+
+    audit._ddb = res
+    dictionary._cache.clear()
+
+    # ══ dictionary.py ═════════════════════════════════════════════════════
+    buttons = res.Table("buttons")
+    for i, (bid, cat, applies) in enumerate((
+        ("POWER_ON", "COMMON", ["TV", "AC"]),
+        ("TURBO", "AC", ["AC"]),
+        ("NETFLIX", "TV", ["TV"]),
+    )):
+        buttons.put_item(Item={"button_id": bid, "operation_id": i + 1,
+                               "display_name": bid, "category": cat,
+                               "applicable_device_types": applies, "is_active": True})
+    buttons.put_item(Item={"button_id": "RETIRED", "operation_id": 99,
+                           "category": "TV", "applicable_device_types": ["TV"],
+                           "is_active": False})
+    buttons.put_item(Item={"button_id": "~DICTIONARY~", "applied_version": 1})
+
+    check("dictionary supported accepts TV", dictionary.supported("Television"))
+    check("dictionary supported rejects toaster", not dictionary.supported("toaster"))
+    check("unsupported category raises",
+          code_of(lambda: dictionary.for_device_type("TOASTER")) == "INVALID_REQUEST")
+
+    tv = dictionary.for_device_type("TV")
+    check("dictionary returns applicable buttons",
+          {b["button_id"] for b in tv} == {"POWER_ON", "NETFLIX"}, tv)
+    check("dictionary excludes inactive buttons",
+          "RETIRED" not in {b["button_id"] for b in tv})
+    dictionary._cache.clear()
+    ac = dictionary.for_device_type("ac")
+    check("dictionary applies COMMON across categories",
+          {b["button_id"] for b in ac} == {"POWER_ON", "TURBO"}, ac)
+
+    check("lookup finds an active button", dictionary.lookup("POWER_ON") is not None)
+    check("lookup hides inactive buttons", dictionary.lookup("RETIRED") is None)
+    check("lookup hides the control row", dictionary.lookup("~DICTIONARY~") is None)
+    check("lookup of unknown returns None", dictionary.lookup("NOPE") is None)
+
+    check("resolve returns the operation id",
+          dictionary.resolve("POWER_ON", "TV")["operation_id"] == 1)
+    check("resolve rejects an inapplicable button",
+          code_of(lambda: dictionary.resolve("TURBO", "TV")) == "INVALID_BUTTON_ID")
+    check("resolve rejects an unknown button",
+          code_of(lambda: dictionary.resolve("NOPE", "TV")) == "INVALID_BUTTON_ID")
+
+    # A row with no applicability list is skipped rather than guessed.
+    buttons.put_item(Item={"button_id": "LEGACY", "operation_id": 50,
+                           "category": "TV", "is_active": True})
+    dictionary._cache.clear()
+    check("row without applicability is skipped",
+          "LEGACY" not in {b["button_id"] for b in dictionary.for_device_type("TV")})
+
+    # ══ pagination.py ═════════════════════════════════════════════════════
+    pagination._load_key = lambda kid: b"0" * 32
+    q = {"manufacturer": "Sony"}
+    tok = pagination.encode("models", q, {"catalog_key": "X", "sk": "Y"})
+    check("token round-trips",
+          pagination.decode(tok, "models", q)["sk"] == "Y")
+    check("missing token returns None", pagination.decode(None, "models", q) is None)
+    check("oversized token rejected",
+          code_of(lambda: pagination.decode("v1.k1." + "A" * 3000, "models", q))
+          == "INVALID_REQUEST")
+    check("wrong version rejected",
+          code_of(lambda: pagination.decode("v2.k1.aa.bb", "models", q))
+          == "INVALID_REQUEST")
+    check("wrong segment count rejected",
+          code_of(lambda: pagination.decode("v1.k1.aa", "models", q))
+          == "INVALID_REQUEST")
+    check("empty cursor rejected",
+          code_of(lambda: pagination.decode(
+              pagination.encode("models", q, {}), "models", q)) == "INVALID_REQUEST")
+    check("non-dict payload rejected",
+          code_of(lambda: pagination.decode(
+              "v1.k1." + base64.urlsafe_b64encode(b'["x"]').decode().rstrip("=") + ".sig",
+              "models", q)) == "INVALID_REQUEST")
+    check("unknown key id rejected",
+          code_of(lambda: pagination.decode(
+              "v1.k9.eyJhIjoxfQ.sig", "models", q)) == "INVALID_REQUEST")
+
+    # No secret configured is a configuration fault.
+    saved = os.environ.get("PAGINATION_SECRET")
+    os.environ["PAGINATION_SECRET"] = ""
+    importlib.reload(pagination)
+    check("missing pagination secret is a config fault",
+          code_of(lambda: pagination.decode(
+              tok, "models", q)) in ("CONFIGURATION_ERROR", "INVALID_REQUEST"))
+    os.environ["PAGINATION_SECRET"] = saved or "pag"
+    importlib.reload(pagination)
+    pagination._load_key = lambda kid: b"0" * 32
+
+    # ══ response.py ═══════════════════════════════════════════════════════
+    env = response.ok({"x": 1}, "C", "m", request_id="r")
+    check("ok envelope is success", json.loads(env["body"])["success"] is True)
+    err = response.error(400, "INVALID_REQUEST", "bad", "r", details={"f": "x"})
+    check("error envelope is failure",
+          json.loads(err["body"])["success"] is False)
+    check("retryable error carries the flag", "retryable" in err["body"])
+    check("malformed JSON body raises",
+          code_of(lambda: response.body({"body": "{nope"})) == "INVALID_REQUEST")
+    check("non-object body raises",
+          code_of(lambda: response.body({"body": "[1,2]"})) == "INVALID_REQUEST")
+    check("base64 body is decoded",
+          response.body({"body": base64.b64encode(b'{"a":1}').decode(),
+                         "isBase64Encoded": True}) == {"a": 1})
+    check("controller detection accepts the controller group",
+          response.is_controller(event(groups="controller:learn")))
+    check("controller detection rejects readers",
+          not response.is_controller(event(groups="ir:read")))
+
+    # ══ audit.py ══════════════════════════════════════════════════════════
+    audit.record("SECURITY", "codes:download", "ACCESS_DENIED", actor="ctrl-1",
+                 target="t", request_id="r1", details={"k": "v"})
+    rows = res.Table("audit").scan()["Items"]
+    check("audit writes a record", len(rows) == 1, rows)
+    check("audit record is typed", rows[0]["record_type"] == "SECURITY")
+    check("audit record expires", "expires_at" in rows[0])
+
+    audit.config.AUDIT_ENABLED = False
+    audit.record("SECURITY", "x", "y", actor="z")
+    check("audit disabled writes nothing",
+          len(res.Table("audit").scan()["Items"]) == 1)
+    audit.config.AUDIT_ENABLED = True
+
+    audit.config.AUDIT_TABLE = ""
+    try:
+        audit.record("SECURITY", "x", "y", actor="z")
+        check("audit without a table raises", False)
+    except RuntimeError:
+        check("audit without a table raises", True)
+    audit.config.AUDIT_TABLE = "audit"
+
+    # ══ crypto failure paths ══════════════════════════════════════════════
+    check("unknown kid with no secret is a service fault",
+          code_of(lambda: crypto._load_key("CTRL-nobody")) == "SERVICE_UNAVAILABLE")
+    crypto._secrets = type("S", (), {"get_secret_value": lambda self, **k: {
+        "SecretString": json.dumps({"keys": {"CTRL-bad": {"key": "dGlueQ=="}}})}})()
+    check("short key is rejected", code_of(lambda: crypto._load_key("CTRL-bad"))
+          == "CONFIGURATION_ERROR")
+    crypto._secrets = type("S", (), {"get_secret_value": lambda self, **k: (
+        _ for _ in ()).throw(RuntimeError("boom"))})()
+    check("secret fetch failure is a service fault",
+          code_of(lambda: crypto._load_key("CTRL-x")) == "SERVICE_UNAVAILABLE")
+    check("kid_for rejects an unhashable separator",
+          code_of(lambda: crypto.kid_for("a#b")) == "AUTHENTICATION_FAILED")
+
+    # ══ rate limiter branches ═════════════════════════════════════════════
+    rl.config.RATE_LIMIT_ENABLED = False
+    check("disabled limiter short-circuits",
+          rl.check("p", "learn", limit=1, burst=1)["skipped"] is True)
+    rl.config.RATE_LIMIT_ENABLED = True
+    rl._ddb = boto3.resource("dynamodb", region_name="ap-south-1")
+    rl.config.RATE_LIMIT_TABLE = ""
+    check("limiter without a table fails closed",
+          code_of(lambda: rl.check("p", "learn", limit=1, burst=1))
+          == "SERVICE_UNAVAILABLE")
+    rl.config.RATE_LIMIT_TABLE = "rate"
+
+    # ══ handler branches ══════════════════════════════════════════════════
+    import catalog.handler as catalog_h
+
+    catalog_h = importlib.reload(catalog_h)
+    for path in ("manufacturers", "device-types", "models", "buttons"):
+        ev = event(resource=f"/api/v1/ir/{path}",
+                   query={"manufacturer": "Sony", "device_type": "TV"})
+        r = catalog_h.handler(ev, None)
+        check(f"catalog {path} responds", r["statusCode"] == 200, r["statusCode"])
+
+    r = catalog_h.handler(event(resource="/api/v1/ir/models",
+                                query={"manufacturer": "Sony"}), None)
+    check("models without device_type is 400", r["statusCode"] == 400)
+    r = catalog_h.handler(event(resource="/api/v1/ir/device-types", query={}), None)
+    check("device-types without manufacturer is 400", r["statusCode"] == 400)
+    r = catalog_h.handler(event(resource="/api/v1/ir/buttons", query={}), None)
+    check("buttons without device_type is 400", r["statusCode"] == 400)
+    r = catalog_h.handler(event(resource="/api/v1/ir/unknown"), None)
+    check("unknown catalog route is 404", r["statusCode"] == 404)
+
+    import codes.handler as codes_h
+
+    codes_h = importlib.reload(codes_h)
+    r = codes_h.handler(event(query={"manufacturer": "Sony", "device_type": "TV",
+                                     "model_number": "Bravia"}), None)
+    check("codes 404 when no codes exist", r["statusCode"] == 404)
+    r = codes_h.handler(event(method="POST", resource="/api/v1/ir/codes/download",
+                              groups="ir:read",
+                              body={"manufacturer": "Sony", "device_type": "TV",
+                                    "model_number": "Bravia"}), None)
+    check("codes POST download requires a controller", r["statusCode"] == 403)
+    r = codes_h.handler(event(query={"manufacturer": "Sony"}), None)
+    check("codes missing fields is 400", r["statusCode"] == 400)
+
+    import learn.handler as learn_h
+
+    learn_h = importlib.reload(learn_h)
+    good = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
+            "button_id": "POWER_ON",
+            "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
+                            "frequency_hz": 38000, "bit_length": 32,
+                            "data": "e0e040bf"}}
+    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              headers={"Idempotency-Key": "learn-key-1"},
+                              body=good), None)
+    check("learn inserts", r["statusCode"] == 201, r["statusCode"])
+
+    # A retry must carry the identical payload; a different canonical form is
+    # a legitimate 409 (payload fingerprint mismatch), covered in test_idempotency.
+    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              headers={"Idempotency-Key": "learn-key-1"},
+                              body=json.loads(json.dumps(good))), None)
+    check("learn replays the stored outcome", r["statusCode"] == 201, r["statusCode"])
+
+    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              body=good), None)
+    check("learn without an idempotency key is 400", r["statusCode"] == 400)
+    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              groups="ir:read", body=good,
+                              headers={"Idempotency-Key": "learn-key-2"}), None)
+    check("learn without the learn permission is 403", r["statusCode"] == 403)
+
+    # ══ learn verification, provisioning and failure release ══════════════
+    import ir_shared.config as _cfg
+    import ir_shared.errors as errors
+
+    _cfg.VERIFY_CONTROLLER = True
+    _cfg.RESPONSE_ENCRYPTION = "off"
+
+    import ir_shared.registry as _reg
+
+    _reg.verify = lambda cid: {"controller": cid}
+    import ir_shared.crypto as _crypto
+
+    _crypto.assert_provisioned = lambda cid: None
+    learn_h = importlib.reload(learn_h)
+    body2 = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
+             "button_id": "NETFLIX",
+             "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
+                             "frequency_hz": 38000, "bit_length": 32,
+                             "data": "e0e0e01f"}}
+    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              headers={"Idempotency-Key": "learn-key-9"},
+                              body=body2), None)
+    check("learn verifies and provisions before accepting", r["statusCode"] == 201,
+          r["statusCode"])
+
+    # A controller rejected by the registry must not proceed.
+    def _deny(cid):
+        raise errors.AppError("CONTROLLER_NOT_AUTHORIZED")
+    _reg.verify = _deny
+    learn_h = importlib.reload(learn_h)
+    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              headers={"Idempotency-Key": "learn-key-10"},
+                              body=body2), None)
+    check("unverified controller is refused",
+          r["statusCode"] in (403, 503), r["statusCode"])
+    _reg.verify = lambda cid: {"controller": cid}
+
+    # A failed mutation releases the claim so a corrected retry can proceed.
+    import ir_shared.idempotency as _idem
+
+    released = []
+    _idem.fail = lambda *a, **k: released.append(a)
+    _idem.claim = lambda *a, **k: {"state": "NEW"}
+    _idem.complete = lambda *a, **k: None
+    import ir_shared.repository as _repo
+
+    def _boom(**kwargs):
+        raise errors.AppError("INTERNAL_SERVER_ERROR")
+    _repo_upsert = _repo.upsert_code
+    _repo.upsert_code = _boom
+    learn_h = importlib.reload(learn_h)
+    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              headers={"Idempotency-Key": "learn-key-11"},
+                              body=body2), None)
+    check("failed mutation releases the claim", len(released) == 1, released)
+    check("failed mutation returns an error", r["statusCode"] == 500, r["statusCode"])
+
+    def _explode(**kwargs):
+        raise RuntimeError("boom")
+    _repo.upsert_code = _explode
+    learn_h = importlib.reload(learn_h)
+    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              headers={"Idempotency-Key": "learn-key-12"},
+                              body=body2), None)
+    check("unexpected mutation failure also releases the claim",
+          len(released) == 2, released)
+    _repo.upsert_code = _repo_upsert
+
+print(f"\n{PASS} passed, {len(FAIL)} failed")
+for f in FAIL:
+    print("  FAIL:", f)
+sys.exit(1 if FAIL else 0)

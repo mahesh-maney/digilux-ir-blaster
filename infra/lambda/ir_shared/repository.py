@@ -367,7 +367,8 @@ def _transact_code_write(manufacturer, device_type, model_number, sk, *,
                  "data": {**_public_base(base, manufacturer, device_type,
                                          model_number, sk),
                           "action": action},
-                 "target": _target(base)}),
+                 "target": _target(base)},
+                idem["fingerprint"]),
         }})
 
     try:
@@ -497,7 +498,8 @@ def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
         items.append({"Put": {
             "TableName": os.environ.get("IDEMPOTENCY_TABLE", ""),
             "Item": idempotency.completion_item(
-                idem["principal"], idem["route"], idem["key"], payload),
+                idem["principal"], idem["route"], idem["key"], payload,
+                idem["fingerprint"]),
         }})
 
     try:
@@ -522,7 +524,8 @@ def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
         repeat.append({"Put": {
             "TableName": os.environ.get("IDEMPOTENCY_TABLE", ""),
             "Item": idempotency.completion_item(
-                idem["principal"], idem["route"], idem["key"], payload),
+                idem["principal"], idem["route"], idem["key"], payload,
+                idem["fingerprint"]),
         }})
     try:
         _ddb.meta.client.transact_write_items(TransactItems=repeat,

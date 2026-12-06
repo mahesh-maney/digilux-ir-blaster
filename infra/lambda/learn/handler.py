@@ -87,7 +87,8 @@ def _dispatch(request):
     # #2: the repository owns completion composition because only it knows the
     # outcome (INSERT / UPDATE / CONFLICT). Every outcome is written in the same
     # transaction as its business effect.
-    idem_ctx = {"principal": request.actor, "route": ROUTE, "key": idem_key}
+    idem_ctx = {"principal": request.actor, "route": ROUTE, "key": idem_key,
+                "fingerprint": fingerprint}
 
     try:
         result = repository.upsert_code(

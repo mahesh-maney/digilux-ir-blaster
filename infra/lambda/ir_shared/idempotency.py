@@ -168,17 +168,20 @@ def claim(principal: str, route: str, idem_key: str, payload_fingerprint: str) -
 
 
 def completion_item(principal: str, route: str, idem_key: str,
-                    outcome: dict) -> dict:
+                    outcome: dict, payload_fingerprint: str) -> dict:
     """The full record to write when a request completes (#3).
 
-    Returned so the caller can write it inside the same transaction as the
-    business mutation, instead of a second independent write.
+    This is a Put, so it REPLACES the item claimed earlier. It must therefore
+    carry `fingerprint`: without it the next retry compares None against the
+    request fingerprint and reports IDEMPOTENCY_KEY_CONFLICT — turning every
+    legitimate replay into a 409.
     """
     key = _key(principal, route, idem_key)
     now = int(time.time())
     return {
         **key,
         "status": "COMPLETE",
+        "fingerprint": payload_fingerprint,
         "outcome": json.dumps(outcome, default=str),
         "created_at": now,
         "completed_at": now,
