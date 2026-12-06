@@ -17,42 +17,60 @@ IR has two kinds of caller, both over HTTPS:
 
 ## Dev (deployed): `digilux-ir-dev`
 
-1. Import `digilux-ir-dev.postman_collection.json` and `..._environment.json`.
-2. **App:** set `username` and `password` in the **Digilux IR dev** environment. Use any
-   existing user of the platform pool (the same login as the mobile app). Run
-   **0. Sign in (app)**, which stores the ID token. Tokens last an hour.
-3. **Controller (optional):** these steps need a registered controller's certificate
-   and private key (`device.crt` / `device.key`).
-   - In Postman **Settings → Certificates → Add certificate**, set the host to
-     `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and pick the CRT and KEY
-     files.
-   - Set `controllerId` to the controller's thing name.
-   - Run **1. Controller credentials**. It stores `accessKeyId`, `secretAccessKey` and
-     `sessionToken`, which last an hour.
-   - Folders 3 and 4 sign with Postman's built-in **AWS Signature** auth using those
-     credentials.
-   - Responses to a controller are encrypted to its key. Set `encryptionKeyB64` to that
-     controller's key to decrypt them in the Postman app.
+**Import and run. Authentication is automatic.** A collection-level script handles it:
+- **App requests:** signs the app user in to Cognito, and signs in again before the
+  token expires.
+- **Controller requests:** fetches AWS credentials for the controller certificate, and
+  fetches new ones before they expire.
+
+Every default (URL, client id, role alias and so on) is built into the collection, so
+it works without choosing an environment.
+
+### Quickest path: everything filled in for you
+```bash
+cd infra
+./.venv/bin/python tools/dev_test_controller.py create --yes   # once: test controller in dev
+./.venv/bin/python tools/dev_test_controller.py postman-env    # asks for an app login
+```
+Then in Postman:
+1. Import `postman/digilux-ir-dev.postman_collection.json` and
+   `.local/postman/digilux-ir-dev-ready.postman_environment.json`.
+2. Select the **Digilux IR dev (ready)** environment.
+3. Run the collection, or click any request.
+
+The environment holds the test controller's credentials (valid for 1 hour), its
+decryption key, and the app login. After an hour, run `postman-env` again and re-import.
+
+### Without the helper
+- **App requests:** set `username` / `password` in the collection's **Variables** tab.
+  Use any existing app user.
+- **Controller requests:** in Postman **Settings → Certificates**, add the controller's
+  `device.crt` / `device.key` for host
+  `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com`. Then set `controllerId` to
+  its thing name and `encryptionKeyB64` to its key. The collection fetches credentials
+  itself.
 
 | Folder | Requests | Notes |
 |---|---:|---|
-| 0. Sign in (app) | 1 | stores `idToken` |
-| 1. Controller credentials | 1 | mutual TLS with the device certificate |
-| App: catalog | 6 | manufacturers, device types, models, buttons, next page, GET codes |
-| 3. Controller: learn | 7 | insert, replay, conflict 409, key reuse 409, invalid button 422, opaque code 422, missing key 400 |
-| 4. Controller: download | 3 | model, cursor, unknown model 404 |
-| 5. Security and errors | 7 | no token → 401, app token on learn/download → 403, 4 validation errors |
+| 1. Controller: learn | 6 | insert, replay, key reuse 409, invalid button 422, opaque code 422, missing key 400 |
+| 2. Controller: download | 3 | model, cursor, unknown model 404 |
+| 3. App: catalog | 6 | manufacturers, device types, models, buttons, next page, GET codes |
+| 4. Security and errors | 7 | no token → 401, app token on learn/download → 403, 4 validation errors |
+| 5. Optional: conflict | 1 | 409 RED. **Sends a real RED alert email** to the alert list |
 
-**The repository starts empty.** Until a controller has learned something, lists
-return `[]` and *Get codes* returns `404`. The tests accept both.
+Dev requests use a clearly-test model (`DigiluxTest` / `TV` / `IR-POSTMAN-1`), so runs
+never touch real catalog entries. Change `manufacturer` / `modelNumber` to read real
+data.
 
-**Requirements for a dev controller:**
-- **Registration:** the thing exists, its certificate is ACTIVE, and its subscription
-  is ACTIVE.
-- **IoT policy:** its policy allows `iot:AssumeRoleWithCertificate` on the role alias.
-  Today's fleet policy allows everything, so this already holds.
-- **Encryption key:** the controller has a key `CTRL-<thing>` in `digilux-ir-encryption`,
-  because encryption is enforced in dev.
+**What a controller needs** (the test controller has all of it):
+- **Registration:** a registered thing with an ACTIVE certificate and an ACTIVE
+  subscription.
+- **IoT policy:** allows `iot:AssumeRoleWithCertificate` on `rolealias/digilux-ir-controller`.
+- **Encryption key:** `CTRL-<thing>` in `digilux-ir-encryption`. Encryption is enforced
+  in dev, so a controller without a key can't learn.
+
+Remove the test controller with `tools/dev_test_controller.py delete --yes`. Codes it
+learned stay in the repository.
 
 ## Local: `digilux-ir-local`
 
@@ -86,8 +104,7 @@ run the harness without `--encrypt`. The encrypted path is covered by
 ## Expected results
 
 - **Local under newman** (no `--encrypt`): 25 requests, 44 assertions, 0 failures.
-- **Dev:** app requests pass. Data-dependent reads accept `[]` / `404`. Controller
-  folders pass once the certificate is configured.
+- **Dev:** folders 1–4 pass with the ready environment.
 
 ## Regenerating
 

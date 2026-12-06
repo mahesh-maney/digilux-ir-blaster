@@ -1,98 +1,959 @@
 {
   "info": {
-    "_postman_id": "63e10040-52e8-47bc-b3a5-b01a41388800",
-    "name": "Digilux IR (dev, deployed REST API)",
-    "description": "Tests the deployed IR API in the dev account.\n\n**App** (folders 0, 2): fill `username` / `password` (any existing user of the platform pool), run *0. Sign in*, then the reads.\n\n**Controller** (folders 1, 3, 4): needs a registered controller's certificate. Add it in Postman Settings -> Certificates for the credentials host, set `controllerId` to its thing name, run *1. Controller credentials*, then learn/download (signed with Postman's AWS Signature auth). Responses are encrypted to the controller's key; set `encryptionKeyB64` to decrypt them.\n\nThe repository starts empty: lists return [] and codes return 404 until a controller has learned something.",
+    "_postman_id": "cc817885-f482-449a-ab11-8526fd8dd803",
+    "name": "Digilux IR (dev)",
+    "description": "The deployed IR API in the dev account. **Import and run**: authentication is automatic.\n\n- **App requests** (folder 3, and 4): set `username` / `password` once (any existing app user) in the collection's Variables tab. The collection signs in and renews the token itself.\n- **Controller requests** (folders 1, 2): signed with AWS credentials issued for the controller certificate. Easiest: run `tools/dev_test_controller.py postman-env` and import the environment it writes (it also fills the app login and the decryption key). Or add the controller certificate in Postman Settings -> Certificates for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the collection fetches credentials itself.\n\nController responses are encrypted to the controller's key; with `encryptionKeyB64` set they are decrypted before the tests run.\n\nRun order: folders 1 -> 4. Folder 5 sends a real RED alert email.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
     {
-      "name": "0. Sign in (app)",
+      "name": "1. Controller: learn",
       "item": [
         {
-          "name": "Sign in (Cognito) -> idToken",
+          "name": "Learn a code  [new key]",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Content-Type",
-                "value": "application/x-amz-json-1.1",
+                "value": "application/json",
                 "type": "text",
                 "disabled": false
               },
               {
-                "key": "X-Amz-Target",
-                "value": "AWSCognitoIdentityProviderService.InitiateAuth",
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
                 "type": "text",
                 "disabled": false
               }
             ],
             "url": {
-              "raw": "https://cognito-idp.{{region}}.amazonaws.com/",
-              "protocol": "https",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
               "host": [
-                "cognito-idp",
-                "{{region}}",
-                "amazonaws",
-                "com"
+                "{{baseUrl}}"
               ],
               "path": [
-                ""
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "POST /api/v1/ir/codes/learn, signed by the controller. The pre-request script mints a fresh Idempotency-Key.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"AuthFlow\": \"USER_PASSWORD_AUTH\",\n  \"ClientId\": \"{{cognitoClientId}}\",\n  \"AuthParameters\": {\n    \"USERNAME\": \"{{username}}\",\n    \"PASSWORD\": \"{{password}}\"\n  }\n}"
-            },
-            "description": "Uses the platform's `digilux` app client (password sign-in enabled, no client secret). Any existing app user works; IR needs no groups. Stores the ID token in {{idToken}}."
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('signed in', () => pm.response.to.have.status(200));",
-                  "pm.test('ID token captured', () => {",
-                  "    const r = pm.response.json().AuthenticationResult;",
-                  "    pm.expect(r && r.IdToken).to.be.a('string');",
-                  "    pm.environment.set('idToken', r.IdToken);",
-                  "});"
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('accepted', () => pm.expect([201, 200]).to.include(pm.response.code));",
+                  "t('action is reported', () =>",
+                  "    pm.expect(pm.response.json().data.action).to.be.oneOf(['INSERTED', 'UPDATED']));"
                 ]
               }
             }
           ]
-        }
-      ]
-    },
-    {
-      "name": "1. Controller credentials",
-      "item": [
+        },
         {
-          "name": "Get controller credentials (certificate)",
+          "name": "Replay same Idempotency-Key  [idempotent]",
           "request": {
-            "method": "GET",
+            "method": "POST",
             "header": [
               {
-                "key": "x-amzn-iot-thingname",
-                "value": "{{controllerId}}",
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
                 "type": "text",
                 "disabled": false
               }
             ],
             "url": {
-              "raw": "https://{{credentialsEndpoint}}/role-aliases/{{roleAlias}}/credentials",
-              "protocol": "https",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
               "host": [
-                "{{credentialsEndpoint}}"
+                "{{baseUrl}}"
               ],
               "path": [
-                "role-aliases",
-                "{{roleAlias}}",
-                "credentials"
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
               ]
             },
-            "description": "Mutual TLS: Postman must present the controller's certificate. In Postman Settings -> Certificates, add a client certificate for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` (CRT = device.crt, KEY = device.key). Stores short-lived AWS credentials (1 hour) used by the controller requests' AWS Signature auth."
+            "description": "A retry after a timeout must never write twice.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reuse the key minted by \"Learn a code  [new key]\" so this call is a replay.",
+                  "const prior = pm.collectionVariables.get('idemKey:Learn a code  [new key]');",
+                  "pm.variables.set('idemKey', prior || 'no-prior-key');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('replay returns the stored outcome', () =>",
+                  "    pm.expect([200, 201]).to.include(pm.response.code));",
+                  "t('message mentions replay', () =>",
+                  "    pm.expect(pm.response.json().message.toLowerCase()).to.include('replay'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Key reuse, different payload  [expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_ON\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reuse the key minted by \"Learn a code  [new key]\" so this call is a replay.",
+                  "const prior = pm.collectionVariables.get('idemKey:Learn a code  [new key]');",
+                  "pm.variables.set('idemKey', prior || 'no-prior-key');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('reuse refused', () => pm.response.to.have.status(409));",
+                  "t('idempotency conflict code', () =>",
+                  "    pm.expect(pm.response.json().error.error_code).to.eql('IDEMPOTENCY_KEY_CONFLICT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid button for device  [expect 422]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "TURBO is an AC button and cannot be learned for a TV.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TURBO\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('inapplicable button refused', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Opaque code string  [expect 422]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": \"E0E040BF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('opaque string refused', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing Idempotency-Key  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           },
           "event": [
             {
@@ -100,15 +961,83 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('credentials issued for the certificate', () => pm.response.to.have.status(200));",
-                  "pm.test('stored for signing', () => {",
-                  "    const c = pm.response.json().credentials;",
-                  "    pm.expect(c && c.accessKeyId).to.be.a('string');",
-                  "    pm.environment.set('accessKeyId', c.accessKeyId);",
-                  "    pm.environment.set('secretAccessKey', c.secretAccessKey);",
-                  "    pm.environment.set('sessionToken', c.sessionToken);",
-                  "    pm.environment.set('credentialsExpire', c.expiration);",
-                  "});"
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('key required', () => pm.response.to.have.status(400));"
                 ]
               }
             }
@@ -117,7 +1046,476 @@
       ]
     },
     {
-      "name": "App: catalog (REST, signed-in user)",
+      "name": "2. Controller: download",
+      "item": [
+        {
+          "name": "Download a model",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "POST /api/v1/ir/codes/download, signed by the controller. Encrypted to the controller's key when encryption is on.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('status is 200', () => pm.response.to.have.status(200));",
+                  "t('codes returned', () => pm.expect(pm.response.json().data.codes).to.be.an('array'));",
+                  "t('counts reported', () => pm.expect(pm.response.json().data.total_codes).to.be.a('number'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download after a cursor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "after_operation_id returns only codes after it (resume a download).",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"after_operation_id\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('cursor accepted', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown model  [expect 404]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Nobody\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"X1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('not found', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. App: catalog (Cognito, signed-in user)",
       "item": [
         {
           "name": "List manufacturers",
@@ -342,7 +1740,7 @@
                   "pm.test('versioned dictionary', () => pm.expect(pm.response.json().data.dictionary_version).to.be.a('number'));",
                   "pm.test('captures a next token for paging', () => {",
                   "    const t = pm.response.json().data.next_token;",
-                  "    if (t) { pm.environment.set('nextToken', t); }",
+                  "    if (t) { pm.collectionVariables.set('nextToken', t); }",
                   "});"
                 ]
               }
@@ -479,1703 +1877,7 @@
       ]
     },
     {
-      "name": "3. Controller: learn (needs a controller certificate)",
-      "item": [
-        {
-          "name": "Learn a code  [new key]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "{{idemKey}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "learn"
-              ]
-            },
-            "description": "POST /api/v1/ir/codes/learn, signed by the controller. The pre-request script mints a fresh Idempotency-Key.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
-                  "// variable so the replay test can deliberately reuse it.",
-                  "const name = pm.info.requestName || 'req';",
-                  "const varName = 'idemKey:' + name;",
-                  "if (!pm.environment.get(varName)) {",
-                  "    pm.environment.set(varName,",
-                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
-                  "}",
-                  "pm.variables.set('idemKey', pm.environment.get(varName));"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('accepted', () => pm.expect([201, 200]).to.include(pm.response.code));",
-                  "t('action is reported', () =>",
-                  "    pm.expect(pm.response.json().data.action).to.be.oneOf(['INSERTED', 'UPDATED']));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Replay same Idempotency-Key  [idempotent]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "{{idemKey}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "learn"
-              ]
-            },
-            "description": "A retry after a timeout must never write twice.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Reuse the key minted by \"Learn a code  [new key]\" so this call is a replay.",
-                  "const prior = pm.environment.get('idemKey:Learn a code  [new key]');",
-                  "pm.variables.set('idemKey', prior || 'no-prior-key');"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('replay returns the stored outcome', () =>",
-                  "    pm.expect([200, 201]).to.include(pm.response.code));",
-                  "t('message mentions replay', () =>",
-                  "    pm.expect(pm.response.json().message.toLowerCase()).to.include('replay'));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Conflict  [different code, expect 409]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "{{idemKey}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "learn"
-              ]
-            },
-            "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
-                  "// variable so the replay test can deliberately reuse it.",
-                  "const name = pm.info.requestName || 'req';",
-                  "const varName = 'idemKey:' + name;",
-                  "if (!pm.environment.get(varName)) {",
-                  "    pm.environment.set(varName,",
-                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
-                  "}",
-                  "pm.variables.set('idemKey', pm.environment.get(varName));"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('rejected with 409', () => pm.response.to.have.status(409));",
-                  "t('RED severity', () => pm.expect(pm.response.json().error.details.severity).to.eql('RED'));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Key reuse, different payload  [expect 409]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "{{idemKey}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "learn"
-              ]
-            },
-            "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_ON\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Reuse the key minted by \"Learn a code  [new key]\" so this call is a replay.",
-                  "const prior = pm.environment.get('idemKey:Learn a code  [new key]');",
-                  "pm.variables.set('idemKey', prior || 'no-prior-key');"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('reuse refused', () => pm.response.to.have.status(409));",
-                  "t('idempotency conflict code', () =>",
-                  "    pm.expect(pm.response.json().error.error_code).to.eql('IDEMPOTENCY_KEY_CONFLICT'));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Invalid button for device  [expect 422]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "{{idemKey}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "learn"
-              ]
-            },
-            "description": "TURBO is an AC button and cannot be learned for a TV.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TURBO\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
-                  "// variable so the replay test can deliberately reuse it.",
-                  "const name = pm.info.requestName || 'req';",
-                  "const varName = 'idemKey:' + name;",
-                  "if (!pm.environment.get(varName)) {",
-                  "    pm.environment.set(varName,",
-                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
-                  "}",
-                  "pm.variables.set('idemKey', pm.environment.get(varName));"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('inapplicable button refused', () => pm.response.to.have.status(422));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Opaque code string  [expect 422]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "{{idemKey}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "learn"
-              ]
-            },
-            "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": \"E0E040BF\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
-                  "// variable so the replay test can deliberately reuse it.",
-                  "const name = pm.info.requestName || 'req';",
-                  "const varName = 'idemKey:' + name;",
-                  "if (!pm.environment.get(varName)) {",
-                  "    pm.environment.set(varName,",
-                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
-                  "}",
-                  "pm.variables.set('idemKey', pm.environment.get(varName));"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('opaque string refused', () => pm.response.to.have.status(422));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Missing Idempotency-Key  [expect 400]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "learn"
-              ]
-            },
-            "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('key required', () => pm.response.to.have.status(400));"
-                ]
-              }
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "name": "4. Controller: download",
-      "item": [
-        {
-          "name": "Download a model",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "download"
-              ]
-            },
-            "description": "POST /api/v1/ir/codes/download, signed by the controller. Encrypted to the controller's key when encryption is on.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('status is 200', () => pm.response.to.have.status(200));",
-                  "t('codes returned', () => pm.expect(pm.response.json().data.codes).to.be.an('array'));",
-                  "t('counts reported', () => pm.expect(pm.response.json().data.total_codes).to.be.a('number'));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Download after a cursor",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "download"
-              ]
-            },
-            "description": "after_operation_id returns only codes after it (resume a download).",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"after_operation_id\": 0\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('cursor accepted', () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Unknown model  [expect 404]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "download"
-              ]
-            },
-            "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"Nobody\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"X1\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('not found', () => pm.response.to.have.status(404));"
-                ]
-              }
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "name": "5. Security and errors",
+      "name": "4. Security and errors",
       "item": [
         {
           "name": "No token  [expect 401]",
@@ -2273,11 +1975,11 @@
                   "// variable so the replay test can deliberately reuse it.",
                   "const name = pm.info.requestName || 'req';",
                   "const varName = 'idemKey:' + name;",
-                  "if (!pm.environment.get(varName)) {",
-                  "    pm.environment.set(varName,",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
                   "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
                   "}",
-                  "pm.variables.set('idemKey', pm.environment.get(varName));"
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
                 ]
               }
             },
@@ -2556,8 +2258,360 @@
           ]
         }
       ]
+    },
+    {
+      "name": "5. Optional: conflict (sends a RED alert email)",
+      "item": [
+        {
+          "name": "Conflict  [different code, expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('rejected with 409', () => pm.response.to.have.status(409));",
+                  "t('RED severity', () => pm.expect(pm.response.json().error.details.severity).to.eql('RED'));"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Learns a different code for the same button, which IR treats as a conflict: 409, an audit row and a RED alert email to the alert list."
     }
   ],
-  "event": [],
-  "variable": []
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Automatic authentication for every request in this collection.",
+          "//   app requests (Authorization: {{idToken}})  -> Cognito sign-in with",
+          "//       username/password, cached until the ID token is near expiry",
+          "//   controller requests (AWS Signature auth)    -> AWS credentials from the",
+          "//       IoT credentials provider, cached until near expiry. Fetching them needs",
+          "//       the controller certificate: either configured in Postman (Settings ->",
+          "//       Certificates) or pre-filled by tools/dev_test_controller.py postman-env.",
+          "const get = (k) => pm.variables.get(k);",
+          "const store = (k, v) => {",
+          "    if (pm.environment && pm.environment.name) { pm.environment.set(k, v); }",
+          "    else { pm.collectionVariables.set(k, v); }",
+          "};",
+          "const SKEW_MS = 2 * 60 * 1000;",
+          "",
+          "function jwtExpiryMs(token) {",
+          "    try {",
+          "        let part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+          "        while (part.length % 4) { part += '='; }",
+          "        return JSON.parse(atob(part)).exp * 1000;",
+          "    } catch (e) { return 0; }",
+          "}",
+          "",
+          "const isController = !!(pm.request.auth && pm.request.auth.type === 'awsv4');",
+          "const authHeader = pm.request.headers.get('Authorization') || '';",
+          "const isApp = !isController && authHeader.indexOf('idToken') >= 0;",
+          "",
+          "if (isApp) {",
+          "    const token = get('idToken');",
+          "    if (!token || jwtExpiryMs(token) - Date.now() < SKEW_MS) {",
+          "        if (!get('username') || !get('password')) {",
+          "            throw new Error('App requests need a login: set username and password '",
+          "                + '(collection Variables tab, or the environment).');",
+          "        }",
+          "        pm.sendRequest({",
+          "            url: 'https://cognito-idp.' + get('region') + '.amazonaws.com/',",
+          "            method: 'POST',",
+          "            header: { 'Content-Type': 'application/x-amz-json-1.1',",
+          "                      'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth' },",
+          "            body: { mode: 'raw', raw: JSON.stringify({",
+          "                AuthFlow: 'USER_PASSWORD_AUTH', ClientId: get('cognitoClientId'),",
+          "                AuthParameters: { USERNAME: get('username'), PASSWORD: get('password') } }) }",
+          "        }, (err, res) => {",
+          "            const r = !err && res.code === 200 && res.json().AuthenticationResult;",
+          "            if (r && r.IdToken) { store('idToken', r.IdToken); console.log('signed in as', get('username')); }",
+          "            else { console.error('Cognito sign-in failed', err || res.code, res && res.text()); }",
+          "        });",
+          "    }",
+          "}",
+          "",
+          "if (isController) {",
+          "    const expires = Date.parse(get('credentialsExpire') || '') || 0;",
+          "    if (!get('accessKeyId') || expires - Date.now() < SKEW_MS) {",
+          "        pm.sendRequest({",
+          "            url: 'https://' + get('credentialsEndpoint') + '/role-aliases/' + get('roleAlias') + '/credentials',",
+          "            method: 'GET',",
+          "            header: { 'x-amzn-iot-thingname': get('controllerId') }",
+          "        }, (err, res) => {",
+          "            if (!err && res.code === 200) {",
+          "                const c = res.json().credentials;",
+          "                store('accessKeyId', c.accessKeyId);",
+          "                store('secretAccessKey', c.secretAccessKey);",
+          "                store('sessionToken', c.sessionToken);",
+          "                store('credentialsExpire', c.expiration);",
+          "                console.log('controller credentials refreshed until', c.expiration);",
+          "            } else {",
+          "                console.error('Controller credentials unavailable (' + (err || res.code) + '). '",
+          "                    + 'Configure the controller certificate for ' + get('credentialsEndpoint')",
+          "                    + ' in Postman Settings -> Certificates, or re-run '",
+          "                    + 'tools/dev_test_controller.py postman-env and re-import the environment.');",
+          "            }",
+          "        });",
+          "    }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev",
+      "type": "string"
+    },
+    {
+      "key": "region",
+      "value": "ap-south-1",
+      "type": "string"
+    },
+    {
+      "key": "cognitoClientId",
+      "value": "q7189jitfkk4ttesepkgls491",
+      "type": "string"
+    },
+    {
+      "key": "username",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "password",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "idToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "credentialsEndpoint",
+      "value": "c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com",
+      "type": "string"
+    },
+    {
+      "key": "roleAlias",
+      "value": "digilux-ir-controller",
+      "type": "string"
+    },
+    {
+      "key": "controllerId",
+      "value": "ir-test-controller",
+      "type": "string"
+    },
+    {
+      "key": "accessKeyId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "secretAccessKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "sessionToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "credentialsExpire",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "encryptionKeyB64",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "manufacturer",
+      "value": "DigiluxTest",
+      "type": "string"
+    },
+    {
+      "key": "deviceType",
+      "value": "TV",
+      "type": "string"
+    },
+    {
+      "key": "modelNumber",
+      "value": "IR-POSTMAN-1",
+      "type": "string"
+    }
+  ]
 }

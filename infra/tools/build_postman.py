@@ -27,8 +27,7 @@ PASS = """
 //
 // JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag
 // Additional authenticated data is the protected-header segment AS TEXT.
-const env = pm.environment;
-const keyB64 = env.get('encryptionKeyB64');
+const keyB64 = pm.variables.get('encryptionKeyB64');
 
 function b64urlToBytes(s) {
     let t = s.replace(/-/g, '+').replace(/_/g, '/');
@@ -79,7 +78,7 @@ if (body && body.payload && typeof crypto === 'undefined') {
                 const text = new TextDecoder().decode(buf);
                 const plain = JSON.parse(text);
                 pm.response.json = () => plain;
-                env.set('lastDecrypted', text);
+                pm.collectionVariables.set('lastDecrypted', text);
                 console.log('decrypted ->', plain.code);
             });
     }
@@ -101,16 +100,16 @@ PRE_LEARN = """
 // variable so the replay test can deliberately reuse it.
 const name = pm.info.requestName || 'req';
 const varName = 'idemKey:' + name;
-if (!pm.environment.get(varName)) {
-    pm.environment.set(varName,
+if (!pm.collectionVariables.get(varName)) {
+    pm.collectionVariables.set(varName,
         'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));
 }
-pm.variables.set('idemKey', pm.environment.get(varName));
+pm.variables.set('idemKey', pm.collectionVariables.get(varName));
 """
 
 REPLAY_PRE = """
 // Reuse the key minted by "Learn a code  [new key]" so this call is a replay.
-const prior = pm.environment.get('idemKey:Learn a code  [new key]');
+const prior = pm.collectionVariables.get('idemKey:Learn a code  [new key]');
 pm.variables.set('idemKey', prior || 'no-prior-key');
 """
 
@@ -236,7 +235,7 @@ pm.test('has buttons', () => pm.expect(pm.response.json().data.buttons).to.be.an
 pm.test('versioned dictionary', () => pm.expect(pm.response.json().data.dictionary_version).to.be.a('number'));
 pm.test('captures a next token for paging', () => {
     const t = pm.response.json().data.next_token;
-    if (t) { pm.environment.set('nextToken', t); }
+    if (t) { pm.collectionVariables.set('nextToken', t); }
 });
 """),
         req("Next page (token)", "GET", "/api/v1/ir/buttons", auth=auth, decrypt=decrypt,
@@ -383,79 +382,122 @@ local_env = {
         {"key": "modelNumber", "value": "UA43AU7700", "type": "default", "enabled": True},
         {"key": "encryptionKeyB64", "value": "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
          "type": "secret", "enabled": True},
-        {"key": "nextToken", "value": "", "type": "default", "enabled": True},
-        {"key": "lastDecrypted", "value": "", "type": "default", "enabled": True},
     ],
     "_postman_variable_scope": "environment",
 }
 
-# ── dev collection (deployed REST API) ────────────────────────────────────────
-SIGN_IN_TESTS = """\
-pm.test('signed in', () => pm.response.to.have.status(200));
-pm.test('ID token captured', () => {
-    const r = pm.response.json().AuthenticationResult;
-    pm.expect(r && r.IdToken).to.be.a('string');
-    pm.environment.set('idToken', r.IdToken);
-});
-"""
-sign_in = {
-    "name": "Sign in (Cognito) -> idToken",
-    "request": {
-        "method": "POST",
-        "header": hdr(("Content-Type", "application/x-amz-json-1.1"),
-                      ("X-Amz-Target", "AWSCognitoIdentityProviderService.InitiateAuth")),
-        "url": {"raw": "https://cognito-idp.{{region}}.amazonaws.com/",
-                "protocol": "https", "host": ["cognito-idp", "{{region}}", "amazonaws", "com"],
-                "path": [""]},
-        "body": {"mode": "raw", "raw": json.dumps({
-            "AuthFlow": "USER_PASSWORD_AUTH", "ClientId": "{{cognitoClientId}}",
-            "AuthParameters": {"USERNAME": "{{username}}", "PASSWORD": "{{password}}"}},
-            indent=2)},
-        "description": "Uses the platform's `digilux` app client (password sign-in "
-                       "enabled, no client secret). Any existing app user works; "
-                       "IR needs no groups. Stores the ID token in {{idToken}}.",
-    },
-    "event": [{"listen": "test", "script": {"type": "text/javascript",
-                                            "exec": SIGN_IN_TESTS.strip().splitlines()}}],
+# ── dev collection (deployed API) ─────────────────────────────────────────────
+# Runs with no manual steps: a collection-level pre-request script signs the app
+# user in (Cognito) and fetches controller credentials (IoT credentials
+# provider) whenever a request needs them and what is stored has expired.
+AUTO_AUTH = """
+// Automatic authentication for every request in this collection.
+//   app requests (Authorization: {{idToken}})  -> Cognito sign-in with
+//       username/password, cached until the ID token is near expiry
+//   controller requests (AWS Signature auth)    -> AWS credentials from the
+//       IoT credentials provider, cached until near expiry. Fetching them needs
+//       the controller certificate: either configured in Postman (Settings ->
+//       Certificates) or pre-filled by tools/dev_test_controller.py postman-env.
+const get = (k) => pm.variables.get(k);
+const store = (k, v) => {
+    if (pm.environment && pm.environment.name) { pm.environment.set(k, v); }
+    else { pm.collectionVariables.set(k, v); }
+};
+const SKEW_MS = 2 * 60 * 1000;
+
+function jwtExpiryMs(token) {
+    try {
+        let part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        while (part.length % 4) { part += '='; }
+        return JSON.parse(atob(part)).exp * 1000;
+    } catch (e) { return 0; }
 }
-CREDENTIALS_TESTS = """\
-pm.test('credentials issued for the certificate', () => pm.response.to.have.status(200));
-pm.test('stored for signing', () => {
-    const c = pm.response.json().credentials;
-    pm.expect(c && c.accessKeyId).to.be.a('string');
-    pm.environment.set('accessKeyId', c.accessKeyId);
-    pm.environment.set('secretAccessKey', c.secretAccessKey);
-    pm.environment.set('sessionToken', c.sessionToken);
-    pm.environment.set('credentialsExpire', c.expiration);
-});
-"""
-get_credentials = {
-    "name": "Get controller credentials (certificate)",
-    "request": {
-        "method": "GET",
-        "header": hdr(("x-amzn-iot-thingname", "{{controllerId}}")),
-        "url": {"raw": "https://{{credentialsEndpoint}}/role-aliases/{{roleAlias}}/credentials",
-                "protocol": "https", "host": ["{{credentialsEndpoint}}"],
-                "path": ["role-aliases", "{{roleAlias}}", "credentials"]},
-        "description": (
-            "Mutual TLS: Postman must present the controller's certificate. In Postman "
-            "Settings -> Certificates, add a client certificate for host "
-            "`c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` (CRT = device.crt, "
-            "KEY = device.key). Stores short-lived AWS credentials (1 hour) used by the "
-            "controller requests' AWS Signature auth."),
-    },
-    "event": [{"listen": "test", "script": {"type": "text/javascript",
-                                            "exec": CREDENTIALS_TESTS.strip().splitlines()}}],
+
+const isController = !!(pm.request.auth && pm.request.auth.type === 'awsv4');
+const authHeader = pm.request.headers.get('Authorization') || '';
+const isApp = !isController && authHeader.indexOf('idToken') >= 0;
+
+if (isApp) {
+    const token = get('idToken');
+    if (!token || jwtExpiryMs(token) - Date.now() < SKEW_MS) {
+        if (!get('username') || !get('password')) {
+            throw new Error('App requests need a login: set username and password '
+                + '(collection Variables tab, or the environment).');
+        }
+        pm.sendRequest({
+            url: 'https://cognito-idp.' + get('region') + '.amazonaws.com/',
+            method: 'POST',
+            header: { 'Content-Type': 'application/x-amz-json-1.1',
+                      'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth' },
+            body: { mode: 'raw', raw: JSON.stringify({
+                AuthFlow: 'USER_PASSWORD_AUTH', ClientId: get('cognitoClientId'),
+                AuthParameters: { USERNAME: get('username'), PASSWORD: get('password') } }) }
+        }, (err, res) => {
+            const r = !err && res.code === 200 && res.json().AuthenticationResult;
+            if (r && r.IdToken) { store('idToken', r.IdToken); console.log('signed in as', get('username')); }
+            else { console.error('Cognito sign-in failed', err || res.code, res && res.text()); }
+        });
+    }
 }
-dev_controller = controller_folders([], pm_auth=AWS_SIGV4)
-dev_controller[0]["name"] = "3. Controller: learn (needs a controller certificate)"
-dev_controller[1]["name"] = "4. Controller: download"
+
+if (isController) {
+    const expires = Date.parse(get('credentialsExpire') || '') || 0;
+    if (!get('accessKeyId') || expires - Date.now() < SKEW_MS) {
+        pm.sendRequest({
+            url: 'https://' + get('credentialsEndpoint') + '/role-aliases/' + get('roleAlias') + '/credentials',
+            method: 'GET',
+            header: { 'x-amzn-iot-thingname': get('controllerId') }
+        }, (err, res) => {
+            if (!err && res.code === 200) {
+                const c = res.json().credentials;
+                store('accessKeyId', c.accessKeyId);
+                store('secretAccessKey', c.secretAccessKey);
+                store('sessionToken', c.sessionToken);
+                store('credentialsExpire', c.expiration);
+                console.log('controller credentials refreshed until', c.expiration);
+            } else {
+                console.error('Controller credentials unavailable (' + (err || res.code) + '). '
+                    + 'Configure the controller certificate for ' + get('credentialsEndpoint')
+                    + ' in Postman Settings -> Certificates, or re-run '
+                    + 'tools/dev_test_controller.py postman-env and re-import the environment.');
+            }
+        });
+    }
+}
+"""
+
+DEV_DEFAULTS = [
+    ("baseUrl", "https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev", "default"),
+    ("region", "ap-south-1", "default"),
+    ("cognitoClientId", "q7189jitfkk4ttesepkgls491", "default"),
+    ("username", "", "default"),
+    ("password", "", "secret"),
+    ("idToken", "", "secret"),
+    ("credentialsEndpoint", "c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com", "default"),
+    ("roleAlias", "digilux-ir-controller", "default"),
+    ("controllerId", "ir-test-controller", "default"),
+    ("accessKeyId", "", "secret"),
+    ("secretAccessKey", "", "secret"),
+    ("sessionToken", "", "secret"),
+    ("credentialsExpire", "", "default"),
+    ("encryptionKeyB64", "", "secret"),
+    # A clearly-test model, so dev runs never touch real catalog entries.
+    ("manufacturer", "DigiluxTest", "default"),
+    ("deviceType", "TV", "default"),
+    ("modelNumber", "IR-POSTMAN-1", "default"),
+]
+
+learn_folder, download_folder = controller_folders([], pm_auth=AWS_SIGV4)
+conflict = [i for i in learn_folder["item"] if i["name"].startswith("Conflict")]
+learn_folder["item"] = [i for i in learn_folder["item"] if not i["name"].startswith("Conflict")]
+app_folder = catalog_folder(DEV_USER, False)
+app_folder["name"] = "3. App: catalog (Cognito, signed-in user)"
+
 dev_items = [
-    {"name": "0. Sign in (app)", "item": [sign_in]},
-    {"name": "1. Controller credentials", "item": [get_credentials]},
-    catalog_folder(DEV_USER, False),
-    *dev_controller,
-    {"name": "5. Security and errors", "item": [
+    learn_folder,
+    download_folder,
+    app_folder,
+    {"name": "4. Security and errors", "item": [
         req("No token  [expect 401]", "GET", "/api/v1/ir/manufacturers", decrypt=False,
             tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(401));"),
         learn_req("App token on the learn route  [expect 403]", body=LEARN, auth=DEV_USER,
@@ -468,56 +510,47 @@ dev_items = [
                      tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"),
         *rest_errors_folder(DEV_USER, False),
     ]},
+    {"name": "5. Optional: conflict (sends a RED alert email)", "item": conflict,
+     "description": "Learns a different code for the same button, which IR treats as a "
+                    "conflict: 409, an audit row and a RED alert email to the alert list."},
 ]
 dev_collection = {
     "info": {
         "_postman_id": uid(),
-        "name": "Digilux IR (dev, deployed REST API)",
+        "name": "Digilux IR (dev)",
         "description": (
-            "Tests the deployed IR API in the dev account.\n\n"
-            "**App** (folders 0, 2): fill `username` / `password` (any existing user of "
-            "the platform pool), run *0. Sign in*, then the reads.\n\n"
-            "**Controller** (folders 1, 3, 4): needs a registered controller's "
-            "certificate. Add it in Postman Settings -> Certificates for the credentials "
-            "host, set `controllerId` to its thing name, run *1. Controller "
-            "credentials*, then learn/download (signed with Postman's AWS Signature "
-            "auth). Responses are encrypted to the controller's key; set "
-            "`encryptionKeyB64` to decrypt them.\n\n"
-            "The repository starts empty: lists return [] and codes return 404 until a "
-            "controller has learned something."
+            "The deployed IR API in the dev account. **Import and run**: "
+            "authentication is automatic.\n\n"
+            "- **App requests** (folder 3, and 4): set `username` / `password` once "
+            "(any existing app user) in the collection's Variables tab. The collection "
+            "signs in and renews the token itself.\n"
+            "- **Controller requests** (folders 1, 2): signed with AWS credentials "
+            "issued for the controller certificate. Easiest: run "
+            "`tools/dev_test_controller.py postman-env` and import the environment it "
+            "writes (it also fills the app login and the decryption key). Or add the "
+            "controller certificate in Postman Settings -> Certificates for host "
+            "`c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the "
+            "collection fetches credentials itself.\n\n"
+            "Controller responses are encrypted to the controller's key; with "
+            "`encryptionKeyB64` set they are decrypted before the tests run.\n\n"
+            "Run order: folders 1 -> 4. Folder 5 sends a real RED alert email."
         ),
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
     },
-    "item": dev_items, "event": [], "variable": [],
+    "item": dev_items,
+    "event": [{"listen": "prerequest",
+               "script": {"type": "text/javascript", "exec": AUTO_AUTH.strip().splitlines()}}],
+    "variable": [{"key": k, "value": v, "type": "string"} for k, v, _ in DEV_DEFAULTS],
 }
 dev_env = {
-    "id": uid(), "name": "Digilux IR dev",
-    "values": [
-        {"key": "baseUrl", "value": "https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev",
-         "type": "default", "enabled": True},
-        {"key": "region", "value": "ap-south-1", "type": "default", "enabled": True},
-        {"key": "cognitoClientId", "value": "q7189jitfkk4ttesepkgls491", "type": "default", "enabled": True},
-        {"key": "username", "value": "", "type": "default", "enabled": True},
-        {"key": "password", "value": "", "type": "secret", "enabled": True},
-        {"key": "idToken", "value": "", "type": "secret", "enabled": True},
-        {"key": "manufacturer", "value": "Samsung", "type": "default", "enabled": True},
-        {"key": "deviceType", "value": "TV", "type": "default", "enabled": True},
-        {"key": "modelNumber", "value": "UA43AU7700", "type": "default", "enabled": True},
-        {"key": "nextToken", "value": "", "type": "default", "enabled": True},
-        {"key": "credentialsEndpoint",
-         "value": "c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com",
-         "type": "default", "enabled": True},
-        {"key": "roleAlias", "value": "digilux-ir-controller", "type": "default", "enabled": True},
-        {"key": "controllerId", "value": "", "type": "default", "enabled": True},
-        {"key": "accessKeyId", "value": "", "type": "secret", "enabled": True},
-        {"key": "secretAccessKey", "value": "", "type": "secret", "enabled": True},
-        {"key": "sessionToken", "value": "", "type": "secret", "enabled": True},
-        {"key": "credentialsExpire", "value": "", "type": "default", "enabled": True},
-        {"key": "encryptionKeyB64", "value": "", "type": "secret", "enabled": True},
-        {"key": "lastDecrypted", "value": "", "type": "default", "enabled": True},
-    ],
+    "id": "6c1f7a52-2f8e-4a1c-9d3e-1b7a0d1e0001", "name": "Digilux IR dev",
+    "values": [{"key": k, "value": v, "type": t, "enabled": True} for k, v, t in DEV_DEFAULTS],
     "_postman_variable_scope": "environment",
 }
+
+# The local collection also carries its defaults, so it runs with no environment.
+local_collection["variable"] = [{"key": e["key"], "value": e["value"], "type": "string"}
+                                for e in local_env["values"]]
 
 out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "postman")
 os.makedirs(out, exist_ok=True)
