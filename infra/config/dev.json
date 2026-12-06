@@ -10,7 +10,8 @@
   "readBurstLimit": 40,
   "subscriptionsTable": "digilux_controller_subscriptions",
   "controllerThingTypes": [
-    "digilux-network-controller"
+    "digilux-network-controller",
+    "digilux-honeywell-network-controller"
   ],
   "verifyController": true,
   "certCacheSeconds": 30,
@@ -56,7 +57,7 @@
   "lambdaAliasName": "live",
   "latencyAlarmMs": 3000,
   "iteratorAgeAlarmMs": 300000,
-  "responseEncryption": "enforce",
+  "responseEncryption": "off",
   "encryptionKeySecret": "digilux-ir-encryption",
   "encryptionKeyCacheSeconds": 300,
   "packageEncryptionDependency": true,

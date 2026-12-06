@@ -63,11 +63,13 @@ never touch real catalog entries. Change `manufacturer` / `modelNumber` to read 
 data.
 
 **What a controller needs** (the test controller has all of it):
-- **Registration:** a registered thing with an ACTIVE certificate and an ACTIVE
+- **Registration:** a registered thing of type `digilux-network-controller` or
+  `digilux-honeywell-network-controller`, with an ACTIVE certificate and an ACTIVE
   subscription.
 - **IoT policy:** allows `iot:AssumeRoleWithCertificate` on `rolealias/digilux-ir-controller`.
-- **Encryption key:** `CTRL-<thing>` in `digilux-ir-encryption`. Encryption is enforced
-  in dev, so a controller without a key can't learn.
+- **Encryption key:** response encryption is **off in dev** (`responseEncryption: "off"`),
+  so responses are plain JSON and no key is needed. When it is turned on, each
+  controller needs `CTRL-<thing>` in `digilux-ir-encryption`.
 
 Remove the test controller with `tools/dev_test_controller.py delete --yes`. Codes it
 learned stay in the repository.
