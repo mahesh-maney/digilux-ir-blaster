@@ -191,6 +191,14 @@ def _compatible(category: str, declared: str) -> bool:
     return canonical_device_type(declared) == category
 
 
+def validate_device_type(value, *, field="device_type") -> str:
+    """CAT-06: reject missing or unsupported device types with a 400, not a guess."""
+    if not value or not str(value).strip():
+        raise errors.AppError("INVALID_REQUEST", f"{field} is required",
+                              details={"field": field})
+    return str(value).strip()
+
+
 def validate_query_int(params: dict, field: str, default: int, maximum: int) -> int:
     raw = (params or {}).get(field)
     if raw is None or raw == "":

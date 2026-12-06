@@ -37,6 +37,7 @@ from . import applog
 
 REGION = os.environ.get("AWS_REGION", "ap-south-1")
 CODES_TABLE = os.environ["CODES_TABLE"]
+BUTTONS_TABLE = os.environ["BUTTONS_TABLE"]
 CONFLICTS_TABLE = os.environ["CONFLICTS_TABLE"]
 
 _ddb = boto3.resource("dynamodb", region_name=REGION)
@@ -51,10 +52,6 @@ _UPDATE_EXPR = (
     " model_number = if_not_exists(model_number, :mn),"
     " button_id = if_not_exists(button_id, :bid),"
     " operation_id = if_not_exists(operation_id, :oid),"
-    " code_hash = if_not_exists(code_hash, :h),"
-    " button_code = if_not_exists(button_code, :bc),"
-    " first_learned_by = if_not_exists(first_learned_by, :c),"
-    " created_at = if_not_exists(created_at, :t),"
     " last_learned_by = :c, updated_at = :t,"
     " submission_count = if_not_exists(submission_count, :zero) + :one,"
     " last_request_id = :rid"
@@ -63,6 +60,10 @@ _UPDATE_EXPR = (
 
 def codes_table():
     return _ddb.Table(CODES_TABLE)
+
+
+def buttons_table():
+    return _ddb.Table(BUTTONS_TABLE)
 
 
 def conflicts_table():
@@ -93,8 +94,29 @@ def normalize(value: str) -> str:
     return text.replace("%", "%25").replace("#", "%23").upper()
 
 
+# CAT-06: a single device-type vocabulary. The platform uses both "TV" and
+# "Television"; the dictionary uses TV/AC/STB/FAN/AUDIO/PROJECTOR/MEDIA.
+_DEVICE_TYPE_ALIASES = {
+    "TELEVISION": "TV", "TVS": "TV",
+    "AIR_CONDITIONER": "AC", "AIRCONDITIONER": "AC", "ACS": "AC",
+    "SET_TOP_BOX": "STB", "SETTOPBOX": "STB", "STB_DEVICE": "STB",
+    "AUDIO_AND_VIDEO_RECEIVERS": "AUDIO", "AV_RECEIVER": "AUDIO",
+    "SPEAKERS": "AUDIO", "SOUNDBAR": "AUDIO", "SOUND_BAR": "AUDIO",
+    "FANS": "FAN",
+    "PROJECTORS": "PROJECTOR",
+    "MEDIA_PLAYER": "MEDIA", "DVD_PLAYER": "MEDIA", "BLU-RAY": "MEDIA",
+    "BLURAY": "MEDIA",
+}
+
+
+def canonical_device_type(value: str) -> str:
+    """Canonical device-type segment used in every key and catalog marker."""
+    text = normalize(value)
+    return _DEVICE_TYPE_ALIASES.get(text, text)
+
+
 def catalog_key(manufacturer: str, device_type: str, model_number: str) -> str:
-    return _SEP.join((normalize(manufacturer), normalize(device_type), normalize(model_number)))
+    return _SEP.join((normalize(manufacturer), canonical_device_type(device_type), normalize(model_number)))
 
 
 def item_sk(button_id: str) -> str:
@@ -143,20 +165,53 @@ def _now() -> str:
 def upsert_code(controller_id: str, request_id: str, manufacturer: str,
                 device_type: str, model_number: str, button_id: str,
                 button_code, operation_id: int) -> dict:
-    """Atomic conditional upsert. Returns action INSERTED|UPDATED|CONFLICT."""
+    """Atomic conditional upsert. Returns action INSERTED|UPDATED|CONFLICT.
+
+    The code item and its catalog markers are written in one transaction
+    (CAT-01), so a model can never exist as a code without being discoverable.
+    """
     ck = catalog_key(manufacturer, device_type, model_number)
     sk = item_sk(button_id)
     incoming = code_hash(button_code)
     now = _now()
 
+    values = {
+        "manufacturer": manufacturer,
+        "device_type": canonical_device_type(device_type),
+        "brand": normalize(manufacturer),
+        "model_number": model_number,
+        "button_id": button_id,
+        "operation_id": operation_id,
+        "code_hash": incoming,
+        "button_code": canonical_code(button_code),
+        "first_learned_by": controller_id,
+        "created_at": now,
+        "last_learned_by": controller_id,
+        "updated_at": now,
+        "submission_count": 1,
+        "last_request_id": request_id,
+    }
+
+    written = _write_code_and_catalog(
+        manufacturer, device_type, model_number, sk, values,
+        "attribute_not_exists(catalog_key)",
+        {},
+    )
+    if written is not None:
+        return {"action": "INSERTED", "operation_id": operation_id,
+                "catalog_maintained": True}
+
+    # The item already exists. Same code -> metadata/counter update; different
+    # code -> conflict. Both paths are conditional, so a concurrent writer
+    # cannot slip between the transaction and this update.
     try:
         resp = codes_table().update_item(
             Key={"catalog_key": ck, "sk": sk},
             UpdateExpression=_UPDATE_EXPR,
-            ConditionExpression="attribute_not_exists(catalog_key) OR code_hash = :h",
+            ConditionExpression="code_hash = :h",
             ExpressionAttributeNames={"#m": "manufacturer"},
             ExpressionAttributeValues={
-                ":m": manufacturer, ":dt": normalize(device_type),
+                ":m": manufacturer, ":dt": canonical_device_type(device_type),
                 ":b": normalize(manufacturer), ":mn": model_number,
                 ":bid": button_id, ":oid": operation_id, ":h": incoming,
                 ":bc": canonical_code(button_code), ":c": controller_id,
@@ -171,50 +226,95 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
                                     button_id, operation_id, button_code)
         raise
 
-    # created_at only appears in UPDATED_NEW when if_not_exists actually wrote it.
-    inserted = "created_at" in resp.get("Attributes", {})
+    # A repaired gap: if markers are somehow missing for an existing code,
+    # this is the cheap place to restore them (idempotent, best effort).
+    try:
+        _ensure_catalog(manufacturer, device_type, model_number)
+    except ClientError as exc:
+        applog.error("catalog marker repair failed", model=model_number,
+                     error=str(exc))
+        from . import metrics
+        metrics.emit("CatalogMarkerFailure", 1, Route="learn")
 
-    # LRN-09: catalog markers are derived state. If they cannot be written the
-    # code insertion still stands — the code item is authoritative, and missing
-    # markers only hide the model from discovery. They are repaired lazily on
-    # the next successful insert, and the failure is visible, not silent.
-    if inserted:
-        try:
-            _ensure_catalog(manufacturer, device_type, model_number)
-        except ClientError as exc:
-            applog.error("catalog marker write failed", model=model_number,
-                         error=str(exc))
-            from . import metrics
-            metrics.emit("CatalogMarkerFailure", 1, Route="learn")
+    return {"action": "UPDATED", "operation_id": operation_id,
+            "catalog_maintained": bool(resp)}
 
-    return {"action": "INSERTED" if inserted else "UPDATED",
-            "operation_id": operation_id,
-            "catalog_maintained": inserted}
+
+def _catalog_markers(manufacturer: str, device_type: str, model_number: str):
+    """The three marker items that make a model discoverable."""
+    b = normalize(manufacturer)
+    d = canonical_device_type(device_type)
+    m = normalize(model_number)
+    base = {
+        "manufacturer": manufacturer,
+        "device_type": d,
+        "model_number": model_number,
+        "brand": b,
+        "entry_type": "CATALOG",
+    }
+    return [
+        ({"catalog_key": f"{CATALOG_ROOT}#MANUFACTURERS", "sk": f"M#{b}"}, dict(base)),
+        ({"catalog_key": f"{CATALOG_ROOT}#{b}", "sk": f"D#{d}"}, dict(base)),
+        ({"catalog_key": f"{CATALOG_ROOT}#{b}#{d}", "sk": f"M#{m}"}, dict(base)),
+    ]
 
 
 def _ensure_catalog(manufacturer: str, device_type: str, model_number: str) -> None:
-    """Idempotent catalog markers. Only called on a first successful insert."""
-    b = normalize(manufacturer)
-    d = normalize(device_type)
-    m = normalize(model_number)
+    """Idempotently write catalog markers. Only called on a first insert."""
     table = codes_table()
-    for pk, sk in (
-        (f"{CATALOG_ROOT}#MANUFACTURERS", f"M#{b}"),
-        (f"{CATALOG_ROOT}#{b}", f"D#{d}"),
-        (f"{CATALOG_ROOT}#{b}#{d}", f"M#{m}"),
-    ):
+    for key, item in _catalog_markers(manufacturer, device_type, model_number):
         table.put_item(
-            Item={
-                "catalog_key": pk,
-                "sk": sk,
-                "manufacturer": manufacturer,
-                "device_type": d,
-                "model_number": model_number,
-                "brand": b,
-                "entry_type": "CATALOG",
-            },
+            Item={**key, **item},
             ConditionExpression="attribute_not_exists(catalog_key)",
         )
+
+
+def _write_code_and_catalog(manufacturer: str, device_type: str, model_number: str,
+                            sk: str, values: dict, condition: str,
+                            names: dict) -> dict | None:
+    """CAT-01: commit the code item and its discovery markers atomically.
+
+    A successful code write whose markers fail would leave the model invisible
+    to discovery while the code exists — the failure mode CAT-01 names. Using
+    TransactWriteItems makes both-or-neither: a marker condition failure rolls
+    the code write back, and vice versa.
+
+    Returns None on a condition failure (caller decides conflict vs repair),
+    or the code item as written on success.
+    """
+    ck = catalog_key(manufacturer, device_type, model_number)
+    code_key = {"catalog_key": ck, "sk": sk}
+
+    code_put = {
+        "Put": {
+            "TableName": CODES_TABLE,
+            "Item": {**code_key, **values},
+            "ConditionExpression": condition,
+        }
+    }
+    marker_puts = [
+        {
+            "Put": {
+                "TableName": CODES_TABLE,
+                "Item": {**key, **item},
+                "ConditionExpression": "attribute_not_exists(catalog_key)",
+            }
+        }
+        for key, item in _catalog_markers(manufacturer, device_type, model_number)
+    ]
+
+    try:
+        _ddb.meta.client.transact_write_items(
+            TransactItems=[code_put, *marker_puts],
+            ReturnConsumedCapacity="NONE",
+        )
+    except ClientError as exc:
+        code = exc.response["Error"]["Code"]
+        if code in ("TransactionCanceledException", "ConditionalCheckFailedException",
+                    "TransactionConflictException"):
+            return None
+        raise
+    return {**code_key, **values}
 
 
 def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
@@ -236,7 +336,7 @@ def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
                 "catalog_key": ck,
                 "sk": sk,
                 "manufacturer": manufacturer,
-                "device_type": normalize(device_type),
+                "device_type": canonical_device_type(device_type),
                 "model_number": model_number,
                 "button_id": button_id,
                 "operation_id": operation_id,
@@ -295,6 +395,6 @@ def list_device_types(manufacturer: str, limit: int = 50, start: dict = None):
 
 
 def list_models(manufacturer: str, device_type: str, limit: int = 50, start: dict = None):
-    pk = f"{CATALOG_ROOT}#{normalize(manufacturer)}#{normalize(device_type)}"
+    pk = f"{CATALOG_ROOT}#{normalize(manufacturer)}#{canonical_device_type(device_type)}"
     items, next_key = _query_all(pk, "M#", limit, start)
     return [i["model_number"] for i in items], next_key

@@ -84,6 +84,10 @@ class LambdaStack(Stack):
             "AUDIT_ENABLED": str(config.get("auditEnabled", True)).lower(),
             "IR_PAGE_DEFAULT": str(config.get("pageDefault", 50)),
             "IR_PAGE_MAX": str(config.get("pageMax", 200)),
+            "DICTIONARY_VERSION": str(config.get("dictionaryVersion", 1)),
+            "PAGINATION_KEY_ID": config.get("paginationKeyId", "k1"),
+            "PAGINATION_SECRET": config.get("paginationSecret", ""),
+            "DICTIONARY_CACHE_SECONDS": str(config.get("dictionaryCacheSeconds", 300)),
         }
 
         self.alerts_topic = sns.Topic(self, "IrAlerts", topic_name=f"{prefix}-alerts")
@@ -92,6 +96,14 @@ class LambdaStack(Stack):
 
         def log_group(name: str) -> logs.LogGroup:
             return logs.LogGroup(self, f"{name}Logs", retention=logs.RetentionDays.ONE_MONTH)
+
+        def secret_arn_action(role: iam.Role) -> None:
+            secret = config.get("paginationSecret")
+            if secret:
+                role.add_to_policy(iam.PolicyStatement(
+                    actions=["secretsmanager:GetSecretValue"],
+                    resources=[f"arn:aws:secretsmanager:{self.region}:{self.account}:secret:{secret}*"],
+                ))
 
         def make_fn(name: str, handler_path: str, role: iam.Role, *,
                     timeout: int = 15, memory: int = 256, env=None):
@@ -118,6 +130,7 @@ class LambdaStack(Stack):
             buttons_table.grant_read_data(role)
             audit_table.grant_read_write_data(role)
             rate_limit_table.grant_read_write_data(role)
+            secret_arn_action(role)
             return role
 
         self.catalog_fn = make_fn("Catalog", "catalog.handler.handler",
@@ -128,12 +141,17 @@ class LambdaStack(Stack):
         write_role = iam.Role(self, "IrWriteRole",
                               assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         codes_table.grant_read_write_data(write_role)
+        write_role.add_to_policy(iam.PolicyStatement(
+            actions=["dynamodb:TransactWriteItems"],
+            resources=[codes_table.table_arn],
+        ))
         conflicts_table.grant_read_write_data(write_role)
         buttons_table.grant_read_data(write_role)
         audit_table.grant_read_write_data(write_role)
         rate_limit_table.grant_read_write_data(write_role)
         idempotency_table.grant_read_write_data(write_role)
 
+        secret_arn_action(write_role)
         self.learn_fn = make_fn("Learn", "learn.handler.handler", write_role,
                                 timeout=10)
 

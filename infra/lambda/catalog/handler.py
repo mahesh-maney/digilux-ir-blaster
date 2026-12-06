@@ -3,94 +3,104 @@
     GET /api/v1/ir/device-types?manufacturer=
     GET /api/v1/ir/models?manufacturer=&device_type=
     GET /api/v1/ir/buttons?device_type=
-"""
-import base64
-import json
 
-from ir_shared import errors, middleware, repository
-from ir_shared.button_dictionary import for_category
-from ir_shared.validators import validate_query_int
+Pagination tokens are signed and bound to both endpoint and query (CAT-02/03),
+invalid tokens and limits are rejected rather than ignored (CAT-04/05/10), the
+device-type vocabulary is canonical (CAT-06), and the button dictionary is read
+from its authoritative table with a real version (CAT-07/08/09).
+"""
+from ir_shared import dictionary, errors, middleware, pagination, repository
+from ir_shared.validators import validate_device_type, validate_query_int
 
 PAGE_DEFAULT = 50
 PAGE_MAX = 200
 
 
-def _decode_token(token):
-    if not token:
-        return None
-    try:
-        return json.loads(base64.urlsafe_b64decode(token.encode()).decode())
-    except Exception:
-        raise errors.AppError("INVALID_REQUEST", "next_token is malformed",
-                              details={"field": "next_token"})
+def _limit(request) -> int:
+    return validate_query_int(request.query, "limit", PAGE_DEFAULT, PAGE_MAX)
 
 
-def _encode_token(key):
-    return base64.urlsafe_b64encode(json.dumps(key, default=str).encode()).decode() if key else None
+def _route(request) -> str:
+    path = (request.event.get("resource") or request.event.get("path") or "").rstrip("/")
+    return path.rsplit("/", 1)[-1]
+
+
+def _state(request, limit):
+    route = _route(request)
+    last_key = pagination.decode(request.query.get("next_token"), route, request.query)
+    return route, limit, last_key
 
 
 def _manufacturers(request):
-    limit = validate_query_int(request.query, "limit", PAGE_DEFAULT, PAGE_MAX)
-    names, key = repository.list_manufacturers(limit, _decode_token(request.query.get("next_token")))
-    return ({"manufacturers": sorted(names), "next_token": _encode_token(key)},
+    route, limit, last_key = _state(request, _limit(request))
+    names, key = repository.list_manufacturers(limit, last_key)
+    return ({"manufacturers": sorted(names),
+             "next_token": pagination.encode(route, request.query, key) if key else None},
             "IR_MANUFACTURERS_RETRIEVED", "Manufacturers retrieved", 200)
 
 
 def _device_types(request):
-    limit = validate_query_int(request.query, "limit", PAGE_DEFAULT, PAGE_MAX)
-    manufacturer = (request.query.get("manufacturer") or "").strip()
-    if not manufacturer:
-        raise errors.AppError("INVALID_REQUEST", "manufacturer is required",
-                              details={"field": "manufacturer"})
-    types, key = repository.list_device_types(
-        manufacturer, limit, _decode_token(request.query.get("next_token")))
+    route, limit, last_key = _state(request, _limit(request))
+    manufacturer = validate_device_type(request.query.get("manufacturer"),
+                                        field="manufacturer")
+    types, key = repository.list_device_types(manufacturer, limit, last_key)
     return ({"manufacturer": manufacturer, "device_types": sorted(types),
-             "next_token": _encode_token(key)},
+             "next_token": pagination.encode(route, request.query, key) if key else None},
             "IR_DEVICE_TYPES_RETRIEVED", "Device types retrieved", 200)
 
 
 def _models(request):
-    limit = validate_query_int(request.query, "limit", PAGE_DEFAULT, PAGE_MAX)
-    manufacturer = (request.query.get("manufacturer") or "").strip()
-    device_type = (request.query.get("device_type") or "").strip()
-    for field, value in (("manufacturer", manufacturer), ("device_type", device_type)):
-        if not value:
-            raise errors.AppError("INVALID_REQUEST", f"{field} is required",
-                                  details={"field": field})
-    models, key = repository.list_models(
-        manufacturer, device_type, limit, _decode_token(request.query.get("next_token")))
+    route, limit, last_key = _state(request, _limit(request))
+    manufacturer = validate_device_type(request.query.get("manufacturer"),
+                                        field="manufacturer")
+    device_type = validate_device_type(request.query.get("device_type"),
+                                       field="device_type")
+    models, key = repository.list_models(manufacturer, device_type, limit, last_key)
     return ({"manufacturer": manufacturer, "device_type": device_type,
-             "models": sorted(models), "next_token": _encode_token(key)},
+             "models": sorted(models),
+             "next_token": pagination.encode(route, request.query, key) if key else None},
             "IR_MODELS_RETRIEVED", "Models retrieved", 200)
 
 
 def _buttons(request):
-    limit = validate_query_int(request.query, "limit", PAGE_DEFAULT, PAGE_MAX)
-    device_type = (request.query.get("device_type") or "").strip().upper()
-    if not device_type:
-        raise errors.AppError("INVALID_REQUEST", "device_type is required",
-                              details={"field": "device_type"})
-    buttons = for_category(device_type)
-    token = _decode_token(request.query.get("next_token")) or {}
-    offset = int(token.get("offset", 0))
+    limit = _limit(request)
+    device_type = validate_device_type(request.query.get("device_type"),
+                                       field="device_type")
+    buttons = dictionary.for_device_type(device_type)
+
+    # The dictionary is a bounded list, so the cursor is an offset carried in a
+    # signed token — same tamper resistance and query binding as the others.
+    route = _route(request)
+    state = pagination.decode(request.query.get("next_token"), route, request.query)
+    offset = int(state.get("offset", 0)) if state else 0
+    if offset < 0 or offset > len(buttons):
+        raise errors.AppError("INVALID_REQUEST", "next_token is malformed")
+
     page = buttons[offset:offset + limit]
     nxt = offset + limit
-    return ({"dictionary_version": 1, "device_type": device_type, "buttons": page,
-             "next_token": _encode_token({"offset": nxt}) if nxt < len(buttons) else None},
+    token = None
+    if nxt < len(buttons):
+        token = pagination.encode(route, request.query, {"offset": nxt})
+
+    return ({"dictionary_version": dictionary.dictionary_version(),
+             "device_type": repository.canonical_device_type(device_type),
+             "buttons": page, "next_token": token},
             "IR_BUTTONS_RETRIEVED", "Buttons retrieved", 200)
 
 
-def _route(path: str):
-    path = (path or "").rstrip("/")
-    for suffix, fn in (("manufacturers", _manufacturers), ("device-types", _device_types),
-                       ("models", _models), ("buttons", _buttons)):
-        if path.endswith(suffix):
-            return fn
-    raise errors.AppError("IR_RESOURCE_NOT_FOUND")
+_ROUTES = {
+    "manufacturers": _manufacturers,
+    "device-types": _device_types,
+    "models": _models,
+    "buttons": _buttons,
+}
 
 
 def _dispatch(request):
-    return _route(request.event.get("resource") or request.event.get("path"))(request)
+    fn = _ROUTES.get(_route(request))
+    if fn is None:
+        raise errors.AppError("IR_RESOURCE_NOT_FOUND")
+    return fn(request)
 
 
 handler = middleware.handle(_dispatch, permission="read", route_class="catalog",

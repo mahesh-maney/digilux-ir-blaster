@@ -16,5 +16,9 @@
   ],
   "verifyController": true,
   "certCacheSeconds": 30,
-  "idempotencyTtlSeconds": 86400
+  "idempotencyTtlSeconds": 86400,
+  "paginationSecret": "digilux-ir-pagination",
+  "paginationKeyId": "k1",
+  "dictionaryVersion": 1,
+  "dictionaryCacheSeconds": 300
 }

@@ -45,6 +45,13 @@ AUDIT_TABLE = os.environ.get("AUDIT_TABLE", "")
 IDEMPOTENCY_TABLE = os.environ.get("IDEMPOTENCY_TABLE", "")
 IDEMPOTENCY_TTL_SECONDS = int(os.environ.get("IDEMPOTENCY_TTL_SECONDS", "86400"))
 
+# Pagination token signing
+PAGINATION_SECRET = os.environ.get("PAGINATION_SECRET", "")
+PAGINATION_KEY_ID = os.environ.get("PAGINATION_KEY_ID", "k1")
+
+# Authoritative dictionary
+DICTIONARY_VERSION = int(os.environ.get("DICTIONARY_VERSION", "1"))
+
 # Genuine-controller verification
 SUBSCRIPTIONS_TABLE = os.environ.get("SUBSCRIPTIONS_TABLE", "")
 VERIFY_CONTROLLER = enabled("VERIFY_CONTROLLER", True)

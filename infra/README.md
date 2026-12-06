@@ -154,6 +154,38 @@ falling back to `sub`. It is never read from the body.
 - **Idempotency records carry a payload fingerprint**, so the same key with a
   semantically different body is a 409 by design.
 
+## Catalog integrity (CAT-01…CAT-10)
+
+| ID | Concern | Where | Notes |
+|---|---|---|---|
+| CAT-01 | Marker/code consistency | `repository._write_code_and_catalog` | Code item **and** all three markers written in one `TransactWriteItems` — a model can never exist undiscoverable |
+| CAT-02 | Tamper-resistant tokens | `pagination.py` | HMAC-SHA256 with a Secrets Manager key (`PAGINATION_SECRET`), `v1.<kid>.<payload>.<sig>` |
+| CAT-03 | Query binding | `pagination._binding` | Token pins route + hash of significant query params |
+| CAT-04 | Invalid tokens | `pagination.decode` | 400, never silently ignored |
+| CAT-05 | Page limits | `validators.validate_query_int` | 1–200 enforced, non-integers rejected |
+| CAT-06 | Device vocabulary | `repository.canonical_device_type` | `TELEVISION→TV`, `AV_RECEIVER→AUDIO`, etc. — one key space |
+| CAT-07 | Dictionary source | `dictionary.py` | Reads the **table** at runtime; Python module is seed-only |
+| CAT-08 | Dictionary version | config `dictionaryVersion` | Real per-environment value returned to clients |
+| CAT-09 | Unsupported categories | `dictionary._SUPPORTED` | Rejected with 400, not common-buttons fallback |
+| CAT-10 | Token structure | `pagination.decode` | Payload shape, key/value types and cursor bounds validated before use |
+
+### CAT-01 trade-off
+
+Making the write transactional costs 4 write units per insert instead of ~3,
+and marker items use one write each because they carry the same payload. It was
+worth it: the previous design could leave a code inserted but the model missing
+from every discovery endpoint, with only a metric to show for it.
+
+### Secrets this stack now expects
+
+| Secret | Purpose |
+|---|---|
+| `digilux-ir-pagination` | `{"k1": "<base64url 32-byte key>"}` for pagination HMAC |
+| `digilux-ir-encryption` (optional) | JWE key map, only if `RESPONSE_ENCRYPTION` is enabled |
+
+The pagination secret **must exist before deploy** or every catalog request
+returns 503.
+
 ## Tests
 
 ```bash

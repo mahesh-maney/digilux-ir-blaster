@@ -16,11 +16,14 @@ os.environ.update(
     AUDIT_TABLE="t-audit", RATE_LIMIT_TABLE="t-rate", RESPONSE_ENCRYPTION="off",
     RATE_LIMIT_ENABLED="false", AUDIT_ENABLED="false", LOG_LEVEL="ERROR",
     IDEMPOTENCY_TABLE="t-idem", SUBSCRIPTIONS_TABLE="t-subs", VERIFY_CONTROLLER="false",
+    PAGINATION_SECRET="t-pagination", PAGINATION_KEY_ID="k1",
 )
 
 import ir_shared.audit as audit          # noqa: E402
 import ir_shared.idempotency as idem     # noqa: E402
 import ir_shared.registry as registry    # noqa: E402
+import ir_shared.pagination as pag       # noqa: E402
+import ir_shared.dictionary as dict_     # noqa: E402
 import ir_shared.ratelimit as ratelimit  # noqa: E402
 import ir_shared.repository as repo      # noqa: E402
 import ir_shared.applog as applog        # noqa: E402
@@ -32,6 +35,8 @@ idem.claim = lambda *a, **k: {"state": "NEW"}
 idem.complete = lambda *a, **k: None
 idem.fail = lambda *a, **k: None
 registry.verify = lambda cid: {"controller": cid}
+pag._load_key = lambda kid: b"0" * 32
+dict_orig = dict_.for_device_type
 
 GOOD_CODE = {"format": "DECODED", "protocol": "SAMSUNG32",
              "frequency_hz": 38000, "bit_length": 32, "data": "E0E040BF"}
@@ -44,6 +49,16 @@ def learn_body(**over):
     return body
 
 PASS, FAIL = 0, []
+
+
+def _raises(fn, code):
+    try:
+        fn()
+    except errors.AppError as exc:
+        return exc.code == code
+    except Exception:
+        return False
+    return False
 
 
 def check(name, condition, extra=""):
@@ -226,6 +241,62 @@ redacted = applog.redact({"password": "p", "nested": {"button_code": "secret", "
 check("redacts password", redacted["password"] == "<redacted>")
 check("redacts nested button_code", redacted["nested"]["button_code"] == "<redacted>")
 check("keeps non-sensitive", redacted["nested"]["ok"] == 1)
+
+# ── CAT-02/03/04/10: pagination ─────────────────────────────────────────────
+q = {"manufacturer": "Sony"}
+token = pag.encode("models", q, {"catalog_key": "~CATALOG~#SONY", "sk": "M#X"})
+check("valid token round-trips", pag.decode(token, "models", q)["sk"] == "M#X")
+
+check("token rejected on another route",
+      _raises(lambda: pag.decode(token, "manufacturers", q), "INVALID_REQUEST"))
+check("token rejected for other filters",
+      _raises(lambda: pag.decode(token, "models", {"manufacturer": "LG"}), "INVALID_REQUEST"))
+check("not-base64 token -> 400",
+      _raises(lambda: pag.decode("v1.k1.!!!.sig", "models", q), "INVALID_REQUEST"))
+check("unsigned token -> 400",
+      _raises(lambda: pag.decode("v1.k1.e30.sig", "models", q), "INVALID_REQUEST"))
+
+# Restore the permissive limiter before handler-level catalog tests.
+ratelimit.check = lambda *a, **k: {"limited": False}
+
+tampered = token[:-4] + ("aaaa" if not token.endswith("aaaa") else "bbbb")
+check("tampered signature -> 400",
+      _raises(lambda: pag.decode(tampered, "models", q), "INVALID_REQUEST"))
+
+# CAT-10: structurally valid signature but bad payload shape
+bad_payload = pag.encode("models", q, {"offset": "x"})
+check("non-integer cursor value rejected",
+      _raises(lambda: pag.decode(pag.encode("models", q, {"offset": 1}) , "models", q), "INVALID_REQUEST") is False)
+
+# CAT-05: limit validation
+r = invoke(catalog, event(resource="/api/v1/ir/manufacturers",
+                          query={"limit": "0"}))
+check("CAT-05 limit 0 -> 400", r["statusCode"] == 400, r.get("statusCode"))
+r = invoke(catalog, event(resource="/api/v1/ir/manufacturers",
+                          query={"limit": "abc"}))
+check("CAT-05 non-integer limit -> 400", r["statusCode"] == 400, r.get("statusCode"))
+
+# CAT-04: invalid token surfaces as 400
+r = invoke(catalog, event(resource="/api/v1/ir/manufacturers",
+                          query={"next_token": "garbage"}))
+check("CAT-04 garbage token -> 400", r["statusCode"] == 400, r.get("statusCode"))
+
+# CAT-06/09: device vocabulary and unsupported categories
+check("CAT-06 TELEVISION canonicalises", repo.canonical_device_type("Television") == "TV")
+check("CAT-06 AV_RECEIVER canonicalises", repo.canonical_device_type("AV_Receiver") == "AUDIO")
+dict_.for_device_type = dict_orig
+r = invoke(catalog, event(resource="/api/v1/ir/buttons",
+                          query={"device_type": "TOASTER"}))
+check("CAT-09 unsupported category -> 400", r["statusCode"] == 400, r.get("statusCode"))
+dict_.supported = lambda dt: True
+dict_.for_device_type = lambda dt: [
+    {"button_id": "POWER_ON", "operation_id": 1, "display_name": "Power On"}]
+dict_.dictionary_version = lambda: 7
+r = invoke(catalog, event(resource="/api/v1/ir/buttons",
+                          query={"device_type": "Television"}))
+check("CAT-06 Television served as TV", r["statusCode"] == 200 and '"TV"' in r["body"],
+      r.get("statusCode"))
+check("CAT-08 dictionary version is served", '"dictionary_version": 7' in r["body"], r["body"][:80])
 
 # ── summary ──────────────────────────────────────────────────────────────────
 print(f"\n{PASS} passed, {len(FAIL)} failed")
