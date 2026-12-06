@@ -91,8 +91,9 @@ published.clear()
 out = run([rec("c3", "INSERT", "3"), rec("c4", "INSERT", "4")],
           FakeSns(fail_times=99, code="AccessDenied"))
 check("CNF-03 failed records reported", len(out["batchItemFailures"]) == 2, out)
-check("CNF-03 identifiers are event ids",
-      [f["itemIdentifier"] for f in out["batchItemFailures"]] == ["ev-3", "ev-4"], out)
+# R3-10: identifiers are DynamoDB sequence numbers, not event IDs.
+check("R3-10 identifiers are sequence numbers",
+      [f["itemIdentifier"] for f in out["batchItemFailures"]] == ["3", "4"], out)
 
 published.clear()
 out = run([rec("c5", "INSERT", "5")], FakeSns(fail_times=1, code="Throttled"))

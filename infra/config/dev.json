@@ -57,5 +57,11 @@
   "publishVersions": true,
   "lambdaAliasName": "live",
   "latencyAlarmMs": 3000,
-  "iteratorAgeAlarmMs": 300000
+  "iteratorAgeAlarmMs": 300000,
+  "responseEncryption": "enforce",
+  "encryptionKeySecret": "digilux-ir-encryption",
+  "encryptionKeyCacheSeconds": 300,
+  "packageEncryptionDependency": true,
+  "idempotencyLeaseSeconds": 15,
+  "rateLimitEnabled": false
 }

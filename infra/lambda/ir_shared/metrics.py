@@ -30,6 +30,10 @@ METRIC_NAMES = {
     "AlertStorm": "Count",
     "AlertSuppressed": "Count",
     "CatalogMarkerFailure": "Count",
+    "EncryptionFailure": "Count",
+    "IdempotencyInProgress": "Count",
+    "ConflictReplay": "Count",
+    "ResponseTooLarge": "Count",
     "LatencyMs": "Milliseconds",
 }
 

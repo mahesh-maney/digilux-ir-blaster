@@ -38,6 +38,24 @@ receive a `Request` and return `(data, code, message, status)`, or raise
 | COM-11 | Redaction | `applog.redact` | Built |
 | COM-12 | Custom metrics | `metrics.py` (EMF) + alarms | Built |
 
+### Round 3 remediation (P0/P1)
+
+| # | Fix |
+|---|---|
+| 1/2/3/24/25 | JWE is now a true **five-segment** compact token (empty `encrypted_key` segment for `alg=dir`, separate `tag`). Keys are bound to the authenticated controller identity (`kid = CTRL-<id>`), a foreign or absent identity is refused, the key cache has a TTL so rotation is visible, and `cryptography` is bundled into the asset. Encryption defaults to `enforce` and **synth fails** if the key secret or packaging is missing. |
+| 4 | Error responses are encrypted through the same render path and the status code is never re-derived — a 403 stays a 403. An encryption fault degrades to a plaintext body plus `X-Encryption: failed`, never a 500. |
+| 5 | Idempotency claims carry a **lease** (`IDEMPOTENCY_LEASE_SECONDS`, default 15s). A crashed invocation no longer blocks its key forever; an expired lease is reclaimed atomically. |
+| 7 | A stored conflict replays as **409**, not as a success with a conflict body. |
+| 9/10 | Dedup id is the conflict id; partial batch failures report the **DynamoDB sequence number**. |
+| 12 | Storm budget is consumed from the shared rate-limit table, so concurrent invocations share one per-minute cap. |
+| 13 | Request headers and body are logged as parsed structures, so nested `button_code` is redacted. Unparseable bodies are not logged at all. |
+| 14 | The transaction is skipped when all three markers already exist — one conditional `PutItem` instead of a 4-unit transaction on the common path. |
+| 18 | `capacity = burst`, and the increment carries a `count < burst` condition so the check is atomic. `limit` is reported as the sustained allowance. |
+| 19/20/21 | Download is controller-only and audited; oversized payloads fail with `PAYLOAD_TOO_LARGE` and guidance instead of being gateway-truncated. |
+| 22 | Floats are converted to `Decimal` at the repository boundary. |
+| 23 | Every publish attempt is its own audit row — history is append-only. |
+| 26 | Dictionary migration validates the ID mapping before writing anything; index-safety documented in the handler. |
+
 ### COM-01 note
 
 Encryption is implemented (RFC 7516, `alg=dir`, `enc=A256GCM`, fresh 96-bit

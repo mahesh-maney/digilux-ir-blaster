@@ -27,9 +27,11 @@ import time
 import boto3
 from botocore.exceptions import ClientError
 
-from . import config, errors
+from . import config, errors, metrics
 
 TTL_SECONDS = int(os.environ.get("IDEMPOTENCY_TTL_SECONDS", "86400"))
+# R3-05: how long a claim may block retries before it is considered abandoned.
+LEASE_SECONDS = int(os.environ.get("IDEMPOTENCY_LEASE_SECONDS", "15"))
 _ddb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
 
 
@@ -65,6 +67,7 @@ def claim(principal: str, route: str, idem_key: str, payload_fingerprint: str) -
                 "status": "IN_PROGRESS",
                 "fingerprint": payload_fingerprint,
                 "created_at": now,
+                "lease_expires_at": now + LEASE_SECONDS,
                 "expires_at": now + TTL_SECONDS,
             },
             ConditionExpression="attribute_not_exists(pk)",
@@ -87,13 +90,44 @@ def claim(principal: str, route: str, idem_key: str, payload_fingerprint: str) -
 
     status = existing.get("status")
     if status == "COMPLETE":
-        return {"state": "REPLAY", "outcome": json.loads(existing.get("outcome", "{}"))}
+        return {"state": "REPLAY",
+                "outcome": json.loads(existing.get("outcome", "{}"))}
+
     if status == "IN_PROGRESS":
-        raise errors.AppError(
-            "SERVICE_UNAVAILABLE",
-            "An identical request is still being processed",
-            retry_after_seconds=1,
-        )
+        # R3-05: a claim is a LEASE. If the process that claimed it died (timeout,
+        # cold-stop, OOM) the row would otherwise block every retry forever.
+        # A crashed claim must be reclaimable after the lease, otherwise one
+        # Lambda timeout permanently poisons that idempotency key.
+        lease = int(existing.get("lease_expires_at") or 0)
+        if lease and lease > int(time.time()):
+            raise errors.AppError(
+                "SERVICE_UNAVAILABLE",
+                "An identical request is still being processed",
+                retry_after_seconds=max(1, lease - int(time.time())),
+            )
+        # Lease expired: take it over atomically so only one retry proceeds.
+        try:
+            _table().update_item(
+                Key=key,
+                UpdateExpression="SET lease_expires_at = :l, fingerprint = :f",
+                ConditionExpression="#s = :inprog",
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={
+                    ":l": int(time.time()) + LEASE_SECONDS,
+                    ":f": payload_fingerprint,
+                    ":inprog": "IN_PROGRESS",
+                },
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise errors.AppError(
+                    "SERVICE_UNAVAILABLE",
+                    "An identical request is being processed",
+                    retry_after_seconds=1,
+                )
+            raise
+        metrics.emit("IdempotencyReclaimed", 1, Route=route)
+        return {"state": "NEW"}
     # FAILED — the prior attempt did not complete, so a retry may proceed.
     return {"state": "NEW"}
 

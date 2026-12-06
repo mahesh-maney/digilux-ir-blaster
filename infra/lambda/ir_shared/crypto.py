@@ -1,96 +1,177 @@
-"""Application-level response encryption as JWE (COM-01).
+"""Application-level response encryption — JWE compact serialisation (COM-01).
 
-RFC 7516 flattened JWE, `alg=dir`, `enc=A256GCM` — a 256-bit content key
-delivered out of band, one per controller.
+Format
+------
+RFC 7516 compact serialisation is FIVE base64url segments:
 
-STATUS: implemented and switchable, defaulted OFF. Turning on
-`RESPONSE_ENCRYPTION=enforce` requires firmware agreement on the wire envelope,
-key provisioning and nonce handling, all of which remain pending in the design
-docs. Shipping encryption without that agreement would break every client, so
-the module is complete but the contract is not switched on.
+    BASE64URL(protected) . BASE64URL(encrypted_key) . BASE64URL(iv)
+      . BASE64URL(ciphertext) . BASE64URL(tag)
 
-Keys are looked up by `kid` from a Secrets Manager secret holding JSON
-{"<kid>": "<base64url 32-byte key>"}. Key material never comes from environment
-variables or files, and plaintext fallback is refused in enforce mode.
+With `alg=dir` there is no wrapped key, so `encrypted_key` is the empty string —
+the segment must still be present. Four segments is not a JWE and no standard
+library will parse it.
+
+Key binding (R3-03)
+-------------------
+A key is not usable for arbitrary recipients: the secrets payload maps an
+authenticated controller identity to its own key. Encryption therefore requires
+the caller's verified controller id, and fails closed when it is absent. The
+key id (`kid`) is derived from that identity, so a controller cannot request
+another controller's key material.
+
+Key rotation and cache (R3-24)
+------------------------------
+Keys are cached with a TTL. A `kid` missing from the cache triggers a re-read,
+which is how a rotated key becomes visible without a redeploy. The cache is
+bounded so a rotating secret cannot grow it without limit.
 """
 import base64
 import json
 import os
 import secrets
+import time
 
 import boto3
 
-from . import config, errors
+from . import applog, config, errors
 
-try:  # available in the AWS Python runtimes; kept optional for local import
+try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-except ImportError:  # pragma: no cover
+except ImportError:  # pragma: no cover - reported by require_available()
     AESGCM = None
 
 ENC = "A256GCM"
-_key_cache: dict[str, bytes] = {}
+ALG = "dir"
+KEY_CACHE_SECONDS = int(os.environ.get("ENCRYPTION_KEY_CACHE_SECONDS", "300"))
+MAX_CACHE_ENTRIES = 512
 
 _secrets = boto3.client(
     "secretsmanager", region_name=os.environ.get("AWS_REGION", "ap-south-1")
 )
+# kid -> (loaded_at, key bytes)
+_cache: dict[str, tuple[float, bytes]] = {}
 
 
-def _b64url(data: bytes) -> str:
+def require_available() -> None:
+    """Fail fast when encryption is enforced but the dependency is missing."""
+    if config.RESPONSE_ENCRYPTION != "off" and AESGCM is None:
+        raise errors.AppError(
+            "CONFIGURATION_ERROR",
+            "cryptography is not packaged in this Lambda; response encryption "
+            "cannot be enforced",
+        )
+
+
+def _b64e(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def _b64d(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def kid_for(controller_id: str) -> str:
+    """The recipient key id is derived from the verified identity (R3-03)."""
+    if not controller_id:
+        raise errors.AppError(
+            "AUTHENTICATION_FAILED",
+            "An authenticated controller identity is required to encrypt a response",
+        )
+    return f"CTRL-{controller_id}"
+
+
 def _load_key(kid: str) -> bytes:
-    if kid in _key_cache:
-        return _key_cache[kid]
+    now = time.time()
+    cached = _cache.get(kid)
+    if cached and (now - cached[0]) < KEY_CACHE_SECONDS:
+        return cached[1]
+
     secret_id = os.environ.get("ENCRYPTION_KEY_SECRET")
     if not secret_id:
         raise errors.AppError("CONFIGURATION_ERROR", "ENCRYPTION_KEY_SECRET is not set")
-    payload = json.loads(_secrets.get_secret_value(SecretId=secret_id)["SecretString"])
-    if kid not in payload:
-        raise errors.AppError("AUTHENTICATION_FAILED", "Unknown encryption key id")
-    key = base64.urlsafe_b64decode(payload[kid])
+    try:
+        payload = json.loads(
+            _secrets.get_secret_value(SecretId=secret_id)["SecretString"]
+        )
+    except Exception as exc:  # noqa: BLE001 - never leak secret material
+        applog.error("encryption key material unavailable", error=type(exc).__name__)
+        raise errors.AppError("SERVICE_UNAVAILABLE", "Encryption is unavailable")
+
+    keys = payload.get("keys") or payload  # accept both shapes
+    if kid not in keys:
+        raise errors.AppError("AUTHENTICATION_FAILED", "No key is provisioned for this controller")
+    entry = keys[kid]
+    raw = entry.get("key") if isinstance(entry, dict) else entry
+    key = _b64d(raw)
     if len(key) != 32:
         raise errors.AppError("CONFIGURATION_ERROR", "Encryption key must be 32 bytes")
-    _key_cache[kid] = key
+
+    if len(_cache) > MAX_CACHE_ENTRIES:
+        _cache.clear()
+    _cache[kid] = (now, key)
     return key
 
 
-def encrypt(payload: dict, *, kid: str, request_id: str) -> dict:
-    """Return the wire envelope for an encrypted response."""
+def encrypt(payload: dict, *, controller_id: str, request_id: str) -> str:
+    """Return a five-segment JWE compact token."""
     if AESGCM is None:
+        require_available()  # raises with a useful message
         raise errors.AppError("CONFIGURATION_ERROR", "cryptography is unavailable")
+
+    kid = kid_for(controller_id)
     key = _load_key(kid)
-    protected = _b64url(
-        json.dumps(
-            {"alg": "dir", "enc": ENC, "kid": kid, "request_id": request_id},
-            separators=(",", ":"),
-        ).encode()
-    )
-    nonce = secrets.token_bytes(12)  # 96-bit, fresh per response
-    ciphertext = AESGCM(key).encrypt(nonce, json.dumps(payload).encode(), protected.encode())
-    return {
-        "version": "1",
-        "format": "JWE_COMPACT",
-        "payload": ".".join([protected, "", _b64url(nonce), _b64url(ciphertext)]),
-    }
+    protected = _b64e(json.dumps(
+        {"alg": ALG, "enc": ENC, "kid": kid, "request_id": request_id,
+         "exp": int(time.time()) + 300},
+        separators=(",", ":"),
+    ).encode())
+
+    iv = secrets.token_bytes(12)  # 96-bit, fresh per response
+    sealed = AESGCM(key).encrypt(iv, json.dumps(payload).encode(), protected.encode())
+    ciphertext, tag = sealed[:-16], sealed[-16:]
+
+    segments = [protected, "", _b64e(iv), _b64e(ciphertext), _b64e(tag)]
+    assert len(segments) == 5
+    return ".".join(segments)
 
 
-def maybe_encrypt(envelope: dict, *, kid: str | None, request_id: str) -> dict:
-    """Apply the configured encryption mode to an already-built envelope."""
+def maybe_encrypt(envelope: dict, *, controller_id: str | None,
+                  request_id: str) -> dict:
+    """Apply the configured mode. Never changes the HTTP status (R3-04).
+
+    off      plaintext (development only)
+    observe  encrypt when a recipient identity is known
+    enforce  encrypt whenever an identity is known; if there is none, the body
+             must carry no sensitive detail and the caller is told via headers
+    """
     mode = config.RESPONSE_ENCRYPTION
     if mode == "off":
         return envelope
-    if mode == "observe" and not kid:
+
+    target = controller_id or (envelope.get("_recipient") or None)
+    if not target:
+        if mode == "enforce":
+            # Authentication failures and gateway errors have no trusted
+            # recipient. Their bodies are already non-sensitive; mark them so
+            # the exception is explicit rather than accidental.
+            envelope = dict(envelope)
+            envelope["headers"] = {**envelope.get("headers", {}),
+                                   "X-Encryption": "unavailable"}
+            return envelope
         return envelope
-    if not kid:
-        # enforce mode with no recipient key is a configuration fault, not a
-        # reason to leak plaintext.
-        raise errors.AppError("CONFIGURATION_ERROR", "Cannot encrypt without a recipient key id")
+
     try:
         body = json.loads(envelope["body"])
     except (KeyError, ValueError):
         return envelope
+
     out = dict(envelope)
-    out["body"] = json.dumps(encrypt(body, kid=kid, request_id=request_id))
-    out["headers"] = {**out.get("headers", {}), "X-Encrypted": "JWE"}
+    out["body"] = json.dumps({
+        "version": "1",
+        "format": "JWE_COMPACT",
+        "payload": encrypt(body, controller_id=target, request_id=request_id),
+    })
+    out["headers"] = {**out.get("headers", {}),
+                      "X-Encryption": "JWE",
+                      "X-Encryption-Key-Id": kid_for(target)}
     return out

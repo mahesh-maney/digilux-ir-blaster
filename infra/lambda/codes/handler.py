@@ -4,8 +4,15 @@
 
 Both share one retrieval function.
 """
-from ir_shared import errors, middleware, repository
+import json
+
+from ir_shared import audit, errors, middleware, repository, response
 from ir_shared.validators import validate_download
+
+# R3-21: a full model payload must fit an API Gateway response (10 MB max,
+# 6 MB for a Lambda synchronous response). Stop short of the limit and tell the
+# client how to fetch the remainder rather than returning a truncated body.
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 
 
 def _shape(items):
@@ -26,6 +33,16 @@ def _dispatch(request):
     payload = request.query if request.method == "GET" else request.body
     fields = validate_download(payload)
 
+    # R3-20: download is controller-only.
+    if not response.is_controller(request.event):
+        audit.record("SECURITY", "codes:download", "ACCESS_DENIED",
+                     actor=request.actor,
+                     target="/".join((fields["manufacturer"], fields["device_type"],
+                                      fields["model_number"])),
+                     request_id=request.request_id)
+        raise errors.AppError(
+            "ACCESS_DENIED", "IR code download requires a controller identity")
+
     items = repository.list_codes(
         fields["manufacturer"], fields["device_type"],
         fields["model_number"], fields["button_id"],
@@ -35,6 +52,27 @@ def _dispatch(request):
                               "No IR codes available for this model")
 
     codes = _shape(items)
+
+    # R3-21: fail explicitly and early rather than letting the gateway truncate.
+    size = len(json.dumps(codes).encode("utf-8"))
+    if size > MAX_RESPONSE_BYTES:
+        from ir_shared import metrics
+        metrics.emit("ResponseTooLarge", 1, Route="codes")
+        raise errors.AppError(
+            "PAYLOAD_TOO_LARGE",
+            "This model has more codes than can be returned in one response; "
+            "retrieve individual buttons using the button_id filter",
+            details={"total_codes": len(codes), "response_bytes": size,
+                     "max_bytes": MAX_RESPONSE_BYTES},
+        )
+
+    # R3-19: download audit trail.
+    audit.record("BUSINESS", "codes:download", "SUCCESS", actor=request.actor,
+                 target="/".join((fields["manufacturer"], fields["device_type"],
+                                  fields["model_number"])),
+                 request_id=request.request_id,
+                 details={"code_count": len(codes), "bytes": size})
+
     return ({"manufacturer": fields["manufacturer"],
              "device_type": fields["device_type"],
              "model_number": fields["model_number"],

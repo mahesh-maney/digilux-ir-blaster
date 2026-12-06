@@ -28,6 +28,7 @@ import os
 import re
 import time
 import unicodedata
+from decimal import Decimal
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -158,6 +159,22 @@ def request_hash(manufacturer: str, device_type: str, model_number: str,
     return hashlib.sha256(envelope.encode("utf-8")).hexdigest()
 
 
+def _ddb_number(value):
+    """R3-22: DynamoDB accepts integers and Decimals, never floats.
+
+    A float in the item raises ParamValidationError from the plain boto3
+    serializer. Convert defensively at the boundary so a numeric field added
+    later cannot break the write path.
+    """
+    if isinstance(value, float):
+        return Decimal(str(value))
+    if isinstance(value, dict):
+        return {k: _ddb_number(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_ddb_number(v) for v in value]
+    return value
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() % 1 * 1000):03d}Z"
 
@@ -177,7 +194,7 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
     incoming = code_hash(button_code)
     now = _now()
 
-    values = {
+    values = _ddb_number({
         "manufacturer": manufacturer,
         "device_type": canonical_device_type(device_type),
         "brand": normalize(manufacturer),
@@ -196,7 +213,7 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "updated_at": now,
         "submission_count": 1,
         "last_request_id": request_id,
-    }
+    })
 
     written = _write_code_and_catalog(
         manufacturer, device_type, model_number, sk, values,
@@ -279,6 +296,16 @@ def classify_transaction(items_written: int, condition_failed: bool) -> str:
     return "UPDATED"
 
 
+def _markers_present(manufacturer: str, device_type: str, model_number: str) -> bool:
+    """Cheap existence check for the three markers (strongly consistent)."""
+    table = codes_table()
+    for key, _ in _catalog_markers(manufacturer, device_type, model_number):
+        item = table.get_item(Key=key, ConsistentRead=True).get("Item")
+        if item is None:
+            return False
+    return True
+
+
 def _catalog_markers(manufacturer: str, device_type: str, model_number: str):
     """The three marker items that make a model discoverable."""
     b = normalize(manufacturer)
@@ -322,6 +349,22 @@ def _write_code_and_catalog(manufacturer: str, device_type: str, model_number: s
     """
     ck = catalog_key(manufacturer, device_type, model_number)
     code_key = {"catalog_key": ck, "sk": sk}
+
+    # R3-14: only transact when marker repair is actually needed. On a typical
+    # learn the brand/device/model markers already exist, so the transaction is
+    # pure overhead — 4 write units to write 1 item. Check first, and fall back
+    # to a plain conditional put when everything is already in place.
+    if _markers_present(manufacturer, device_type, model_number):
+        try:
+            codes_table().put_item(
+                Item={**code_key, **values},
+                ConditionExpression=condition,
+            )
+            return {**code_key, **values}
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return None
+            raise
 
     code_put = {
         "Put": {

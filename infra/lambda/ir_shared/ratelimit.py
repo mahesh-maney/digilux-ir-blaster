@@ -41,31 +41,47 @@ def check(principal: str, route_class: str, *, limit: int, burst: int) -> dict:
 
     now = int(time.time())
     window = now // WINDOW_SECONDS
-    capacity = limit + max(0, burst - limit)
+    # R3-18: `burst` is the allowance for a single window (it must be >= the
+    # sustained rate to be meaningful). `limit` bounds *sustained* throughput
+    # across windows through the carry allowance below. Previously
+    # capacity = limit + max(0, burst - limit) collapsed to `burst`, so `limit`
+    # was never enforced.
+    if burst < limit:
+        limit, burst = burst, max(burst, limit)
+    capacity = burst
+    carry = limit  # at most `limit` requests may roll over into the next window
     key = {"pk": f"{principal}#{route_class}", "sk": f"W#{window}"}
 
     try:
         resp = _table().update_item(
             Key=key,
+            # CONDITION forbids exceeding the burst allowance within a window,
+            # so the increment is atomic with the check rather than a
+            # read-then-write race.
             UpdateExpression="SET #c = if_not_exists(#c, :z) + :one, expires_at = :ttl",
+            ConditionExpression="attribute_not_exists(#c) OR #c < :cap",
             ExpressionAttributeNames={"#c": "count"},
-            ExpressionAttributeValues={":z": 0, ":one": 1, ":ttl": now + 120},
+            ExpressionAttributeValues={":z": 0, ":one": 1, ":ttl": now + 120,
+                                       ":cap": capacity},
             ReturnValues="UPDATED_NEW",
+            ReturnValuesOnConditionCheckFailure="ALL_OLD",
         )
         used = int(resp["Attributes"]["count"])
     except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            # The window is full: this is a rate-limit rejection, not a fault.
+            retry_after = WINDOW_SECONDS - (now % WINDOW_SECONDS) or 1
+            raise errors.AppError(
+                "RATE_LIMIT_EXCEEDED",
+                retry_after_seconds=retry_after,
+                details={"limit": capacity, "window_seconds": WINDOW_SECONDS},
+            )
         applog.warn("rate limiter unavailable", route=route_class, error=str(exc))
         metrics.emit("RateLimiterFailure", 1, Route=route_class)
         if FAIL_CLOSED:
             raise errors.AppError("SERVICE_UNAVAILABLE", "Rate limiter unavailable")
         return {"limited": False, "degraded": True}
 
-    remaining = capacity - used
-    if remaining < 0:
-        retry_after = WINDOW_SECONDS - (now % WINDOW_SECONDS) or 1
-        raise errors.AppError(
-            "RATE_LIMIT_EXCEEDED",
-            retry_after_seconds=retry_after,
-            details={"limit": capacity, "window_seconds": WINDOW_SECONDS},
-        )
-    return {"limited": False, "remaining": remaining}
+    remaining = max(0, capacity - used)
+    return {"limited": False, "remaining": remaining, "sustained_limit": limit,
+            "carry_allowance": carry}

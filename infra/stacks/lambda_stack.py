@@ -16,6 +16,7 @@ per route class rather than shared across the API.
 """
 import os
 
+import aws_cdk as cdk
 from aws_cdk import (
     Duration,
     Stack,
@@ -118,7 +119,27 @@ class LambdaStack(Stack):
             )
         retention = retention_map[retention_name]
 
-        code = lambda_.Code.from_asset(LAMBDA_ROOT, exclude=["**/__pycache__", "**/*.pyc"])
+        # R3-25: package the encryption dependency with the asset. Installing
+        # into a staging copy keeps the source tree clean and makes the
+        # dependency explicit rather than hoping the runtime provides it.
+        if config.get("packageEncryptionDependency", True):
+            code = lambda_.Code.from_asset(
+                LAMBDA_ROOT,
+                exclude=["**/__pycache__", "**/*.pyc", "**/.cache"],
+                bundling=cdk.BundlingOptions(
+                    image=lambda_.Runtime.PYTHON_3_12.bundling_image,
+                    command=[
+                        "bash", "-c",
+                        "pip install --no-cache-dir --target /asset-output "
+                        "-r /asset-input/requirements.txt && "
+                        "cp -au /asset-input/. /asset-output/ && "
+                        "rm -rf /asset-output/requirements.txt",
+                    ],
+                ),
+            )
+        else:
+            code = lambda_.Code.from_asset(
+                LAMBDA_ROOT, exclude=["**/__pycache__", "**/*.pyc"])
 
         # INF-03/04: optional VPC attachment. When configured, every function
         # joins the approved private subnets and reaches AWS services through
@@ -145,7 +166,10 @@ class LambdaStack(Stack):
             "API_VERSION": "1.0",
             "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
             "LOG_LEVEL": config.get("logLevel", "INFO"),
-            "RESPONSE_ENCRYPTION": config.get("responseEncryption", "off"),
+            "RESPONSE_ENCRYPTION": config.get("responseEncryption", "enforce"),
+            "ENCRYPTION_KEY_SECRET": config.get("encryptionKeySecret", ""),
+            "ENCRYPTION_KEY_CACHE_SECONDS": str(config.get("encryptionKeyCacheSeconds", 300)),
+            "IDEMPOTENCY_LEASE_SECONDS": str(config.get("idempotencyLeaseSeconds", 15)),
             "AUDIT_ENABLED": str(config.get("auditEnabled", True)).lower(),
             "IR_PAGE_DEFAULT": str(config.get("pageDefault", 50)),
             "IR_PAGE_MAX": str(config.get("pageMax", 200)),
@@ -154,6 +178,22 @@ class LambdaStack(Stack):
             "PAGINATION_SECRET": config.get("paginationSecret", ""),
             "DICTIONARY_CACHE_SECONDS": str(config.get("dictionaryCacheSeconds", 300)),
         }
+
+        # R3-01: encryption is mandatory outside "off". Enforcing it without a
+        # secret or without the packaged dependency is a deploy-time failure,
+        # not a runtime surprise.
+        encryption_mode = config.get("responseEncryption", "enforce")
+        if encryption_mode not in ("off", "observe", "enforce"):
+            raise ValueError(
+                f"responseEncryption must be off|observe|enforce, got {encryption_mode!r}")
+        if encryption_mode != "off" and not config.get("encryptionKeySecret"):
+            raise ValueError(
+                "responseEncryption is enabled but encryptionKeySecret is not set. "
+                "Per-controller key material must exist before deploy.")
+        if encryption_mode != "off" and not config.get("packageEncryptionDependency"):
+            raise ValueError(
+                "responseEncryption is enabled but packageEncryptionDependency is false; "
+                "cryptography must be packaged or every encrypted response fails.")
 
         self.alerts_topic = sns.Topic(self, "IrAlerts", topic_name=f"{prefix}-alerts")
         # CNF-05: never leave the topic without a recipient. DEV falls back to
@@ -190,12 +230,13 @@ class LambdaStack(Stack):
             data_key.grant_encrypt_decrypt(role)
 
         def secret_arn_action(role: iam.Role) -> None:
-            secret = config.get("paginationSecret")
-            if secret:
-                role.add_to_policy(iam.PolicyStatement(
-                    actions=["secretsmanager:GetSecretValue"],
-                    resources=[f"arn:aws:secretsmanager:{self.region}:{self.account}:secret:{secret}*"],
-                ))
+            for secret in (config.get("paginationSecret"),
+                           config.get("encryptionKeySecret")):
+                if secret:
+                    role.add_to_policy(iam.PolicyStatement(
+                        actions=["secretsmanager:GetSecretValue"],
+                        resources=[f"arn:aws:secretsmanager:{self.region}:{self.account}:secret:{secret}*"],
+                    ))
 
         fn_settings = config.get("lambdaSettings") or {}
 

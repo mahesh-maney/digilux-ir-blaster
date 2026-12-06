@@ -118,8 +118,14 @@ repo.list_codes = lambda *a, **k: [
     {"button_id": "POWER_ON", "operation_id": 1, "button_code": "X", "code_hash": "h"}
 ]
 r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
-                               "model_number": "Bravia"}))
+                               "model_number": "Bravia"},
+                        groups="controller:learn"))
 check("valid download -> 200", r["statusCode"] == 200, r.get("statusCode"))
+
+r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
+                               "model_number": "Bravia"}, groups="ir:read"))
+check("R3-20 non-controller download -> 403", r["statusCode"] == 403,
+      r.get("statusCode"))
 
 r = invoke(codes, event(query={"manufacturer": "Sony"}))
 check("missing fields -> 400", r["statusCode"] == 400, r.get("statusCode"))
@@ -335,7 +341,8 @@ def _guard(*a, **k):
 
 ratelimit.check = _guard
 r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
-                               "model_number": "Bravia"}))
+                               "model_number": "Bravia"},
+                        groups="controller:learn"))
 check("disabled limiter is not bypassed into an error", r["statusCode"] == 200,
       r.get("statusCode"))
 ratelimit.check = _original

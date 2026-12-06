@@ -44,9 +44,16 @@ def _dispatch(request):
         outcome = claimed["outcome"]
         audit.record("BUSINESS", "codes:learn", "REPLAY", actor=request.actor,
                      target=outcome.get("target", ""), request_id=request.request_id)
+        # R3-07: a stored 409 must replay as a 409 with the conflict error code,
+        # not be smuggled through the success envelope.
+        stored_status = outcome.get("status", 200)
+        if stored_status >= 400:
+            raise errors.AppError(
+                outcome.get("code", "IR_CODE_CONFLICT"),
+                details=outcome.get("data") or {},
+            )
         return (outcome.get("data", {}), outcome.get("code", "IR_CODE_UPDATED"),
-                "Idempotent replay of the original request",
-                outcome.get("status", 200))
+                "Idempotent replay of the original request", stored_status)
 
     try:
         if config.VERIFY_CONTROLLER:

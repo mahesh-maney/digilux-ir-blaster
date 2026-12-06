@@ -30,6 +30,10 @@ from botocore.exceptions import ClientError
 
 from ir_shared import applog, metrics
 
+RATE_TABLE = os.environ.get("RATE_LIMIT_TABLE", "")
+_ddb_resource = boto3.resource("dynamodb",
+                               region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+
 TOPIC_ARN = os.environ["ALERTS_TOPIC_ARN"]
 AUDIT_TABLE = os.environ.get("AUDIT_TABLE", "")
 ALERT_CAP_PER_MINUTE = int(os.environ.get("ALERT_CAP_PER_MINUTE", "30"))
@@ -64,9 +68,12 @@ def _audit_delivery(conflict_id: str, detected_at: str, outcome: str,
     if not AUDIT_TABLE:
         return
     try:
+        # R3-23: each attempt is its own row. Keying on the conflict alone
+        # overwrote the previous attempt, so the history of what was tried and
+        # why it failed was lost.
         _ddb.Table(AUDIT_TABLE).put_item(Item={
             "record_type": "BUSINESS",
-            "sk": f"{detected_at}#alert#{conflict_id}",
+            "sk": f"{detected_at}#alert#{conflict_id}#a{attempts}#{int(time.time()*1000)}",
             "action": "conflict:alert",
             "outcome": outcome,
             "actor": "conflict-notifier",
@@ -82,6 +89,34 @@ def _audit_delivery(conflict_id: str, detected_at: str, outcome: str,
         metrics.emit("AuditWriteFailure", 1, Route="conflict_notifier")
 
 
+def _shared_budget(window: int):
+    """Return a callable that decrements a shared per-minute budget, or None."""
+    if not RATE_TABLE:
+        return None
+    table = _ddb_resource.Table(RATE_TABLE)
+
+    def consume(key: str) -> bool:
+        try:
+            table.update_item(
+                Key={"pk": "alert-storm", "sk": f"W#{window}"},
+                UpdateExpression="SET #c = if_not_exists(#c, :z) + :one, expires_at = :ttl",
+                ConditionExpression="attribute_not_exists(#c) OR #c < :cap",
+                ExpressionAttributeNames={"#c": "count"},
+                ExpressionAttributeValues={":z": 0, ":one": 1,
+                                           ":ttl": int(time.time()) + 180,
+                                           ":cap": ALERT_CAP_PER_MINUTE},
+            )
+            return True
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            # A broken budget store must not silence alerting entirely.
+            applog.warn("storm budget unavailable", error=str(exc))
+            return True
+
+    return consume
+
+
 def handler(event, context):
     published = 0
     suppressed = 0
@@ -92,10 +127,20 @@ def handler(event, context):
     # counter, so nothing is lost.
     window = int(time.time() // 60)
     window_count = 0
+    # R3-12: an in-process counter only limits a single invocation. Concurrent
+    # invocations would each get a full allowance, so the cap must be shared.
+    # When the rate-limit table is available, consume budget there; otherwise
+    # fall back to the local counter (still correct, just weaker).
+    shared = _shared_budget(window)
 
     for record in event.get("Records", []):
-        seq = record.get("dynamodb", {}).get("SequenceNumber", "")
-        identifier = record.get("eventID") or seq
+        # R3-10: partial batch responses are matched on the DynamoDB sequence
+        # number written into the stream record. eventID is not accepted here.
+        identifier = record.get("dynamodb", {}).get("SequenceNumber")
+        if not identifier:
+            applog.error("stream record without a sequence number",
+                         event_id=record.get("eventID"))
+            continue
 
         if record.get("eventName") != "INSERT":
             continue  # CNF-02
@@ -106,7 +151,10 @@ def handler(event, context):
         detected_at = message["detected_at"] or str(window)
 
         attempts = 0
-        if window_count >= ALERT_CAP_PER_MINUTE:
+        allowed = window_count < ALERT_CAP_PER_MINUTE
+        if shared is not None:
+            allowed = shared(conflict_id) and allowed
+        if not allowed:
             suppressed += 1
             metrics.emit("AlertStorm", 1, Route="conflict_notifier")
             metrics.emit("AlertSuppressed", 1, Route="conflict_notifier")

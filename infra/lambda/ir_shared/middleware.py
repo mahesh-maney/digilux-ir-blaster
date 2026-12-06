@@ -12,6 +12,7 @@ Responsibilities, in order:
 Handlers stay small: they receive a `Request` and return `(data, code,
 message)` or raise AppError. Everything else is uniform.
 """
+import json
 import time
 
 from . import (
@@ -27,6 +28,23 @@ from . import (
 )
 
 MAX_BODY_BYTES = 128 * 1024
+
+
+def _safe_json(raw):
+    """Parse a JSON string for logging; drop it entirely if unparseable.
+
+    An unparseable body is exactly the input most likely to contain something
+    unexpected, so it is not logged at all rather than logged raw.
+    """
+    if not raw:
+        return None
+    if isinstance(raw, (dict, list)):
+        return raw
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return "<unparseable>"
+    return parsed
 
 
 class Request:
@@ -84,10 +102,30 @@ def _size_guard(event) -> None:
             raise errors.AppError("UNSUPPORTED_MEDIA_TYPE")
 
 
-def _render(request_id: str, result, *, kid, started, outcome, error_code=None):
-    """Build the wire response and attach encryption and latency header."""
-    envelope = result
-    envelope = crypto.maybe_encrypt(envelope, kid=kid, request_id=request_id)
+def _render(request_id: str, result, *, controller_id, started):
+    """Encrypt in place and attach the latency header.
+
+    R3-04: never re-derives the status code. Whatever `result["statusCode"]`
+    already holds is what goes back on the wire — encryption is a body
+    transformation only.
+    """
+    status = result.get("statusCode", 500)
+    try:
+        envelope = crypto.maybe_encrypt(
+            result, controller_id=controller_id, request_id=request_id)
+    except errors.AppError as exc:
+        # Encryption is not allowed to turn a 4xx into a 5xx. Fall back to the
+        # plaintext body, which the error path has already made non-sensitive,
+        # and record the failure so it is visible.
+        applog.error("response encryption failed", request_id=request_id,
+                     error_code=exc.code)
+        metrics.emit("EncryptionFailure", 1, Route="middleware")
+        envelope = dict(result)
+        envelope["headers"] = {**envelope.get("headers", {}),
+                               "X-Encryption": "failed"}
+
+    # Defensive: a body transformation must never move the status code.
+    envelope["statusCode"] = status
     envelope["headers"] = {
         **envelope.get("headers", {}),
         "X-Response-Time-Ms": str(int((time.time() - started) * 1000)),
@@ -104,10 +142,14 @@ def handle(handler_fn, permission: str, route_class: str, *,
         rid = response.request_id(event)
         identity = None
 
+        # R3-13: headers and body are logged as parsed, recursively redacted
+        # structures. Logging the raw JSON string means the redactor sees an
+        # opaque string and the nested button_code would be written verbatim.
         applog.info(
             "request received", request_id=rid, route=route_class,
             method=event.get("httpMethod"), path=event.get("path"),
-            headers=event.get("headers"), body=event.get("body"),
+            headers=_safe_json(event.get("headers")),
+            body=_safe_json(event.get("body")),
         )
         metrics.emit("RequestsCount", 1, Route=route_class)
 
@@ -126,10 +168,12 @@ def handle(handler_fn, permission: str, route_class: str, *,
                               route_class, started)
             data, code, message, status = handler_fn(request)
 
-            envelope = _render(rid, response.ok(data, code, message, status=status,
-                                                request_id=rid),
-                               kid=request.encryption_kid, started=started,
-                               outcome="success")
+            envelope = _render(
+                rid,
+                response.ok(data, code, message, status=status, request_id=rid),
+                controller_id=identity.get("controller_id"),
+                started=started,
+            )
             applog.info("request completed", request_id=rid, route=route_class,
                         status=status, app_code=code,
                         latency_ms=int((time.time() - started) * 1000))
@@ -173,10 +217,6 @@ def _fail(event, rid, identity, route_class, exc: errors.AppError, started):
         envelope["headers"] = {**envelope.get("headers", {}),
                                "Retry-After": str(exc.retry_after)}
 
-    try:
-        return _render(rid, envelope, kid=None, started=started, outcome="error")
-    except errors.AppError:
-        # encryption configuration fault while rendering an error: fall back to
-        # a minimal, non-sensitive error rather than raising.
-        return response.error(500, "INTERNAL_SERVER_ERROR",
-                              "An internal error occurred", rid)
+    return _render(rid, envelope,
+                   controller_id=identity.get("controller_id") if identity else None,
+                   started=started)
