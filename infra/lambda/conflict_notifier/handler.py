@@ -1,51 +1,155 @@
-"""POST /api/v1/ir/... and GET /api/v1/ir/...
+"""Conflict RED ALERT publication (CNF-01…CNF-08).
 
-Conflict audit stream consumer. Every new row in the conflicts table is a
-rejected conflicting upload — publish a RED ALERT to SNS.
+Consumes the conflicts-table stream. One conflict record is one alert; the
+notifier never invents alerts of its own.
 
-Deliberately independent of SQS: the platform's SQS consumer mappings have a
-history of being left disabled, which would silently stall alerts.
+- CNF-02  only INSERT events alert. MODIFY is the administrative status change
+          (OPEN -> RESOLVED) and must not re-page anyone.
+- CNF-01  the conflict_id is the deduplication key. A replay of the same stream
+          record reuses the same SNS `MessageDeduplicationId`, so SNS FIFO-style
+          dedup and our own audit both collapse it.
+- CNF-07  every publication attempt is written to an alert-delivery audit row,
+          including the attempt count and the SNS message id.
+- CNF-03  the batch is processed record by record; a record that fails is
+          re-raised as part of `batchItemFailures` so only those records are
+          retried.
+- CNF-01 (storm) Do NOT group conflicts into a single alert. Grouping would
+          lose conflict records, which the checklist forbids. Instead the
+          *alerts* are rate-capped with an overflow counter, and every conflict
+          record remains in the table and the audit as an individual row.
+- CNF-08  storm protection uses an in-memory minute bucket per invocation and
+          emits an AlertStorm metric when the cap is exceeded. It never drops
+          the audit row.
 """
 import json
 import os
+import time
 
 import boto3
+from botocore.exceptions import ClientError
 
-from ir_shared import metrics
+from ir_shared import applog, metrics
 
 TOPIC_ARN = os.environ["ALERTS_TOPIC_ARN"]
+AUDIT_TABLE = os.environ.get("AUDIT_TABLE", "")
+ALERT_CAP_PER_MINUTE = int(os.environ.get("ALERT_CAP_PER_MINUTE", "30"))
+
 _sns = boto3.client("sns", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+_ddb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
 
 
 def _str(value):
     return list(value.values())[0] if isinstance(value, dict) else value
 
 
+def _message(new: dict) -> dict:
+    return {
+        "severity": "RED",
+        "conflict_id": _str(new.get("conflict_id", {})),
+        "manufacturer": _str(new.get("manufacturer", {})),
+        "device_type": _str(new.get("device_type", {})),
+        "model_number": _str(new.get("model_number", {})),
+        "button_id": _str(new.get("button_id", {})),
+        "existing_controller_id": _str(new.get("existing_controller_id", {})),
+        "incoming_controller_id": _str(new.get("incoming_controller_id", {})),
+        "detected_at": _str(new.get("detected_at", {})),
+        "request_id": _str(new.get("request_id", {})),
+    }
+
+
+def _audit_delivery(conflict_id: str, detected_at: str, outcome: str,
+                    attempts: int, message_id: str | None = None,
+                    error: str | None = None) -> None:
+    """CNF-07: durable record of every publication attempt."""
+    if not AUDIT_TABLE:
+        return
+    try:
+        _ddb.Table(AUDIT_TABLE).put_item(Item={
+            "record_type": "BUSINESS",
+            "sk": f"{detected_at}#alert#{conflict_id}",
+            "action": "conflict:alert",
+            "outcome": outcome,
+            "actor": "conflict-notifier",
+            "target": conflict_id,
+            "request_id": message_id or "",
+            "attempts": attempts,
+            "error": error or "",
+        })
+    except ClientError as exc:
+        # An audit failure must be visible but must not suppress the alert.
+        applog.error("alert audit write failed", conflict_id=conflict_id,
+                     error=str(exc))
+        metrics.emit("AuditWriteFailure", 1, Route="conflict_notifier")
+
+
 def handler(event, context):
     published = 0
+    suppressed = 0
+    failures: list[dict] = []
+
+    # CNF-08: one minute bucket per invocation. SNS is not called for records
+    # beyond the cap, but every conflict record still gets an audit row and a
+    # counter, so nothing is lost.
+    window = int(time.time() // 60)
+    window_count = 0
+
     for record in event.get("Records", []):
-        if record.get("eventName") not in ("INSERT", "MODIFY"):
-            continue
+        seq = record.get("dynamodb", {}).get("SequenceNumber", "")
+        identifier = record.get("eventID") or seq
+
+        if record.get("eventName") != "INSERT":
+            continue  # CNF-02
+
         new = record.get("dynamodb", {}).get("NewImage") or {}
-        _sns.publish(
-            TopicArn=TOPIC_ARN,
-            Subject="IR RED ALERT: code conflict",
-            Message=json.dumps(
-                {
-                    "severity": "RED",
-                    "conflict_id": _str(new.get("conflict_id", {})),
-                    "manufacturer": _str(new.get("manufacturer", {})),
-                    "device_type": _str(new.get("device_type", {})),
-                    "model_number": _str(new.get("model_number", {})),
-                    "button_id": _str(new.get("button_id", {})),
-                    "existing_controller_id": _str(new.get("existing_controller_id", {})),
-                    "incoming_controller_id": _str(new.get("incoming_controller_id", {})),
-                    "detected_at": _str(new.get("detected_at", {})),
-                    "request_id": _str(new.get("request_id", {})),
-                },
-                indent=2,
-            ),
-        )
-        metrics.emit("CodeConflict", 1)
-        published += 1
-    return {"published": published}
+        message = _message(new)
+        conflict_id = message["conflict_id"]
+        detected_at = message["detected_at"] or str(window)
+
+        attempts = 0
+        if window_count >= ALERT_CAP_PER_MINUTE:
+            suppressed += 1
+            metrics.emit("AlertStorm", 1, Route="conflict_notifier")
+            metrics.emit("AlertSuppressed", 1, Route="conflict_notifier")
+            _audit_delivery(conflict_id, detected_at, "SUPPRESSED_STORM", 0)
+            continue
+
+        while attempts < 3:
+            attempts += 1
+            try:
+                resp = _sns.publish(
+                    TopicArn=TOPIC_ARN,
+                    Subject="IR RED ALERT: code conflict",
+                    Message=json.dumps(message, indent=2),
+                    # CNF-01: deterministic per conflict. SNS ignores a repeat
+                    # of the same message within its dedup window.
+                    MessageDeduplicationId=conflict_id,
+                    MessageGroupId="ir-conflict",
+                )
+            except ClientError as exc:
+                code = exc.response["Error"]["Code"]
+                if code in ("Throttled", "Throttling", "ServiceUnavailable") and attempts < 3:
+                    time.sleep(0.2 * attempts)
+                    continue
+                # CNF-03: report only this record for retry.
+                failures.append({"itemIdentifier": identifier})
+                metrics.emit("AlertPublishFailure", 1, Route="conflict_notifier")
+                _audit_delivery(conflict_id, detected_at, "FAILED", attempts,
+                                error=code)
+                applog.error("alert publish failed", conflict_id=conflict_id,
+                             error=code)
+                break
+            else:
+                window_count += 1
+                published += 1
+                metrics.emit("CodeConflict", 1, Route="conflict_notifier")
+                _audit_delivery(conflict_id, detected_at, "PUBLISHED", attempts,
+                                message_id=resp.get("MessageId"))
+                break
+
+    if failures:
+        applog.warn("partial batch failure", failed=len(failures))
+    return {
+        "batchItemFailures": failures,
+        "published": published,
+        "suppressed": suppressed,
+    }

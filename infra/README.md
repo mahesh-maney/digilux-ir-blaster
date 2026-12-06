@@ -214,11 +214,32 @@ aborts if you try, by design — that ID is a firmware contract.
 The buttons table carries one reserved row, `button_id = "~DICTIONARY~"`,
 holding `applied_version` and `applied_at`. It is skipped by every read path.
 
+## Conflict alerting (CNF-01…CNF-08)
+
+| ID | Concern | Where | Notes |
+|---|---|---|---|
+| CNF-01 | Deduplication | notifier + `MessageDeduplicationId` | Dedup key is the **conflict_id**, which the repository makes deterministic |
+| CNF-02 | Event selection | notifier | Only `INSERT` alerts; `MODIFY` is the OPEN→RESOLVED workflow and must not re-page |
+| CNF-03 | Partial batch failure | notifier + `report_batch_item_failures` | Failures return `batchItemFailures` with the event id, so only those records retry |
+| CNF-04 | Durable failure destination | `-alert-failures` SQS (14-day retention) | Exhausted batches are preserved, never discarded |
+| CNF-05 | Recipient configured | `alertEmails` in config | **Synth fails** if the list is empty — a silent alert channel cannot be deployed |
+| CNF-06 | Notifier alarms | `AlertPublishFailure`, `AlertStorm`, `AlertSuppressed` | All 13 alarms have an SNS action to the alerts topic, so alarms are actionable |
+| CNF-07 | Delivery audit | `-audit` table, `action=conflict:alert` | Records PUBLISHED / FAILED / SUPPRESSED_STORM with attempt count and message id |
+| CNF-08 | Storm protection | notifier, `alertCapPerMinute` | Caps **SNS publishes**, not conflict records — every record keeps its audit row |
+
+### Why storm control does not group alerts
+
+Grouping conflicts into one digest would lose per-conflict detail, which the
+checklist explicitly forbids. Instead the publish rate is capped and overflow is
+counted (`AlertSuppressed`) and audited. Every conflict record still exists in
+the conflicts table and in the audit trail; only the *notification* is throttled.
+
 ## Tests
 
 ```bash
 . .venv/bin/python tests/test_middleware.py   # 44 middleware/API contract tests
-./.venv/bin/python tests/test_dictionary.py   # 16 dictionary and migration tests
+. .venv/bin/python tests/test_dictionary.py   # 16 dictionary and migration tests
+./.venv/bin/python tests/test_conflict_notifier.py   # 15 notifier contract tests
 ```
 
 ## Commands

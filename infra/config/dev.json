@@ -20,5 +20,9 @@
   "paginationSecret": "digilux-ir-pagination",
   "paginationKeyId": "k1",
   "dictionaryVersion": 1,
-  "dictionaryCacheSeconds": 300
+  "dictionaryCacheSeconds": 300,
+  "alertEmails": [
+    "mahesh.maney@digilux.co.in"
+  ],
+  "alertCapPerMinute": 30
 }

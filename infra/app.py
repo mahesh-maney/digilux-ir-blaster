@@ -80,6 +80,7 @@ AlarmsStack(
     codes_fn=lambdas.codes_fn,
     catalog_fn=lambdas.catalog_fn,
     conflict_notifier_fn=lambdas.conflict_notifier_fn,
+    alerts_topic=lambdas.alerts_topic,
     **stack_kwargs,
 )
 

@@ -10,6 +10,7 @@ from aws_cdk import (
     aws_apigateway as apigw,
     aws_cloudwatch as cloudwatch,
     aws_lambda as lambda_,
+    aws_cloudwatch_actions as cloudwatch_actions,
 )
 from constructs import Construct
 
@@ -28,6 +29,7 @@ class AlarmsStack(Stack):
         codes_fn: lambda_.Function,
         catalog_fn: lambda_.Function,
         conflict_notifier_fn: lambda_.Function,
+        alerts_topic=None,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -35,7 +37,7 @@ class AlarmsStack(Stack):
         prefix = config["namePrefix"]
 
         def alarm(cid, name, metric, threshold=5, comparison=None, description=""):
-            return cloudwatch.Alarm(
+            alarm_obj = cloudwatch.Alarm(
                 self, cid,
                 alarm_name=f"{prefix}-{name}",
                 metric=metric,
@@ -48,6 +50,11 @@ class AlarmsStack(Stack):
                 treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
                 alarm_description=description,
             )
+            if alerts_topic is not None:
+                alarm_obj.add_alarm_action(
+                    cloudwatch_actions.SnsAction(alerts_topic)
+                )
+            return alarm_obj
 
         alarm("Api5xxAlarm", "api-5xx",
               rest_api.metric_server_error(period=Duration.minutes(5), statistic="Sum"),
@@ -81,3 +88,14 @@ class AlarmsStack(Stack):
               description="Audit trail writes failing")
         alarm("CodeConflictAlarm", "code-conflict", emf("CodeConflict"), threshold=1,
               description="IR code conflicts detected (RED ALERT)")
+
+        # CNF-06: the notifier's failure alarms. These are the ones that matter
+        # operationally — a conflict whose alert never went out is invisible
+        # without them.
+        alarm("AlertPublishFailureAlarm", "alert-publish-failure",
+              emf("AlertPublishFailure"), threshold=1,
+              description="A conflict alert could not be published to SNS")
+        alarm("AlertStormAlarm", "alert-storm", emf("AlertStorm"), threshold=1,
+              description="Conflict alerts exceeded the per-minute cap")
+        alarm("AlertSuppressedAlarm", "alert-suppressed", emf("AlertSuppressed"),
+              threshold=10, description="Conflict alerts suppressed by storm control")

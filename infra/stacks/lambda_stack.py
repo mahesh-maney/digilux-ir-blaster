@@ -25,6 +25,7 @@ from aws_cdk import (
     aws_lambda_event_sources as event_sources,
     aws_logs as logs,
     aws_sns as sns,
+    aws_sqs as sqs,
     aws_sns_subscriptions as subs,
 )
 from constructs import Construct
@@ -91,8 +92,19 @@ class LambdaStack(Stack):
         }
 
         self.alerts_topic = sns.Topic(self, "IrAlerts", topic_name=f"{prefix}-alerts")
+        # CNF-05: never leave the topic without a recipient. DEV falls back to
+        # the configured default; an empty list fails the synth so a silent
+        # alert channel cannot be deployed by accident.
+        recipients = config.get("alertEmails") or []
         if config.get("alertEmail"):
-            self.alerts_topic.add_subscription(subs.EmailSubscription(config["alertEmail"]))
+            recipients = [*recipients, config["alertEmail"]]
+        if not recipients:
+            raise ValueError(
+                "No alert recipient configured. Set alertEmails in config/<env>.json "
+                "— a conflict alert topic with no subscriber is a silent failure."
+            )
+        for address in sorted(set(recipients)):
+            self.alerts_topic.add_subscription(subs.EmailSubscription(address))
 
         def log_group(name: str) -> logs.LogGroup:
             return logs.LogGroup(self, f"{name}Logs", retention=logs.RetentionDays.ONE_MONTH)
@@ -197,10 +209,23 @@ class LambdaStack(Stack):
             resources=[f"{conflicts_table.table_arn}/stream/*"],
         ))
 
+        audit_table.grant_read_write_data(notifier_role)
         self.conflict_notifier_fn = make_fn(
             "ConflictNotifier", "conflict_notifier.handler.handler",
             notifier_role, timeout=30,
-            env={"ALERTS_TOPIC_ARN": self.alerts_topic.topic_arn},
+            env={"ALERTS_TOPIC_ARN": self.alerts_topic.topic_arn,
+                 "AUDIT_TABLE": audit_table.table_name,
+                 "ALERT_CAP_PER_MINUTE": str(config.get("alertCapPerMinute", 30))},
+        )
+        # CNF-03: partial batch responses require ReportBatchItemFailures.
+        # CNF-04: a durable on-failure destination means an exhausted batch is
+        # preserved for replay, never silently discarded.
+        failure_queue = sqs.Queue(
+            self, "ConflictAlertFailures",
+            queue_name=f"{prefix}-alert-failures",
+            retention_period=Duration.days(14),
+            encryption=sqs.QueueEncryption.SQS_MANAGED,
+            enforce_ssl=True,
         )
         self.conflict_notifier_fn.add_event_source(event_sources.DynamoEventSource(
             conflicts_table,
@@ -208,4 +233,7 @@ class LambdaStack(Stack):
             batch_size=10,
             retry_attempts=3,
             bisect_batch_on_error=True,
+            report_batch_item_failures=True,
+            on_failure=event_sources.SqsDlq(failure_queue),
         ))
+        self.alert_failure_queue = failure_queue

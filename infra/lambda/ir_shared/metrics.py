@@ -26,6 +26,10 @@ METRIC_NAMES = {
     "DependencyFailure": "Count",
     "AuditWriteFailure": "Count",
     "RateLimiterFailure": "Count",
+    "AlertPublishFailure": "Count",
+    "AlertStorm": "Count",
+    "AlertSuppressed": "Count",
+    "CatalogMarkerFailure": "Count",
     "LatencyMs": "Milliseconds",
 }
 
