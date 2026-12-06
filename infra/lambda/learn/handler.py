@@ -62,26 +62,6 @@ def _dispatch(request):
         return (outcome.get("data", {}), outcome.get("code", "IR_CODE_UPDATED"),
                 "Idempotent replay of the original request", stored_status)
 
-    try:
-        result = repository.upsert_code(
-            controller_id=request.controller_id,
-            request_id=idem_key,
-            manufacturer=fields["manufacturer"],
-            device_type=fields["device_type"],
-            model_number=fields["model_number"],
-            button_id=button_id,
-            button_code=canonical_code,
-            operation_id=op_id,
-        )
-    except errors.AppError:
-        # A rejected request is not a completed business mutation; release the
-        # claim so a corrected retry is possible.
-        idempotency.fail(request.actor, ROUTE, idem_key)
-        raise
-    except Exception:
-        idempotency.fail(request.actor, ROUTE, idem_key)
-        raise
-
     target = "/".join((repository.normalize(fields["manufacturer"]),
                        repository.normalize(fields["device_type"]),
                        repository.normalize(fields["model_number"]),
@@ -93,6 +73,34 @@ def _dispatch(request):
         "button_id": button_id,
         "operation_id": op_id,
     }
+
+    # #3: the insert outcome is known before the write (it is an INSERT or it is
+    # not), so the completion record can be written in the same transaction.
+    pending_outcome = {"status": 201, "code": "IR_CODE_INSERTED",
+                       "data": {**base, "action": "INSERTED"}, "target": target}
+    completion = idempotency.completion_item(
+        request.actor, ROUTE, idem_key, pending_outcome)
+
+    try:
+        result = repository.upsert_code(
+            controller_id=request.controller_id,
+            request_id=idem_key,
+            manufacturer=fields["manufacturer"],
+            device_type=fields["device_type"],
+            model_number=fields["model_number"],
+            button_id=button_id,
+            button_code=canonical_code,
+            operation_id=op_id,
+            completion_item=completion,
+        )
+    except errors.AppError:
+        # A rejected request is not a completed business mutation; release the
+        # claim so a corrected retry is possible.
+        idempotency.fail(request.actor, ROUTE, idem_key)
+        raise
+    except Exception:
+        idempotency.fail(request.actor, ROUTE, idem_key)
+        raise
 
     if result["action"] == "CONFLICT":
         # The request reached a definite business conclusion, so the outcome is
@@ -115,9 +123,13 @@ def _dispatch(request):
     audit.record("BUSINESS", "codes:learn", result["action"], actor=request.actor,
                  target=target, request_id=request.request_id,
                  details={"catalog_maintained": result.get("catalog_maintained")})
-    idempotency.complete(request.actor, ROUTE, idem_key,
-                         {"status": status, "code": code, "data": data,
-                          "target": target})
+    # The INSERT path already recorded completion inside its transaction (#3).
+    # Only an UPDATE, or a transactional insert that could not include it,
+    # needs the separate write.
+    if not result.get("completion_recorded"):
+        idempotency.complete(request.actor, ROUTE, idem_key,
+                             {"status": status, "code": code, "data": data,
+                              "target": target})
 
     return (data, code, "IR code accepted", status)
 

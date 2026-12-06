@@ -137,6 +137,25 @@ def claim(principal: str, route: str, idem_key: str, payload_fingerprint: str) -
     return {"state": "NEW"}
 
 
+def completion_item(principal: str, route: str, idem_key: str,
+                    outcome: dict) -> dict:
+    """The full record to write when a request completes (#3).
+
+    Returned so the caller can write it inside the same transaction as the
+    business mutation, instead of a second independent write.
+    """
+    key = _key(principal, route, idem_key)
+    now = int(time.time())
+    return {
+        **key,
+        "status": "COMPLETE",
+        "outcome": json.dumps(outcome, default=str),
+        "created_at": now,
+        "completed_at": now,
+        "expires_at": now + TTL_SECONDS,
+    }
+
+
 def complete(principal: str, route: str, idem_key: str, outcome: dict) -> None:
     key = _key(principal, route, idem_key)
     try:

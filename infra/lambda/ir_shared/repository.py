@@ -278,7 +278,8 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
     )
     if written is not None:
         return {"action": "INSERTED", "operation_id": operation_id,
-                "catalog_maintained": True}
+                "catalog_maintained": True,
+                "completion_recorded": bool(written.get("_completion"))}
 
     # REP-02: a cancelled transaction is ambiguous — the code item may simply
     # already exist, or a concurrent writer may have collided. Resolve it with a
@@ -439,6 +440,18 @@ def _write_code_and_catalog(manufacturer: str, device_type: str, model_number: s
     # pure overhead — 4 write units to write 1 item. Check first, and fall back
     # to a plain conditional put when everything is already in place.
     if _markers_present(manufacturer, device_type, model_number):
+        # The fast path cannot include the idempotency record: DynamoDB cannot
+        # span two tables in one write, and promoting every learn to a
+        # 2-table transaction is the cost this optimisation exists to avoid.
+        if completion_item is not None:
+            _ddb.meta.client.transact_write_items(TransactItems=[
+                {"Put": {"TableName": CODES_TABLE,
+                         "Item": {**code_key, **values},
+                         "ConditionExpression": condition}},
+                {"Put": {"TableName": os.environ.get("IDEMPOTENCY_TABLE", ""),
+                         "Item": completion_item}},
+            ])
+            return {**code_key, **values, "_completion": True}
         try:
             codes_table().put_item(
                 Item={**code_key, **values},
@@ -487,6 +500,9 @@ def _write_code_and_catalog(manufacturer: str, device_type: str, model_number: s
                     "TransactionConflictException"):
             return None
         raise
+    # The transaction path always included the completion item when supplied.
+    if completion_item is not None:
+        return {**code_key, **values, "_completion": True}
     return {**code_key, **values}
 
 
