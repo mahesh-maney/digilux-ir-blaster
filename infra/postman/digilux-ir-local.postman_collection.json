@@ -1,0 +1,2993 @@
+{
+  "info": {
+    "_postman_id": "7f499f6d-7512-4b1c-b28c-0bcbdabb560f",
+    "name": "Digilux IR API (local harness)",
+    "description": "Exercises the IR code repository API against `tools/local_api.py`.\n\n**Start the harness first:**\n```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\nEvery response is a JWE envelope when `--encrypt` is on. The collection-level test script decrypts it automatically with the harness seed key, so tests and `pm.response.json()` see plaintext.\n\n**Folders:** Catalog (reads), Learn (writes, including replay and conflict), Download (controller-only), Errors and limits.\n\n**Run order matters** for the token and learned-code requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Catalog",
+      "item": [
+        {
+          "name": "List manufacturers",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ]
+            },
+            "description": "All brands that have at least one code."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List device types",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/device-types?manufacturer={{manufacturer}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "device-types"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('has device types', () => pm.expect(pm.response.json().data.device_types).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List models",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturer}}&device_type={{deviceType}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "models"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('has models', () => pm.expect(pm.response.json().data.models).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List buttons (dictionary)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type={{deviceType}}&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('has buttons', () => pm.expect(pm.response.json().data.buttons).to.be.an('array'));",
+                  "pm.test('versioned dictionary', () => pm.expect(pm.response.json().data.dictionary_version).to.be.a('number'));",
+                  "pm.test('captures a next token for paging', () => {",
+                  "    const t = pm.response.json().data.next_token;",
+                  "    if (t) { pm.environment.set('nextToken', t); }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Next page (token)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type={{deviceType}}&limit=10&next_token={{nextToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": null
+                },
+                {
+                  "key": "next_token",
+                  "value": "{{nextToken}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "Uses the next_token captured by the previous request. Tokens are bound to the route and query."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('paged response', () => pm.expect(pm.response.json().data.buttons).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Learn (write)",
+      "item": [
+        {
+          "name": "Learn a code  [new key]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Pre-request script mints a unique Idempotency-Key, so each run inserts. Run it twice to see the second call replay.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.environment.get(varName)) {",
+                  "    pm.environment.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.environment.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "// Accept either a fresh insert or a replay, depending on whether the key is new.",
+                  "pm.test('accepted', () => pm.expect([201, 200]).to.include(pm.response.code));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('action is reported', () =>",
+                  "    pm.expect(pm.response.json().data.action).to.be.oneOf(['INSERTED', 'UPDATED']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay same key  [idempotent]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Same Idempotency-Key as the previous request: the stored outcome is returned and no second write occurs.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reuse the key minted by \"Learn a code  [new key]\" so this call is a replay.",
+                  "const prior = pm.environment.get('idemKey:Learn a code  [new key]');",
+                  "pm.variables.set('idemKey', prior || 'no-prior-key');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('replay succeeds with the stored outcome', () =>",
+                  "    pm.expect([200, 201]).to.include(pm.response.code));",
+                  "pm.test('message mentions replay', () =>",
+                  "    pm.expect(pm.response.json().message.toLowerCase()).to.include('replay'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Conflict  [different code, expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "A different code for the same model+button is rejected and the authoritative code is preserved.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.environment.get(varName)) {",
+                  "    pm.environment.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.environment.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('rejected with 409', () => pm.response.to.have.status(409));",
+                  "pm.test('RED severity', () => pm.expect(pm.response.json().error.details.severity).to.eql('RED'));",
+                  "pm.test('conflict id present', () => pm.expect(pm.response.json().error.details.conflict_id).to.be.a('string'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Key reuse, different payload  [expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Same key as the replay request but a different payload.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\",\n  \"button_id\": \"POWER_ON\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reuse the key minted by \"Learn a code  [new key]\" so this call is a replay.",
+                  "const prior = pm.environment.get('idemKey:Learn a code  [new key]');",
+                  "pm.variables.set('idemKey', prior || 'no-prior-key');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('key reuse is refused', () => pm.response.to.have.status(409));",
+                  "pm.test('idempotency conflict code', () =>",
+                  "    pm.expect(pm.response.json().error.error_code).to.eql('IDEMPOTENCY_KEY_CONFLICT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid button for device  [expect 422]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "TURBO is an AC button and cannot be learned for a TV.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\",\n  \"button_id\": \"TURBO\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.environment.get(varName)) {",
+                  "    pm.environment.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.environment.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('inapplicable button refused', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Short idempotency key  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "short",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Idempotency-Key must be 8-128 characters.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('key too short is refused', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Opaque code string  [expect 422]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Codes must be structured objects, not bare strings.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": \"E0E040BF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.environment.get(varName)) {",
+                  "    pm.environment.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.environment.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('opaque string refused', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Download (read)",
+      "item": [
+        {
+          "name": "Download all codes for a model",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "Controller-only operation.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('codes returned', () => pm.expect(pm.response.json().data.codes).to.be.an('array'));",
+                  "pm.test('captures the code count', () => {",
+                  "    pm.environment.set('codeCount', pm.response.json().data.codes.length);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download as reader  [expect 403]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "ir:read",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "With encryption enforced an unprovisioned identity may surface as 503 rather than 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('readers cannot bulk download', () =>",
+                  "    pm.expect([403, 503]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get codes (GET variant)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "ir:read",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturer}}&device_type={{deviceType}}&model_number={{modelNumber}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "model_number",
+                  "value": "{{modelNumber}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "GET stays open to authorized readers."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('status is 200 or 404', () =>",
+                  "    pm.expect([200, 404]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get one code",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "ir:read",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturer}}&device_type={{deviceType}}&model_number={{modelNumber}}&button_id=POWER_TOGGLE",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "model_number",
+                  "value": "{{modelNumber}}",
+                  "description": null
+                },
+                {
+                  "key": "button_id",
+                  "value": "POWER_TOGGLE",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('single code returned or not found', () =>",
+                  "    pm.expect([200, 404]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Errors and limits",
+      "item": [
+        {
+          "name": "Missing required field  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturer}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "models"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('missing device_type refused', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported device type  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=TOASTER",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "TOASTER",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('unsupported category refused', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bad pagination token  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?next_token=v1.k1.garbage.sig",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "next_token",
+                  "value": "v1.k1.garbage.sig",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('token rejected', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Limit above maximum  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type={{deviceType}}&limit=999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "limit",
+                  "value": "999",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('limit bounds enforced', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Wrong content type  [expect 415]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "{{groups}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Controller",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-wrong-ctype-02",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Sends the body without a JSON content type.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Samsung\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"UA43AU7700\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Wrap pm.test so assertions wait for the decrypt to finish.",
+                  "const origTest = pm.test.bind(pm);",
+                  "const queue = [];",
+                  "globalThis.pm.test = function (name, fn) { queue.push([name, fn]); };",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => origTest(name, fn));",
+                  "    });",
+                  "",
+                  "pm.test('non-JSON content type refused', () =>",
+                  "    pm.expect(pm.response.code).to.be.oneOf([415, 400]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [],
+  "variable": []
+}
