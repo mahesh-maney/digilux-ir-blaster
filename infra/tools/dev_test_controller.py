@@ -226,6 +226,11 @@ def postman_env(args):
     for entry in env["values"]:
         if entry["key"] in values:
             entry["value"] = values[entry["key"]]
+        # Plain variables: some Postman versions and compatible clients drop the
+        # value of a "secret" variable on import, which leaves sessionToken empty
+        # (API Gateway: "The security token included in the request is invalid").
+        # The file itself is private (mode 600, gitignored).
+        entry["type"] = "default"
     env["name"] = "Digilux IR dev (ready)"
     env.pop("id", None)  # no fixed id: Postman refuses an id already in the workspace
     out = os.path.join(POSTMAN_OUT, "digilux-ir-dev-ready.postman_environment.json")
