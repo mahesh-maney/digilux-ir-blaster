@@ -1,0 +1,13 @@
+{
+  "account": "986906626244",
+  "region": "ap-south-1",
+  "namePrefix": "digilux-ir",
+  "cognitoUserPoolId": "ap-south-1_h1o8s7257",
+  "apiStageName": "dev",
+  "lambdaRuntime": "python3.12",
+  "logRetentionDays": 30,
+  "learnRateLimit": 10,
+  "learnBurstLimit": 20,
+  "readRateLimit": 20,
+  "readBurstLimit": 40
+}

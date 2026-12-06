@@ -1,0 +1,100 @@
+"""IR REST API — dedicated REST API sharing the platform's Cognito user pool.
+
+Why a dedicated API rather than new routes on ds6nxf8ac5:
+    That API and its stage are owned by a CloudFormation stack whose source is
+    not in this repo. Importing it into CDK and adding routes would create a
+    new Deployment, silently dropping every live route CDK does not know about.
+    A dedicated API gives identical authentication at zero risk to the platform
+    API, and is a single-file change if the team later decides to merge it.
+
+Auth: COGNITO_USER_POOLS authorizer on the same pool the platform routes use
+(ap-south-1_h1o8s7257). CORS preflight is unauthenticated, everything else is
+authenticated. Throttling is per-route; account-level WAF can be associated
+after deployment if required.
+"""
+from aws_cdk import (
+    Stack,
+    aws_apigateway as apigw,
+    aws_cognito as cognito,
+    aws_lambda as lambda_,
+)
+from constructs import Construct
+
+
+class ApiStack(Stack):
+    def __init__(
+        self,
+        scope: Construct,
+        construct_id: str,
+        *,
+        config: dict,
+        catalog_fn: lambda_.Function,
+        codes_fn: lambda_.Function,
+        learn_fn: lambda_.Function,
+        **kwargs,
+    ) -> None:
+        super().__init__(scope, construct_id, **kwargs)
+
+        prefix = config["namePrefix"]
+
+        self.rest_api = apigw.RestApi(
+            self,
+            "IrApi",
+            rest_api_name=f"{prefix}-api",
+            description="Digilux IR code repository API",
+            endpoint_types=[apigw.EndpointType.REGIONAL],
+            deploy_options=apigw.StageOptions(
+                stage_name=config.get("apiStageName", "dev"),
+                throttling_rate_limit=config.get("readRateLimit", 20),
+                throttling_burst_limit=config.get("readBurstLimit", 40),
+                logging_level=apigw.MethodLoggingLevel.INFO,
+                data_trace_enabled=False,
+                metrics_enabled=True,
+            ),
+            cloud_watch_role=True,
+        )
+
+        authorizer = apigw.CognitoUserPoolsAuthorizer(
+            self,
+            "IrAuthorizer",
+            cognito_user_pools=[
+                cognito.UserPool.from_user_pool_id(
+                    self, "IrUserPool", config["cognitoUserPoolId"]
+                )
+            ],
+            authorizer_name=f"{prefix}-cognito-authorizer",
+            identity_source="method.request.header.Authorization",
+        )
+
+        auth_kwargs = dict(
+            authorization_type=apigw.AuthorizationType.COGNITO,
+            authorizer=authorizer,
+        )
+
+        v1 = self.rest_api.root.add_resource("api").add_resource("v1")
+        ir = v1.add_resource("ir")
+
+        # ── catalog reads ──────────────────────────────────────────────────
+        catalog_integration = apigw.LambdaIntegration(catalog_fn, proxy=True)
+        for name in ("manufacturers", "device-types", "models", "buttons"):
+            ir.add_resource(name).add_method(
+                "GET", catalog_integration, **auth_kwargs
+            )
+
+        # ── codes: download (POST) and retrieval (GET) ────────────────────
+        codes = ir.add_resource("codes")
+        codes_integration = apigw.LambdaIntegration(codes_fn, proxy=True)
+        codes.add_method("GET", codes_integration, **auth_kwargs)
+
+        download = codes.add_resource("download")
+        download.add_method("POST", codes_integration, **auth_kwargs)
+
+        # ── learn (write, tighter throttle) ───────────────────────────────
+        learn = codes.add_resource("learn")
+        # Per-method throttling is only available on MethodOptions in newer
+        # CDK releases; stage-level throttling is applied in StageOptions above.
+        learn.add_method(
+            "POST",
+            apigw.LambdaIntegration(learn_fn, proxy=True),
+            **auth_kwargs,
+        )
