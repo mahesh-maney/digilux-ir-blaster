@@ -11,6 +11,8 @@ import os
 
 import boto3
 
+from ir_shared import metrics
+
 TOPIC_ARN = os.environ["ALERTS_TOPIC_ARN"]
 _sns = boto3.client("sns", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
 
@@ -44,5 +46,6 @@ def handler(event, context):
                 indent=2,
             ),
         )
+        metrics.emit("CodeConflict", 1)
         published += 1
     return {"published": published}

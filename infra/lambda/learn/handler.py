@@ -1,85 +1,69 @@
-"""POST /api/v1/ir/codes/learn  (controller:learn)
+"""POST /api/v1/ir/codes/learn   (controller:learn)
 
 One authoritative code per model/operation:
-  201 IR_CODE_INSERTED  — first code for this key
-  200 IR_CODE_UPDATED   — same code, metadata/counter updated
-  409 IR_CODE_CONFLICT  — different code, master preserved, RED ALERT recorded
+  201 IR_CODE_INSERTED | 200 IR_CODE_UPDATED | 409 IR_CODE_CONFLICT
 
-Identity comes from verified credentials (Cognito claim), never the body.
+Identity comes from verified Cognito claims, never the request body.
+Audit and business metrics are emitted by the shared middleware.
 """
-from ir_shared import repository, response
+from ir_shared import audit, errors, middleware, repository
 from ir_shared.button_dictionary import is_valid, operation_id
+from ir_shared.validators import validate_learn
 
-REQUIRED = ("manufacturer", "device_type", "model_number", "button_id", "button_code")
 
-
-def handler(event, context):
-    rid = response.request_id(event)
-    principal = (
-        response.claim(event, "sub")
-        or response.claim(event, "cognito:username")
-        or "unknown"
-    )
-
-    # Replay protection: API Gateway forwards the Idempotency-Key header.
-    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
-    idem_key = headers.get("idempotency-key")
+def _dispatch(request):
+    idem_key = request.header("Idempotency-Key")
     if not idem_key:
-        return response.error(
-            400, "INVALID_REQUEST", "Idempotency-Key header is required", rid,
-        )
+        raise errors.AppError("INVALID_REQUEST", "Idempotency-Key header is required")
+    if len(idem_key) > 128:
+        raise errors.AppError("INVALID_REQUEST", "Idempotency-Key is too long")
 
-    try:
-        payload = response.body(event)
-    except ValueError as exc:
-        return response.error(400, "INVALID_REQUEST", str(exc), rid)
+    fields = validate_learn(request.body)
+    if not is_valid(fields["button_id"]):
+        raise errors.AppError("INVALID_BUTTON_ID",
+                              f"Unknown button_id: {fields['button_id']}",
+                              details={"button_id": fields["button_id"]})
 
-    missing = [k for k in REQUIRED if payload.get(k) in (None, "")]
-    if missing:
-        return response.error(
-            400, "INVALID_REQUEST", f"Missing required fields: {', '.join(missing)}", rid,
-        )
-
-    button_id = str(payload["button_id"]).strip().upper()
-    if not is_valid(button_id):
-        return response.error(
-            422, "INVALID_BUTTON_ID", f"Unknown button_id: {button_id}", rid,
-        )
-
+    op_id = operation_id(fields["button_id"])
     result = repository.upsert_code(
-        controller_id=principal,
+        controller_id=request.controller_id,
         request_id=idem_key,
-        manufacturer=payload["manufacturer"],
-        device_type=payload["device_type"],
-        model_number=payload["model_number"],
-        button_id=button_id,
-        button_code=payload["button_code"],
-        operation_id=operation_id(button_id),
+        manufacturer=fields["manufacturer"],
+        device_type=fields["device_type"],
+        model_number=fields["model_number"],
+        button_id=fields["button_id"],
+        button_code=fields["button_code"],
+        operation_id=op_id,
     )
 
+    target = f"{fields['manufacturer']}/{fields['device_type']}/{fields['model_number']}/{fields['button_id']}"
     base = {
-        "manufacturer": payload["manufacturer"],
-        "device_type": payload["device_type"],
-        "model_number": payload["model_number"],
-        "button_id": button_id,
-        "operation_id": operation_id(button_id),
+        "manufacturer": fields["manufacturer"],
+        "device_type": fields["device_type"],
+        "model_number": fields["model_number"],
+        "button_id": fields["button_id"],
+        "operation_id": op_id,
     }
 
     if result["action"] == "CONFLICT":
-        body = dict(base, severity="RED", conflict_id=result["conflict_id"],
-                    action="REJECTED")
-        return response.error(
-            409, "IR_CODE_CONFLICT",
-            "A different authoritative code already exists for this operation",
-            rid, details=body,
+        audit.record("BUSINESS", "codes:learn", "CONFLICT", actor=request.actor,
+                     target=target, request_id=request.request_id,
+                     details={"conflict_id": result["conflict_id"]})
+        raise errors.AppError(
+            "IR_CODE_CONFLICT",
+            details={**base, "severity": "RED", "conflict_id": result["conflict_id"],
+                     "action": "REJECTED"},
         )
 
-    status = 201 if result["action"] == "INSERTED" else 200
-    app_code = "IR_CODE_INSERTED" if result["action"] == "INSERTED" else "IR_CODE_UPDATED"
-    return response.ok(
-        dict(base, action=result["action"]),
-        app_code,
-        "IR code accepted",
-        status=status,
-        request_id=rid,
-    )
+    audit.record("BUSINESS", "codes:learn", result["action"], actor=request.actor,
+                 target=target, request_id=request.request_id)
+
+    inserted = result["action"] == "INSERTED"
+    return (dict(base, action=result["action"]),
+            "IR_CODE_INSERTED" if inserted else "IR_CODE_UPDATED",
+            "IR code accepted",
+            201 if inserted else 200)
+
+
+handler = middleware.handle(_dispatch, permission="learn", route_class="learn",
+                            limit=10, burst=20)

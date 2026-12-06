@@ -55,6 +55,8 @@ lambdas = LambdaStack(
     codes_table=storage.codes,
     buttons_table=storage.buttons,
     conflicts_table=storage.conflicts,
+    audit_table=storage.audit,
+    rate_limit_table=storage.rate_limit,
     **stack_kwargs,
 )
 
@@ -76,6 +78,7 @@ AlarmsStack(
     learn_fn=lambdas.learn_fn,
     codes_fn=lambdas.codes_fn,
     catalog_fn=lambdas.catalog_fn,
+    conflict_notifier_fn=lambdas.conflict_notifier_fn,
     **stack_kwargs,
 )
 

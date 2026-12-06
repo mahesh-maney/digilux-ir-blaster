@@ -1,9 +1,9 @@
-"""DynamoDB storage for the IR code repository and the controlled dictionary.
+"""DynamoDB storage for the IR code repository and its operational tables.
 
 Tables
 ------
 {dp}-buttons
-    Engineering-owned dictionary. PK=button_id, operation_id is immutable.
+    Engineering-owned dictionary. PK=button_id, operation_id immutable.
     Bootstrapped once from lambda/ir_shared/button_dictionary.py.
 
 {dp}-codes
@@ -13,6 +13,13 @@ Tables
 
 {dp}-conflicts
     Durable audit of rejected conflicting uploads; streams feed the RED ALERT.
+
+{dp}-audit
+    Security and business audit trail, 90-day TTL, separate from app logs.
+    PK record_type (SECURITY | BUSINESS).
+
+{dp}-ratelimit
+    Per-identity fixed-window counters, short TTL, self-cleaning.
 """
 from aws_cdk import (
     RemovalPolicy,
@@ -20,6 +27,12 @@ from aws_cdk import (
     aws_dynamodb as dynamodb,
 )
 from constructs import Construct
+
+
+def _retained_pitr():
+    return dynamodb.PointInTimeRecoverySpecification(
+        point_in_time_recovery_enabled=True
+    )
 
 
 class StorageStack(Stack):
@@ -32,13 +45,9 @@ class StorageStack(Stack):
             self,
             "IrButtons",
             table_name=f"{prefix}-buttons",
-            partition_key=dynamodb.Attribute(
-                name="button_id", type=dynamodb.AttributeType.STRING
-            ),
+            partition_key=dynamodb.Attribute(name="button_id", type=dynamodb.AttributeType.STRING),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
-            point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
-                point_in_time_recovery_enabled=True
-            ),
+            point_in_time_recovery_specification=_retained_pitr(),
             encryption=dynamodb.TableEncryption.AWS_MANAGED,
             removal_policy=RemovalPolicy.RETAIN,
         )
@@ -47,14 +56,10 @@ class StorageStack(Stack):
             self,
             "IrCodes",
             table_name=f"{prefix}-codes",
-            partition_key=dynamodb.Attribute(
-                name="catalog_key", type=dynamodb.AttributeType.STRING
-            ),
+            partition_key=dynamodb.Attribute(name="catalog_key", type=dynamodb.AttributeType.STRING),
             sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
-            point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
-                point_in_time_recovery_enabled=True
-            ),
+            point_in_time_recovery_specification=_retained_pitr(),
             encryption=dynamodb.TableEncryption.AWS_MANAGED,
             removal_policy=RemovalPolicy.RETAIN,
         )
@@ -63,17 +68,38 @@ class StorageStack(Stack):
             self,
             "IrConflicts",
             table_name=f"{prefix}-conflicts",
-            partition_key=dynamodb.Attribute(
-                name="conflict_id", type=dynamodb.AttributeType.STRING
-            ),
-            sort_key=dynamodb.Attribute(
-                name="detected_at", type=dynamodb.AttributeType.STRING
-            ),
+            partition_key=dynamodb.Attribute(name="conflict_id", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="detected_at", type=dynamodb.AttributeType.STRING),
             stream=dynamodb.StreamViewType.NEW_IMAGE,
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
-            point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
-                point_in_time_recovery_enabled=True
-            ),
+            point_in_time_recovery_specification=_retained_pitr(),
             encryption=dynamodb.TableEncryption.AWS_MANAGED,
             removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        # Audit trail. TTL bounds retention without a cleanup job.
+        self.audit = dynamodb.Table(
+            self,
+            "IrAudit",
+            table_name=f"{prefix}-audit",
+            partition_key=dynamodb.Attribute(name="record_type", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
+            time_to_live_attribute="expires_at",
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        # Rate limiter counters. TTL is required, not optional: without it the
+        # table grows unbounded with one item per identity per window.
+        self.rate_limit = dynamodb.Table(
+            self,
+            "IrRateLimit",
+            table_name=f"{prefix}-ratelimit",
+            partition_key=dynamodb.Attribute(name="pk", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
+            time_to_live_attribute="expires_at",
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            removal_policy=RemovalPolicy.DESTROY,
         )

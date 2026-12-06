@@ -12,10 +12,51 @@ Infrastructure for the Digilux IR code repository and controller-learn API, per
 
 | Stack | Contents |
 |---|---|
-| `digilux-ir-storage` | 3 DynamoDB tables: `-buttons`, `-codes`, `-conflicts` (stream on) |
+| `digilux-ir-storage` | 5 DynamoDB tables: `-buttons`, `-codes`, `-conflicts` (stream on), `-audit`, `-ratelimit` |
 | `digilux-ir-lambda` | 6 Lambdas, roles, log groups, SNS `-alerts` topic, stream consumer |
-| `digilux-ir-api` | REST API `/api/v1/ir/...`, Cognito authorizer, dev stage |
-| `digilux-ir-alarms` | API 5xx and per-Lambda error alarms |
+| `digilux-ir-api` | REST API `/api/v1/ir/...`, Cognito authorizer, dev stage, per-method throttle on learn |
+| `digilux-ir-alarms` | 9 alarms: API 5xx, Lambda errors, auth denials, throttling, limiter/audit failures, conflicts |
+
+## Shared middleware (COM-01…COM-12)
+
+Every handler goes through `ir_shared/middleware.handle(...)`. Handlers only
+receive a `Request` and return `(data, code, message, status)`, or raise
+`AppError`. Everything else is uniform:
+
+| ID | Concern | Module | Status |
+|---|---|---|---|
+| COM-01 | JWE response encryption | `crypto.py` | **Built, switchable, default OFF** |
+| COM-02 | Application authorization | `validators.py` (`identity`, `require`) | Built |
+| COM-03 | Per-identity rate limiting | `ratelimit.py` (DynamoDB fixed window) | Built |
+| COM-04 | Central exception mapping | `middleware.py`, `errors.py` | Built |
+| COM-05 | Request validation | `validators.py` | Built |
+| COM-06 | Structured JSON logging | `applog.py` | Built |
+| COM-07 | Configurable log levels | `applog.py` + `LOG_LEVEL` | Built |
+| COM-08 | Audit trail | `audit.py` → `-audit` table | Built |
+| COM-09 | Error-code dictionary | `errors.py` | Built |
+| COM-10 | Retry guidance | `errors.py` (`retry_after`) + `429` | Built |
+| COM-11 | Redaction | `applog.redact` | Built |
+| COM-12 | Custom metrics | `metrics.py` (EMF) + alarms | Built |
+
+### COM-01 note
+
+Encryption is implemented (RFC 7516, `alg=dir`, `enc=A256GCM`, fresh 96-bit
+nonce per response, key from Secrets Manager by `kid`). It is **not enabled**
+because the wire envelope, key provisioning and nonce handling are pending
+firmware agreement in the design docs. Set `RESPONSE_ENCRYPTION=enforce` (plus
+`ENCRYPTION_KEY_SECRET`) only once firmware has implemented JWE decryption.
+
+### Authorization model
+
+Cognito groups map to permissions in `validators.ROLES`:
+
+| Group | Permissions |
+|---|---|
+| `ir:read` | read catalog and download codes |
+| `controller:learn` | read **and** learn |
+
+Gateway auth proves the token is valid; the middleware decides whether that
+identity may perform the operation. Denials are audited as `SECURITY`.
 
 ## API surface
 
@@ -62,14 +103,23 @@ rows are never overwritten.
 1. **Dedicated REST API**, not new routes on `ds6nxf8ac5`. Adding routes to an
    externally-deployed API forces a new Deployment and would drop the live
    routes CDK doesn't know about.
-2. **No JWE response encryption.** Transport is TLS only. Per-controller key
-   provisioning, rotation and nonce discipline belong on the firmware side and
-   are unvalidated — flagged in the docs as pending firmware agreement.
+2. **JWE is switchable and off by default** (see COM-01 note) — the module
+   exists, but enabling it before firmware ships a decryptor would break every
+   client.
 3. **No SQS** in the alert path. The platform's SQS consumers have a history of
    being left disabled; the conflict notifier consumes the DynamoDB stream
    directly.
 4. **No capacity model / load benchmark.** The 463 writes/s peak in the docs is
-   an assumption; alarms use error rates, not throughput.
+   an assumption; alarms use error rates and outcome counts, not throughput.
+5. **Fixed-window rate limiter, fail-open by default.** One DynamoDB write per
+   identity per window; limiter outage degrades to no limiting rather than
+   outage of the API. Set `RATE_LIMIT_FAIL_CLOSED=1` to invert.
+
+## Tests
+
+```bash
+./.venv/bin/python tests/test_middleware.py   # 19 local contract tests, no AWS
+```
 
 ## Commands
 

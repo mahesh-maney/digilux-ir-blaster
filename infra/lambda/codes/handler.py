@@ -1,79 +1,48 @@
-"""POST /api/v1/ir/codes/download  and  GET /api/v1/ir/codes
+"""Code retrieval:
+    POST /api/v1/ir/codes/download
+    GET  /api/v1/ir/codes?manufacturer=&device_type=&model_number=[&button_id=]
 
-Download all codes for a model, or one code if button_id is supplied.
-Both share the same retrieval function, as specified.
+Both share one retrieval function.
 """
-from ir_shared import repository, response
-
-
-def _payload(event):
-    if event.get("httpMethod") == "GET":
-        q = response.query(event)
-        return {
-            "manufacturer": q.get("manufacturer"),
-            "device_type": q.get("device_type"),
-            "model_number": q.get("model_number"),
-            "button_id": q.get("button_id"),
-        }
-    return response.body(event)
-
-
-def _validate(p):
-    missing = [k for k in ("manufacturer", "device_type", "model_number") if not p.get(k)]
-    if missing:
-        return f"Missing required fields: {', '.join(missing)}"
-    return None
+from ir_shared import errors, middleware, repository
+from ir_shared.validators import validate_download
 
 
 def _shape(items):
     codes = [
         {
-            "button_id": i["button_id"],
-            "operation_id": int(i["operation_id"]),
-            "button_code": i["button_code"],
-            "code_hash": i.get("code_hash"),
+            "button_id": item["button_id"],
+            "operation_id": int(item["operation_id"]),
+            "button_code": item["button_code"],
+            "code_hash": item.get("code_hash"),
         }
-        for i in items
+        for item in items
     ]
     codes.sort(key=lambda c: c["operation_id"])
     return codes
 
 
-def handler(event, context):
-    rid = response.request_id(event)
-    try:
-        payload = _payload(event)
-    except ValueError as exc:
-        return response.error(400, "INVALID_REQUEST", str(exc), rid)
+def _dispatch(request):
+    payload = request.query if request.method == "GET" else request.body
+    fields = validate_download(payload)
 
-    problem = _validate(payload)
-    if problem:
-        return response.error(400, "INVALID_REQUEST", problem, rid)
-
-    manufacturer = payload["manufacturer"]
-    device_type = payload["device_type"]
-    model_number = payload["model_number"]
-    button_id = payload.get("button_id")
-
-    items = repository.list_codes(manufacturer, device_type, model_number, button_id)
-
+    items = repository.list_codes(
+        fields["manufacturer"], fields["device_type"],
+        fields["model_number"], fields["button_id"],
+    )
     if not items:
-        return response.error(
-            404, "IR_RESOURCE_NOT_FOUND",
-            "No IR codes available for this model", rid,
-        )
+        raise errors.AppError("IR_RESOURCE_NOT_FOUND",
+                              "No IR codes available for this model")
 
     codes = _shape(items)
-    return response.ok(
-        {
-            "manufacturer": manufacturer,
-            "device_type": device_type,
-            "model_number": model_number,
-            "code_set_version": 1,
-            "total_codes": len(codes),
-            "codes": codes,
-        },
-        "IR_CODES_RETRIEVED",
-        "IR codes retrieved successfully",
-        request_id=rid,
-    )
+    return ({"manufacturer": fields["manufacturer"],
+             "device_type": fields["device_type"],
+             "model_number": fields["model_number"],
+             "code_set_version": 1,
+             "total_codes": len(codes),
+             "codes": codes},
+            "IR_CODES_RETRIEVED", "IR codes retrieved successfully", 200)
+
+
+handler = middleware.handle(_dispatch, permission="read", route_class="codes",
+                            limit=20, burst=40)

@@ -1,11 +1,14 @@
 """Response envelope and request helpers shared by all IR handlers.
 
-Wire contract (plaintext here; TLS is the transport guarantee in v1 —
-application-level JWE is deliberately NOT implemented; see design docs).
+Wire contract: plaintext JSON in the envelope. Application-level JWE is
+implemented in `crypto.py` but switchable and defaulted OFF pending firmware
+agreement; the middleware applies it when RESPONSE_ENCRYPTION is enabled.
 """
 import json
 import os
 import time
+
+from . import errors
 
 API_VERSION = os.environ.get("API_VERSION", "1.0")
 
@@ -80,9 +83,9 @@ def body(event: dict) -> dict:
     try:
         parsed = json.loads(raw)
     except (ValueError, TypeError):
-        raise ValueError("Malformed JSON body")
+        raise errors.AppError("INVALID_REQUEST", "Malformed JSON body")
     if not isinstance(parsed, dict):
-        raise ValueError("Body must be a JSON object")
+        raise errors.AppError("INVALID_REQUEST", "Body must be a JSON object")
     return parsed
 
 

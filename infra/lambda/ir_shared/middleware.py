@@ -1,0 +1,177 @@
+"""Request middleware: the single entry point for every IR handler (COM-04).
+
+Responsibilities, in order:
+  1. correlation id and structured request log
+  2. size / content-type guard
+  3. identity extraction and permission check          (COM-02)
+  4. per-identity rate limiting                         (COM-03)
+  5. handler invocation under a central exception mapper (COM-04)
+  6. audit + business/security metrics                   (COM-08, COM-12)
+  7. response encryption per configured mode             (COM-01)
+
+Handlers stay small: they receive a `Request` and return `(data, code,
+message)` or raise AppError. Everything else is uniform.
+"""
+import time
+
+from . import (
+    applog,
+    audit,
+    crypto,
+    errors,
+    metrics,
+    ratelimit,
+    response,
+    validators,
+)
+
+MAX_BODY_BYTES = 128 * 1024
+
+
+class Request:
+    __slots__ = ("event", "context", "request_id", "identity", "permission",
+                 "route", "started")
+
+    def __init__(self, event, context, request_id, identity, permission, route, started):
+        self.event = event
+        self.context = context
+        self.request_id = request_id
+        self.identity = identity
+        self.permission = permission
+        self.route = route
+        self.started = started
+
+    @property
+    def body(self):
+        return response.body(self.event)
+
+    @property
+    def query(self):
+        return response.query(self.event)
+
+    @property
+    def method(self):
+        return self.event.get("httpMethod", "GET")
+
+    def header(self, name: str):
+        for key, value in (self.event.get("headers") or {}).items():
+            if key.lower() == name.lower():
+                return value
+        return None
+
+    @property
+    def actor(self):
+        return self.identity["principal"]
+
+    @property
+    def controller_id(self):
+        return self.identity["controller_id"]
+
+    @property
+    def encryption_kid(self):
+        return self.header("X-Encryption-Key-Id")
+
+
+def _size_guard(event) -> None:
+    raw = event.get("body") or ""
+    if len(raw.encode("utf-8")) > MAX_BODY_BYTES:
+        raise errors.AppError("PAYLOAD_TOO_LARGE")
+    if event.get("httpMethod") in ("POST", "PUT", "PATCH"):
+        headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+        ctype = (headers.get("content-type") or "").split(";")[0].strip().lower()
+        if ctype and ctype != "application/json":
+            raise errors.AppError("UNSUPPORTED_MEDIA_TYPE")
+
+
+def _render(request_id: str, result, *, kid, started, outcome, error_code=None):
+    """Build the wire response and attach encryption and latency header."""
+    envelope = result
+    envelope = crypto.maybe_encrypt(envelope, kid=kid, request_id=request_id)
+    envelope["headers"] = {
+        **envelope.get("headers", {}),
+        "X-Response-Time-Ms": str(int((time.time() - started) * 1000)),
+    }
+    return envelope
+
+
+def handle(handler_fn, permission: str, route_class: str, *,
+           limit: int = 20, burst: int = 40):
+    """Wrap a handler function as a Lambda entry point."""
+
+    def wrapper(event, context):
+        started = time.time()
+        rid = response.request_id(event)
+        identity = None
+
+        applog.info(
+            "request received", request_id=rid, route=route_class,
+            method=event.get("httpMethod"), path=event.get("path"),
+            headers=event.get("headers"), body=event.get("body"),
+        )
+        metrics.emit("RequestsCount", 1, Route=route_class)
+
+        try:
+            _size_guard(event)
+            identity = validators.identity(event)
+            validators.require(identity, permission)
+            ratelimit.check(identity["principal"], route_class,
+                            limit=limit, burst=burst)
+
+            request = Request(event, context, rid, identity, permission,
+                              route_class, started)
+            data, code, message, status = handler_fn(request)
+
+            envelope = _render(rid, response.ok(data, code, message, status=status,
+                                                request_id=rid),
+                               kid=request.encryption_kid, started=started,
+                               outcome="success")
+            applog.info("request completed", request_id=rid, route=route_class,
+                        status=status, app_code=code,
+                        latency_ms=int((time.time() - started) * 1000))
+            metrics.emit("LatencyMs", int((time.time() - started) * 1000),
+                         Route=route_class)
+            return envelope
+
+        except errors.AppError as exc:
+            return _fail(event, rid, identity, route_class, exc, started)
+        except Exception as exc:  # noqa: BLE001 - central mapper, must not leak
+            applog.error("unhandled error", request_id=rid, route=route_class,
+                         error_type=type(exc).__name__, error=str(exc))
+            metrics.emit("DependencyFailure", 1, Route=route_class)
+            exc = errors.AppError("INTERNAL_SERVER_ERROR")
+            return _fail(event, rid, identity, route_class, exc, started)
+
+    return wrapper
+
+
+def _fail(event, rid, identity, route_class, exc: errors.AppError, started):
+    actor = identity["principal"] if identity else "anonymous"
+    target = event.get("path") or route_class
+
+    if exc.status == 401 or exc.status == 403:
+        metrics.emit("AuthDenied", 1, Route=route_class)
+        audit.record("SECURITY", route_class, exc.code, actor=actor,
+                     target=target, request_id=rid, details=exc.details)
+    elif exc.status == 429:
+        metrics.emit("RateLimited", 1, Route=route_class)
+        audit.record("SECURITY", route_class, "RATE_LIMITED", actor=actor,
+                     target=target, request_id=rid)
+    elif exc.status == 422 or exc.status == 400:
+        metrics.emit("ValidationFailed", 1, Route=route_class)
+
+    applog.warn("request rejected", request_id=rid, route=route_class,
+                status=exc.status, app_code=exc.code)
+
+    envelope = response.error(exc.status, exc.code, exc.message, rid,
+                              retryable=exc.retryable, details=exc.details)
+    if exc.retry_after is not None:
+        envelope["headers"] = {**envelope.get("headers", {}),
+                               "Retry-After": str(exc.retry_after)}
+
+    try:
+        return _render(rid, envelope, kid=None, started=started, outcome="error")
+    except errors.AppError:
+        # encryption configuration fault while rendering an error: fall back to
+        # a minimal, non-sensitive error rather than raising.
+        return response.error(500, "INTERNAL_SERVER_ERROR",
+                              "An internal error occurred", rid)

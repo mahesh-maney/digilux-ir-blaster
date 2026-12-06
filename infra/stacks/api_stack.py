@@ -7,10 +7,12 @@ Why a dedicated API rather than new routes on ds6nxf8ac5:
     A dedicated API gives identical authentication at zero risk to the platform
     API, and is a single-file change if the team later decides to merge it.
 
-Auth: COGNITO_USER_POOLS authorizer on the same pool the platform routes use
-(ap-south-1_h1o8s7257). CORS preflight is unauthenticated, everything else is
-authenticated. Throttling is per-route; account-level WAF can be associated
-after deployment if required.
+Auth: COGNITO_USER_POOLS on the same Cognito user pool the platform routes use.
+Application-level authorization (role -> permission) is enforced inside the
+handler middleware, not only at the gateway.
+
+Throttling: stage-level baseline plus per-method overrides for the write path
+(learn is deliberately tighter than read).
 """
 from aws_cdk import (
     Stack,
@@ -50,6 +52,13 @@ class ApiStack(Stack):
                 logging_level=apigw.MethodLoggingLevel.INFO,
                 data_trace_enabled=False,
                 metrics_enabled=True,
+                tracing_enabled=True,
+                method_options={
+                    "/api/v1/ir/codes/learn/POST": apigw.MethodDeploymentOptions(
+                        throttling_rate_limit=config.get("learnRateLimit", 10),
+                        throttling_burst_limit=config.get("learnBurstLimit", 20),
+                    ),
+                },
             ),
             cloud_watch_role=True,
         )

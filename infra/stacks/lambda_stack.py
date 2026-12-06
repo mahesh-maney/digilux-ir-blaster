@@ -3,14 +3,16 @@
 Asset layout — one shared root so `import ir_shared` resolves for every handler:
 
     infra/lambda/
-      ir_shared/            shared repository, response, dictionary modules
+      ir_shared/            config, errors, applog, metrics, audit, validators,
+                            ratelimit, crypto, middleware, repository
       catalog/handler.py    GET  /manufacturers /device-types /models /buttons
       codes/handler.py      POST /codes/download, GET /codes
       learn/handler.py      POST /codes/learn
       bootstrap_dictionary/handler.py   one-shot dictionary seed (custom resource)
       conflict_notifier/handler.py      Streams -> SNS RED ALERT
 
-Least privilege: each role grants only the actions and tables it needs.
+One Lambda per API route group, so per-identity rate limits are configurable
+per route class rather than shared across the API.
 """
 import os
 
@@ -20,10 +22,10 @@ from aws_cdk import (
     aws_dynamodb as dynamodb,
     aws_iam as iam,
     aws_lambda as lambda_,
+    aws_lambda_event_sources as event_sources,
     aws_logs as logs,
     aws_sns as sns,
     aws_sns_subscriptions as subs,
-    aws_lambda_event_sources as event_sources,
 )
 from constructs import Construct
 
@@ -40,6 +42,8 @@ class LambdaStack(Stack):
         codes_table: dynamodb.Table,
         buttons_table: dynamodb.Table,
         conflicts_table: dynamodb.Table,
+        audit_table: dynamodb.Table,
+        rate_limit_table: dynamodb.Table,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -47,152 +51,110 @@ class LambdaStack(Stack):
         prefix = config["namePrefix"]
         runtime = lambda_.Runtime.PYTHON_3_12
         code = lambda_.Code.from_asset(LAMBDA_ROOT, exclude=["**/__pycache__", "**/*.pyc"])
+
+        # Operational settings, identical for every handler. LOG_LEVEL and
+        # RESPONSE_ENCRYPTION are the two switches expected to change per env.
         common_env = {
             "CODES_TABLE": codes_table.table_name,
             "BUTTONS_TABLE": buttons_table.table_name,
             "CONFLICTS_TABLE": conflicts_table.table_name,
+            "AUDIT_TABLE": audit_table.table_name,
+            "RATE_LIMIT_TABLE": rate_limit_table.table_name,
             "API_VERSION": "1.0",
+            "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
+            "LOG_LEVEL": config.get("logLevel", "INFO"),
+            "RESPONSE_ENCRYPTION": config.get("responseEncryption", "off"),
+            "RATE_LIMIT_ENABLED": str(config.get("rateLimitEnabled", True)).lower(),
+            "AUDIT_ENABLED": str(config.get("auditEnabled", True)).lower(),
+            "IR_PAGE_DEFAULT": str(config.get("pageDefault", 50)),
+            "IR_PAGE_MAX": str(config.get("pageMax", 200)),
         }
 
-        def log_group(name: str) -> logs.LogGroup:
-            return logs.LogGroup(
-                self,
-                f"{name}Logs",
-                retention=logs.RetentionDays.ONE_MONTH,
-            )
-
-        # ── RED ALERT topic ────────────────────────────────────────────────
         self.alerts_topic = sns.Topic(self, "IrAlerts", topic_name=f"{prefix}-alerts")
         if config.get("alertEmail"):
-            self.alerts_topic.add_subscription(
-                subs.EmailSubscription(config["alertEmail"])
+            self.alerts_topic.add_subscription(subs.EmailSubscription(config["alertEmail"]))
+
+        def log_group(name: str) -> logs.LogGroup:
+            return logs.LogGroup(self, f"{name}Logs", retention=logs.RetentionDays.ONE_MONTH)
+
+        def make_fn(name: str, handler_path: str, role: iam.Role, *,
+                    timeout: int = 15, memory: int = 256, env=None):
+            return lambda_.Function(
+                self,
+                f"{name}Fn",
+                function_name=f"{prefix}-{name.lower()}",
+                runtime=runtime,
+                handler=handler_path,
+                code=code,
+                role=role,
+                timeout=Duration.seconds(timeout),
+                memory_size=memory,
+                environment={**common_env, **(env or {})},
+                log_group=log_group(name),
+                tracing=lambda_.Tracing.ACTIVE,
             )
 
-        # ── read paths ─────────────────────────────────────────────────────
-        read_role = iam.Role(
-            self, "IrReadRole", assumed_by=iam.ServicePrincipal("lambda.amazonaws.com")
-        )
-        codes_table.grant_read_data(read_role)
-        buttons_table.grant_read_data(read_role)
+        # ── read roles: codes/buttons read, audit write, rate-limit write ──
+        def read_role(name: str) -> iam.Role:
+            role = iam.Role(self, f"{name}Role",
+                            assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
+            codes_table.grant_read_data(role)
+            buttons_table.grant_read_data(role)
+            audit_table.grant_read_write_data(role)
+            rate_limit_table.grant_read_write_data(role)
+            return role
 
-        self.catalog_fn = lambda_.Function(
-            self,
-            "CatalogFn",
-            function_name=f"{prefix}-catalog",
-            runtime=runtime,
-            handler="catalog.handler.handler",
-            code=code,
-            role=read_role,
-            timeout=Duration.seconds(15),
-            memory_size=256,
-            environment=common_env,
-            log_group=log_group("Catalog"),
-        )
+        self.catalog_fn = make_fn("Catalog", "catalog.handler.handler",
+                                  read_role("Catalog"))
+        self.codes_fn = make_fn("Codes", "codes.handler.handler", read_role("Codes"))
 
-        self.codes_fn = lambda_.Function(
-            self,
-            "CodesFn",
-            function_name=f"{prefix}-codes",
-            runtime=runtime,
-            handler="codes.handler.handler",
-            code=code,
-            role=read_role,
-            timeout=Duration.seconds(15),
-            memory_size=256,
-            environment=common_env,
-            log_group=log_group("Codes"),
-        )
-
-        # ── write path ─────────────────────────────────────────────────────
-        write_role = iam.Role(
-            self, "IrWriteRole", assumed_by=iam.ServicePrincipal("lambda.amazonaws.com")
-        )
+        # ── write role: codes/conflicts write, audit, rate-limit, buttons read
+        write_role = iam.Role(self, "IrWriteRole",
+                              assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         codes_table.grant_read_write_data(write_role)
         conflicts_table.grant_read_write_data(write_role)
         buttons_table.grant_read_data(write_role)
+        audit_table.grant_read_write_data(write_role)
+        rate_limit_table.grant_read_write_data(write_role)
 
-        self.learn_fn = lambda_.Function(
-            self,
-            "LearnFn",
-            function_name=f"{prefix}-learn",
-            runtime=runtime,
-            handler="learn.handler.handler",
-            code=code,
-            role=write_role,
-            timeout=Duration.seconds(10),
-            memory_size=256,
-            environment=common_env,
-            log_group=log_group("Learn"),
-        )
+        self.learn_fn = make_fn("Learn", "learn.handler.handler", write_role,
+                                timeout=10)
 
         # ── dictionary bootstrap (custom resource) ─────────────────────────
-        bootstrap_role = iam.Role(
-            self, "BootstrapRole", assumed_by=iam.ServicePrincipal("lambda.amazonaws.com")
-        )
+        bootstrap_role = iam.Role(self, "BootstrapRole",
+                                  assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         buttons_table.grant_read_write_data(bootstrap_role)
 
-        bootstrap_fn = lambda_.Function(
-            self,
-            "DictionaryBootstrapFn",
-            function_name=f"{prefix}-dictionary-bootstrap",
-            runtime=runtime,
-            handler="bootstrap_dictionary.handler.handler",
-            code=code,
-            role=bootstrap_role,
-            timeout=Duration.seconds(300),
-            memory_size=256,
-            environment={"BUTTONS_TABLE": buttons_table.table_name},
-            log_group=log_group("Bootstrap"),
-        )
+        bootstrap_fn = make_fn("DictionaryBootstrap",
+                               "bootstrap_dictionary.handler.handler",
+                               bootstrap_role, timeout=300,
+                               env={"BUTTONS_TABLE": buttons_table.table_name})
 
         from aws_cdk import CustomResource, custom_resources as cr
 
-        provider = cr.Provider(
-            self, "DictionaryProvider",
-            on_event_handler=bootstrap_fn,
-        )
-        CustomResource(
-            self, "DictionarySeed",
-            service_token=provider.service_token,
-            properties={"Version": "1"},
-        )
+        provider = cr.Provider(self, "DictionaryProvider", on_event_handler=bootstrap_fn)
+        CustomResource(self, "DictionarySeed", service_token=provider.service_token,
+                       properties={"Version": "1"})
 
         # ── conflict notifier (Streams -> SNS) ─────────────────────────────
-        notifier_role = iam.Role(
-            self, "ConflictNotifierRole", assumed_by=iam.ServicePrincipal("lambda.amazonaws.com")
-        )
+        notifier_role = iam.Role(self, "ConflictNotifierRole",
+                                 assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         self.alerts_topic.grant_publish(notifier_role)
-        notifier_role.add_to_policy(
-            iam.PolicyStatement(
-                actions=[
-                    "dynamodb:DescribeStream",
-                    "dynamodb:GetRecords",
-                    "dynamodb:GetShardIterator",
-                    "dynamodb:ListStreams",
-                ],
-                resources=[f"{conflicts_table.table_arn}/stream/*"],
-            )
-        )
+        notifier_role.add_to_policy(iam.PolicyStatement(
+            actions=["dynamodb:DescribeStream", "dynamodb:GetRecords",
+                     "dynamodb:GetShardIterator", "dynamodb:ListStreams"],
+            resources=[f"{conflicts_table.table_arn}/stream/*"],
+        ))
 
-        self.conflict_notifier_fn = lambda_.Function(
-            self,
-            "ConflictNotifierFn",
-            function_name=f"{prefix}-conflict-notifier",
-            runtime=runtime,
-            handler="conflict_notifier.handler.handler",
-            code=code,
-            role=notifier_role,
-            timeout=Duration.seconds(30),
-            memory_size=256,
-            environment={"ALERTS_TOPIC_ARN": self.alerts_topic.topic_arn},
-            log_group=log_group("ConflictNotifier"),
+        self.conflict_notifier_fn = make_fn(
+            "ConflictNotifier", "conflict_notifier.handler.handler",
+            notifier_role, timeout=30,
+            env={"ALERTS_TOPIC_ARN": self.alerts_topic.topic_arn},
         )
-        self.conflict_notifier_fn.add_event_source(
-            event_sources.DynamoEventSource(
-                conflicts_table,
-                starting_position=lambda_.StartingPosition.TRIM_HORIZON,
-                batch_size=10,
-                retry_attempts=3,
-                bisect_batch_on_error=True,
-            )
-        )
+        self.conflict_notifier_fn.add_event_source(event_sources.DynamoEventSource(
+            conflicts_table,
+            starting_position=lambda_.StartingPosition.TRIM_HORIZON,
+            batch_size=10,
+            retry_attempts=3,
+            bisect_batch_on_error=True,
+        ))
