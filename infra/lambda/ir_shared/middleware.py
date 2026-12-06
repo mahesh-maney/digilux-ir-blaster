@@ -30,6 +30,30 @@ from . import (
 MAX_BODY_BYTES = 128 * 1024
 
 
+_SENSITIVE_HEADERS = {"authorization", "cookie", "x-api-key", "idempotency-key"}
+
+
+def _body_keys(raw):
+    """Top-level key names only — never values."""
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return ["<unparseable>"]
+    return sorted(parsed.keys()) if isinstance(parsed, dict) else ["<non-object>"]
+
+
+def _header_names(headers):
+    """Header names only, with the presence of sensitive ones marked."""
+    if not headers:
+        return []
+    return sorted(
+        f"{name}:<present>" if name.lower() in _SENSITIVE_HEADERS else name
+        for name in headers
+    )
+
+
 def _safe_json(raw):
     """Parse a JSON string for logging; drop it entirely if unparseable.
 
@@ -114,15 +138,20 @@ def _render(request_id: str, result, *, controller_id, started):
         envelope = crypto.maybe_encrypt(
             result, controller_id=controller_id, request_id=request_id)
     except errors.AppError as exc:
-        # Encryption is not allowed to turn a 4xx into a 5xx. Fall back to the
-        # plaintext body, which the error path has already made non-sensitive,
-        # and record the failure so it is visible.
         applog.error("response encryption failed", request_id=request_id,
                      error_code=exc.code)
         metrics.emit("EncryptionFailure", 1, Route="middleware")
-        envelope = dict(result)
-        envelope["headers"] = {**envelope.get("headers", {}),
-                               "X-Encryption": "failed"}
+        if config.RESPONSE_ENCRYPTION == "enforce":
+            # #2: never fall back to plaintext. Replace the body entirely with a
+            # non-sensitive envelope rather than leaking the original payload.
+            # The status code is still preserved.
+            envelope = response.error(
+                503, "SERVICE_UNAVAILABLE",
+                "Response encryption is unavailable", request_id)
+        else:
+            envelope = dict(result)
+            envelope["headers"] = {**envelope.get("headers", {}),
+                                   "X-Encryption": "failed"}
 
     # Defensive: a body transformation must never move the status code.
     envelope["statusCode"] = status
@@ -145,11 +174,15 @@ def handle(handler_fn, permission: str, route_class: str, *,
         # R3-13: headers and body are logged as parsed, recursively redacted
         # structures. Logging the raw JSON string means the redactor sees an
         # opaque string and the nested button_code would be written verbatim.
+        # #9: log safe metadata only. Even a redacted payload puts appliance
+        # identifiers and code data into a shared log stream; the shape and the
+        # caller are enough to debug a request.
         applog.info(
             "request received", request_id=rid, route=route_class,
             method=event.get("httpMethod"), path=event.get("path"),
-            headers=_safe_json(event.get("headers")),
-            body=_safe_json(event.get("body")),
+            body_bytes=len((event.get("body") or "").encode("utf-8")),
+            body_keys=_body_keys(event.get("body")),
+            header_names=_header_names(event.get("headers")),
         )
         metrics.emit("RequestsCount", 1, Route=route_class)
 

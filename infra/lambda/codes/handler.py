@@ -6,7 +6,7 @@ Both share one retrieval function.
 """
 import json
 
-from ir_shared import audit, errors, middleware, repository, response
+from ir_shared import audit, config, errors, middleware, repository, response
 from ir_shared.validators import validate_download
 
 # R3-21: a full model payload must fit an API Gateway response (10 MB max,
@@ -33,8 +33,11 @@ def _dispatch(request):
     payload = request.query if request.method == "GET" else request.body
     fields = validate_download(payload)
 
-    # R3-20: download is controller-only.
-    if not response.is_controller(request.event):
+    # #15: only the bulk download operation is restricted to controllers.
+    # GET /codes remains available to any authorized reader — it is used by
+    # admin and app views, not by devices provisioning.
+    is_bulk_download = request.method == "POST"
+    if is_bulk_download and not response.is_controller(request.event):
         audit.record("SECURITY", "codes:download", "ACCESS_DENIED",
                      actor=request.actor,
                      target="/".join((fields["manufacturer"], fields["device_type"],
@@ -53,8 +56,15 @@ def _dispatch(request):
 
     codes = _shape(items)
 
-    # R3-21: fail explicitly and early rather than letting the gateway truncate.
-    size = len(json.dumps(codes).encode("utf-8"))
+    # #16: measure the response *as delivered*, including the envelope and any
+    # encryption overhead, not just the code array. A payload that fits before
+    # encryption can exceed the gateway limit after it.
+    envelope_overhead = 2048                # envelope, headers, base64 expansion
+    jwe_overhead = int(size_est := len(json.dumps(codes).encode("utf-8")) * 1.40)
+    if config.encryption_enabled():
+        size = jwe_overhead + envelope_overhead
+    else:
+        size = size_est + envelope_overhead
     if size > MAX_RESPONSE_BYTES:
         from ir_shared import metrics
         metrics.emit("ResponseTooLarge", 1, Route="codes")

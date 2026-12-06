@@ -257,6 +257,7 @@ class LambdaStack(Stack):
             )
             fn_env = {**common_env,
                       "RATE_LIMIT_ENABLED": str(rate_limit_enabled).lower(),
+            "RATE_LIMIT_AGGREGATE": str(config.get("rateLimitAggregate", 0)),
                       **(env or {})}
             kwargs = {}
             # INF-08: reserved concurrency protects critical paths from being

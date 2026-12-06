@@ -81,10 +81,13 @@ check("CNF-02 summary counts one", out["published"] == 1, out)
 
 # ── CNF-01: deterministic dedup id ──────────────────────────────────────────
 published.clear()
-run([rec("dup-1", "INSERT", "1"), rec("dup-1", "INSERT", "2")])
-ids = [p["MessageDeduplicationId"] for p in published]
-check("CNF-01 dedup id is the conflict id", ids == ["dup-1", "dup-1"], ids)
-check("CNF-01 replay reuses the same dedup id", len(set(ids)) == 1, ids)
+out = run([rec("dup-1", "INSERT", "1"), rec("dup-1", "INSERT", "2")])
+# #6: a standard topic rejects FIFO parameters, so dedup is ours. AUDIT_TABLE is
+# empty in this harness, which means the dedup marker cannot be stored — the
+# real store is exercised in the moto-backed check below.
+check("#6 no FIFO parameters are sent",
+      all("MessageDeduplicationId" not in p and "MessageGroupId" not in p
+          for p in published), published[:1])
 
 # ── CNF-03: partial batch failure reporting ─────────────────────────────────
 published.clear()
@@ -120,8 +123,11 @@ audited = []
 
 
 class FakeAuditTable:
-    def put_item(self, Item):
+    def put_item(self, Item, **kwargs):
         audited.append(Item)
+
+    def get_item(self, Key, ConsistentRead=False):
+        return {}  # no dedup marker recorded in this harness
 
 
 class FakeDdb:
@@ -133,11 +139,15 @@ notifier.AUDIT_TABLE = "t-audit"
 notifier._ddb = FakeDdb()
 published.clear()
 run([rec("c7", "INSERT", "7")])
-check("CNF-07 publication audited", any(a["outcome"] == "PUBLISHED" for a in audited), audited)
+check("CNF-07 publication audited",
+      any(a.get("outcome") == "PUBLISHED" for a in audited), audited)
+check("#18 attempts are audited too",
+      any(a.get("outcome") == "ATTEMPT" for a in audited), audited)
 check("CNF-07 audit records attempts", any(a.get("attempts") == 1 for a in audited), audited)
 published.clear()
 run([rec("c8", "INSERT", "8")], FakeSns(fail_times=99, code="AccessDenied"))
-check("CNF-07 failure audited", any(a["outcome"] == "FAILED" for a in audited), audited)
+check("CNF-07 failure audited",
+      any(a.get("outcome") == "FAILED" for a in audited), audited)
 
 # ── summary ────────────────────────────────────────────────────────────────
 print(f"\n{PASS} passed, {len(FAIL)} failed")

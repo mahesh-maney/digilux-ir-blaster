@@ -34,6 +34,20 @@ def _table():
     return _ddb.Table(config.RATE_LIMIT_TABLE)
 
 
+def _consume(principal: str, bucket: str, window: int, cap: int) -> int:
+    """Atomically increment a counter under a cap. Returns the new count."""
+    resp = _table().update_item(
+        Key={"pk": f"{principal}#{bucket}", "sk": f"W#{window}"},
+        UpdateExpression="SET #c = if_not_exists(#c, :z) + :one, expires_at = :ttl",
+        ConditionExpression="attribute_not_exists(#c) OR #c < :cap",
+        ExpressionAttributeNames={"#c": "count"},
+        ExpressionAttributeValues={
+            ":z": 0, ":one": 1, ":ttl": int(time.time()) + 120, ":cap": cap},
+        ReturnValues="UPDATED_NEW",
+    )
+    return int(resp["Attributes"]["count"])
+
+
 def check(principal: str, route_class: str, *, limit: int, burst: int) -> dict:
     """Increment and verify the identity's budget for this route class."""
     if not config.RATE_LIMIT_ENABLED:
@@ -50,6 +64,14 @@ def check(principal: str, route_class: str, *, limit: int, burst: int) -> dict:
         limit, burst = burst, max(burst, limit)
     capacity = burst
     carry = limit  # at most `limit` requests may roll over into the next window
+
+    # #14: aggregate limit across all routes for this identity, independent of
+    # the per-route budget. One noisy route cannot consume the whole identity's
+    # allowance silently.
+    aggregate_limit = config.RATE_LIMIT_AGGREGATE
+    if aggregate_limit:
+        _consume(principal, "aggregate", window, aggregate_limit)
+
     key = {"pk": f"{principal}#{route_class}", "sk": f"W#{window}"}
 
     try:

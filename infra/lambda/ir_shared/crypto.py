@@ -70,14 +70,76 @@ def _b64d(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def kid_for(controller_id: str) -> str:
-    """The recipient key id is derived from the verified identity (R3-03)."""
+def kid_for(controller_id: str, version: int | None = None) -> str:
+    """Recipient key id, bound to the verified identity and a key version.
+
+    #1/#19: the identity is the *only* source of the kid. A client cannot
+    influence which key encrypts its response, and including the version in the
+    kid means a rotated key is a different kid — an old cached key is never
+    silently reused for a new generation.
+    """
     if not controller_id:
         raise errors.AppError(
             "AUTHENTICATION_FAILED",
             "An authenticated controller identity is required to encrypt a response",
         )
-    return f"CTRL-{controller_id}"
+    verified = str(controller_id).strip()
+    if not verified or len(verified) > 128 or "#" in verified:
+        raise errors.AppError("AUTHENTICATION_FAILED", "Invalid controller identity")
+    base = f"CTRL-{verified}"
+    return base if version is None else f"{base}-V{version}"
+
+
+def _resolve_kid(controller_id: str, payload: dict) -> str:
+    """Pick the newest version proval for this identity (#19).
+
+    Keys are stored as {"CTRL-<id>-V1": ..., "CTRL-<id>-V2": ...}. The highest
+    version wins, so rotation is a new secret entry rather than an in-place
+    overwrite, and a rollback is simply removing the newest entry.
+    """
+    keys = payload.get("keys") or payload
+    base = kid_for(controller_id)
+    versions = []
+    for name in keys:
+        if name == base:
+            versions.append((0, name))
+        elif name.startswith(base + "-V"):
+            suffix = name[len(base) + 2:]
+            if suffix.isdigit():
+                versions.append((int(suffix), name))
+    if not versions:
+        raise errors.AppError(
+            "AUTHENTICATION_FAILED", "No key is provisioned for this controller")
+    return max(versions)[1]
+
+
+def _secret_payload() -> dict:
+    secret_id = os.environ.get("ENCRYPTION_KEY_SECRET")
+    if not secret_id:
+        raise errors.AppError("CONFIGURATION_ERROR", "ENCRYPTION_KEY_SECRET is not set")
+    try:
+        return json.loads(_secrets.get_secret_value(SecretId=secret_id)["SecretString"])
+    except Exception as exc:  # noqa: BLE001
+        applog.error("encryption key material unavailable", error=type(exc).__name__)
+        raise errors.AppError("SERVICE_UNAVAILABLE", "Encryption is unavailable")
+
+
+def _key_from(payload: dict, kid: str) -> bytes:
+    keys = payload.get("keys") or payload
+    if kid not in keys:
+        raise errors.AppError("AUTHENTICATION_FAILED",
+                              "No key is provisioned for this controller")
+    entry = keys[kid]
+    raw = entry.get("key") if isinstance(entry, dict) else entry
+    key = _b64d(raw)
+    if len(key) != 32:
+        raise errors.AppError("CONFIGURATION_ERROR", "Encryption key must be 32 bytes")
+    return key
+
+
+def invalidate_key_cache() -> None:
+    """#19: drop cached material so a rotation is picked up immediately."""
+    _cache.clear()
 
 
 def _load_key(kid: str) -> bytes:
@@ -118,8 +180,9 @@ def encrypt(payload: dict, *, controller_id: str, request_id: str) -> str:
         require_available()  # raises with a useful message
         raise errors.AppError("CONFIGURATION_ERROR", "cryptography is unavailable")
 
-    kid = kid_for(controller_id)
-    key = _load_key(kid)
+    payload = _secret_payload()
+    kid = _resolve_kid(controller_id, payload)
+    key = _key_from(payload, kid)
     protected = _b64e(json.dumps(
         {"alg": ALG, "enc": ENC, "kid": kid, "request_id": request_id,
          "exp": int(time.time()) + 300},

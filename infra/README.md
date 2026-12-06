@@ -56,6 +56,24 @@ receive a `Request` and return `(data, code, message, status)`, or raise
 | 23 | Every publish attempt is its own audit row — history is append-only. |
 | 26 | Dictionary migration validates the ID mapping before writing anything; index-safety documented in the handler. |
 
+### Round 3 follow-up (commit pending)
+
+| # | Fix |
+|---|---|
+| 1/19 | Key id is `CTRL-<controllerId>[-V<n>]` derived only from the verified identity; versioned entries resolve to the highest version, so rotation adds an entry instead of overwriting one. `invalidate_key_cache()` drops cached material. |
+| 2 | **No plaintext fallback.** In `enforce` mode an encryption failure returns a 503 with a non-sensitive body, never the original payload. |
+| 3 | Lease reclamation is conditional on `status = IN_PROGRESS AND lease_expires_at <= now AND fingerprint = :f`, so two different payloads cannot both reclaim a key. |
+| 5 | **Real crash found:** the migration iterated a dict as if it were a list, so it worked on first deploy and failed on **every redeploy**, blocking all stack updates. |
+| 6 | **Real P0 found:** `MessageDeduplicationId`/`MessageGroupId` are FIFO-only and a standard topic rejects them — *every* alert publish was failing. Removed; deduplication is now an `ALERT` marker row keyed by conflict id. |
+| 7 | Request payloads are no longer logged; body **key names**, byte count and header names only. |
+| 8/14/18 | Shared storm budget, aggregate per-identity limit (`RATE_LIMIT_AGGREGATE`), and an `ATTEMPT` audit row per publish try. |
+| 10 | Marker completeness is cached per process, so three consistent reads per learn become a lookup. |
+| 11 | RAW codes carry a coarse `raw_signature`; equivalence compares it, so capture jitter no longer creates false conflicts. |
+| 12 | A declared `bit_length` that disagrees with the payload is rejected. |
+| 15 | Only `POST /codes/download` is controller-only; `GET /codes` remains open to authorized readers. |
+| 16 | Response size includes envelope and encryption expansion (~1.4×) before the limit check. |
+| 17 | A `Decimal`-aware JSON encoder is used for every response body. |
+
 ### COM-01 note
 
 Encryption is implemented (RFC 7516, `alg=dir`, `enc=A256GCM`, fresh 96-bit

@@ -140,6 +140,36 @@ def canonical_code(button_code) -> str:
     return str(button_code)
 
 
+def raw_signature(button_code) -> str | None:
+    """Tolerance-independent identity for a RAW code (#11).
+
+    Two captures of the same remote differ by a few microseconds. Quantising
+    each duration independently already helps, but a burst that straddles a
+    bucket boundary still hashes differently. This signature coarsens the
+    timings far more aggressively (a coarse bucket) so near-identical captures
+    compare equal, while genuinely different protocols do not.
+    """
+    if not isinstance(button_code, dict) or button_code.get("format") != "RAW":
+        return None
+    data = button_code.get("data") or []
+    if not data:
+        return None
+    coarse = [int(round(d / 100.0)) for d in data]
+    payload = f"{button_code.get('frequency_khz')}|{button_code.get('starts_with')}|{coarse}"
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def codes_equivalent(existing: dict, incoming) -> bool:
+    """#11: equivalence check used instead of a strict hash compare."""
+    existing_code = existing.get("button_code")
+    if existing_code == incoming:
+        return True
+    sig = raw_signature(incoming)
+    if sig is not None and sig == existing.get("raw_signature"):
+        return True
+    return False
+
+
 def code_hash(button_code) -> str:
     """Hash of the stored canonical code — the value the condition compares."""
     return hashlib.sha256(canonical_code(button_code).encode("utf-8")).hexdigest()
@@ -202,6 +232,7 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "button_id": button_id,
         "operation_id": operation_id,
         "code_hash": incoming,
+        "raw_signature": raw_signature(button_code),
         # REP-07: store the structured object, not its JSON text. The hash above
         # is computed from a canonical serialisation, so hash stability does not
         # depend on the storage representation.
@@ -296,13 +327,29 @@ def classify_transaction(items_written: int, condition_failed: bool) -> str:
     return "UPDATED"
 
 
+# #10: markers are written once and never removed by this code path, so once a
+# triple is known complete it stays complete for the life of the container.
+# This turns three consistent reads per learn into an in-process lookup.
+_COMPLETE: set[tuple[str, str, str]] = set()
+_COMPLETE_LIMIT = 10_000
+
+
 def _markers_present(manufacturer: str, device_type: str, model_number: str) -> bool:
     """Cheap existence check for the three markers (strongly consistent)."""
+    triple = (normalize(manufacturer), canonical_device_type(device_type),
+              normalize(model_number))
+    if triple in _COMPLETE:
+        return True
+
     table = codes_table()
     for key, _ in _catalog_markers(manufacturer, device_type, model_number):
         item = table.get_item(Key=key, ConsistentRead=True).get("Item")
         if item is None:
             return False
+
+    if len(_COMPLETE) > _COMPLETE_LIMIT:
+        _COMPLETE.clear()
+    _COMPLETE.add(triple)
     return True
 
 

@@ -26,6 +26,10 @@ REDACT_KEYS = {
 RESPONSE_ENCRYPTION = os.environ.get("RESPONSE_ENCRYPTION", "off").lower()
 
 
+def encryption_enabled() -> bool:
+    return RESPONSE_ENCRYPTION != "off"
+
+
 def enabled(name: str, default: bool = False) -> bool:
     raw = os.environ.get(name)
     if raw is None:
@@ -36,6 +40,7 @@ def enabled(name: str, default: bool = False) -> bool:
 # Per-identity rate limiter
 RATE_LIMIT_ENABLED = enabled("RATE_LIMIT_ENABLED", True)
 RATE_LIMIT_TABLE = os.environ.get("RATE_LIMIT_TABLE", "")
+RATE_LIMIT_AGGREGATE = int(os.environ.get("RATE_LIMIT_AGGREGATE", "0"))
 
 # Audit trail
 AUDIT_ENABLED = enabled("AUDIT_ENABLED", True)

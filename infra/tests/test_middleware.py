@@ -122,9 +122,15 @@ r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
                         groups="controller:learn"))
 check("valid download -> 200", r["statusCode"] == 200, r.get("statusCode"))
 
+r = invoke(codes, event(method="POST", resource="/api/v1/ir/codes/download",
+                        body={"manufacturer": "Sony", "device_type": "TV",
+                              "model_number": "Bravia"}, groups="ir:read"))
+check("#15 non-controller POST download -> 403", r["statusCode"] == 403,
+      r.get("statusCode"))
+
 r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
                                "model_number": "Bravia"}, groups="ir:read"))
-check("R3-20 non-controller download -> 403", r["statusCode"] == 403,
+check("#15 non-controller GET codes -> 200", r["statusCode"] == 200,
       r.get("statusCode"))
 
 r = invoke(codes, event(query={"manufacturer": "Sony"}))

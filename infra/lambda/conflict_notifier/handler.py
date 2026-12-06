@@ -42,8 +42,12 @@ _sns = boto3.client("sns", region_name=os.environ.get("AWS_REGION", "ap-south-1"
 _ddb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
 
 
-def _str(value):
-    return list(value.values())[0] if isinstance(value, dict) else value
+def _str(value, default=""):
+    """Unwrap a DynamoDB attribute value; a missing attribute is an empty dict."""
+    if isinstance(value, dict):
+        values = list(value.values())
+        return values[0] if values else default
+    return default if value is None else value
 
 
 def _message(new: dict) -> dict:
@@ -87,6 +91,37 @@ def _audit_delivery(conflict_id: str, detected_at: str, outcome: str,
         applog.error("alert audit write failed", conflict_id=conflict_id,
                      error=str(exc))
         metrics.emit("AuditWriteFailure", 1, Route="conflict_notifier")
+
+
+def _already_alerted(conflict_id: str) -> bool:
+    """Has an alert already been delivered for this conflict?"""
+    if not AUDIT_TABLE:
+        return False
+    try:
+        item = _ddb.Table(AUDIT_TABLE).get_item(
+            Key={"record_type": "ALERT", "sk": conflict_id},
+            ConsistentRead=True,
+        ).get("Item")
+        return item is not None
+    except ClientError as exc:
+        # If the marker store is unavailable, prefer delivering a duplicate
+        # over going silent.
+        applog.warn("alert dedup store unavailable", error=str(exc))
+        return False
+
+
+def _mark_alerted(conflict_id: str, detected_at: str) -> None:
+    if not AUDIT_TABLE:
+        return
+    try:
+        _ddb.Table(AUDIT_TABLE).put_item(
+            Item={"record_type": "ALERT", "sk": conflict_id,
+                  "conflict_id": conflict_id, "alerted_at": detected_at},
+            ConditionExpression="attribute_not_exists(sk)",
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            applog.error("alert dedup marker write failed", error=str(exc))
 
 
 def _shared_budget(window: int):
@@ -150,6 +185,15 @@ def handler(event, context):
         conflict_id = message["conflict_id"]
         detected_at = message["detected_at"] or str(window)
 
+        # #6: deduplication is enforced here, not by SNS. A standard topic has
+        # no dedup window, so the notifier records that an alert was delivered
+        # for this conflict id and refuses to send a second one.
+        if _already_alerted(conflict_id):
+            suppressed += 1
+            metrics.emit("AlertSuppressed", 1, Route="conflict_notifier")
+            _audit_delivery(conflict_id, detected_at, "SUPPRESSED_DUPLICATE", 0)
+            continue
+
         attempts = 0
         allowed = window_count < ALERT_CAP_PER_MINUTE
         if shared is not None:
@@ -163,15 +207,16 @@ def handler(event, context):
 
         while attempts < 3:
             attempts += 1
+            # #18: every attempt is recorded, including ones that follow a
+            # transient failure and ones that terminate the loop.
+            _audit_delivery(conflict_id, detected_at, "ATTEMPT", attempts)
             try:
                 resp = _sns.publish(
                     TopicArn=TOPIC_ARN,
                     Subject="IR RED ALERT: code conflict",
                     Message=json.dumps(message, indent=2),
-                    # CNF-01: deterministic per conflict. SNS ignores a repeat
-                    # of the same message within its dedup window.
-                    MessageDeduplicationId=conflict_id,
-                    MessageGroupId="ir-conflict",
+                    # No MessageDeduplicationId / MessageGroupId: those are
+                    # FIFO-topic-only and are rejected by a standard topic.
                 )
             except ClientError as exc:
                 code = exc.response["Error"]["Code"]
@@ -189,6 +234,7 @@ def handler(event, context):
             else:
                 window_count += 1
                 published += 1
+                _mark_alerted(conflict_id, detected_at)
                 metrics.emit("CodeConflict", 1, Route="conflict_notifier")
                 _audit_delivery(conflict_id, detected_at, "PUBLISHED", attempts,
                                 message_id=resp.get("MessageId"))

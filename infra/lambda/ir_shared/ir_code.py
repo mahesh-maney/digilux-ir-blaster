@@ -85,6 +85,14 @@ def validate(code) -> dict:
         bits = _int_field(code, "bit_length", required=False, lo=1, hi=2048)
         if bits is not None and bits % 4 != 0:
             raise errors.AppError("INVALID_BUTTON_CODE", "bit_length must be a multiple of 4")
+        # #12: a declared bit_length that disagrees with the payload is a
+        # malformed code, not a detail to normalise away.
+        derived = len(data.strip()) * 4
+        if bits is not None and bits != derived:
+            raise errors.AppError(
+                "INVALID_BUTTON_CODE",
+                f"bit_length {bits} does not match {derived} bits of data",
+            )
         protocol = str(code.get("protocol") or "UNKNOWN").upper()
         if not re.match(r"^[A-Z0-9_]{1,32}$", protocol):
             raise errors.AppError("INVALID_BUTTON_CODE", "protocol has an invalid name")
@@ -92,7 +100,7 @@ def validate(code) -> dict:
             "format": "DECODED",
             "protocol": protocol,
             "frequency_hz": freq,
-            "bit_length": bits if bits is not None else len(data.strip()) * 4,
+            "bit_length": derived,
             "data": data.strip().lower(),
             "repeat_count": repeat,
         }

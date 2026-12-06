@@ -58,7 +58,8 @@ def handler(event, context):
     existing = _all_existing(table)
 
     # DIC-07: verify the operation_id mapping before writing anything.
-    by_id = {int(r["operation_id"]): r["button_id"] for r in existing}
+    by_id = {int(r["operation_id"]): r["button_id"]
+             for r in existing.values()}
     for record in records:
         bound = by_id.get(record["operation_id"])
         if bound is not None and bound != record["button_id"]:

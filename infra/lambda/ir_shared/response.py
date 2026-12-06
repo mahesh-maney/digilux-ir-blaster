@@ -7,6 +7,7 @@ agreement; the middleware applies it when RESPONSE_ENCRYPTION is enabled.
 import json
 import os
 import time
+from decimal import Decimal
 
 from . import errors
 
@@ -15,6 +16,15 @@ API_VERSION = os.environ.get("API_VERSION", "1.0")
 
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+class _JsonEncoder(json.JSONEncoder):
+    """#17: DynamoDB returns Decimal for numbers, which json cannot serialise."""
+
+    def default(self, obj):
+        if isinstance(obj, Decimal):
+            return int(obj) if obj == obj.to_integral_value() else float(obj)
+        return super().default(obj)
 
 
 def ok(data: dict, code: str, message: str, status: int = 200,
@@ -38,7 +48,8 @@ def ok(data: dict, code: str, message: str, status: int = 200,
                     "timestamp": _now(),
                     "api_version": API_VERSION,
                 },
-            }
+            },
+            cls=_JsonEncoder,
         ),
     }
 
@@ -69,7 +80,8 @@ def error(status: int, code: str, message: str, request_id: str = "unknown",
                     "timestamp": _now(),
                     "api_version": API_VERSION,
                 },
-            }
+            },
+            cls=_JsonEncoder,
         ),
     }
 

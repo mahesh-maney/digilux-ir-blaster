@@ -110,11 +110,16 @@ def claim(principal: str, route: str, idem_key: str, payload_fingerprint: str) -
             _table().update_item(
                 Key=key,
                 UpdateExpression="SET lease_expires_at = :l, fingerprint = :f",
-                ConditionExpression="#s = :inprog",
+                # #3: reclaim only an IN_PROGRESS claim whose lease has actually
+                # expired AND whose fingerprint matches. Without the fingerprint
+                # condition two different payloads could each reclaim the same
+                # key and both proceed, defeating deduplication.
+                ConditionExpression="#s = :inprog AND lease_expires_at <= :now AND fingerprint = :f",
                 ExpressionAttributeNames={"#s": "status"},
                 ExpressionAttributeValues={
                     ":l": int(time.time()) + LEASE_SECONDS,
                     ":f": payload_fingerprint,
+                    ":now": int(time.time()),
                     ":inprog": "IN_PROGRESS",
                 },
             )
