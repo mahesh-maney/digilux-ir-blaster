@@ -24,6 +24,12 @@
                 "value": "{{idemKey}}",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
@@ -203,6 +209,12 @@
                 "value": "{{idemKey}}",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
@@ -377,6 +389,12 @@
                 "value": "{{idemKey}}",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
@@ -548,6 +566,12 @@
               {
                 "key": "Idempotency-Key",
                 "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -727,6 +751,12 @@
                 "value": "{{idemKey}}",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
@@ -898,6 +928,12 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
@@ -1057,6 +1093,12 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
@@ -1213,6 +1255,12 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
@@ -1365,6 +1413,12 @@
               {
                 "key": "Content-Type",
                 "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2332,6 +2386,12 @@
               {
                 "key": "Idempotency-Key",
                 "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
                 "type": "text",
                 "disabled": false
               }

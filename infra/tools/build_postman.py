@@ -167,6 +167,12 @@ def req(name, method, path, query=None, body=None, raw_body=None, auth=None,
             "event": []}
     if pm_auth:
         item["request"]["auth"] = pm_auth
+        # Temporary credentials need their session token on the request, or
+        # API Gateway answers "The security token included in the request is
+        # invalid". Some Postman versions' AWS Signature helper leaves it out;
+        # set explicitly, it is signed with the rest (the helper only adds the
+        # header when it is absent, so it is never sent twice).
+        item["request"]["header"] = headers + hdr(("X-Amz-Security-Token", "{{sessionToken}}"))
     if body is not None or raw_body is not None:
         item["request"]["body"] = {
             "mode": "raw",
