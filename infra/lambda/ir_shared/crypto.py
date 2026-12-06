@@ -152,9 +152,20 @@ def _key_from(payload: dict, kid: str) -> bytes:
     return key
 
 
-def invalidate_key_cache() -> None:
-    """#19: drop cached material so a rotation is picked up immediately."""
-    _cache.clear()
+def invalidate_key_cache(controller_id: str | None = None) -> None:
+    """Drop cached key material so a rotation or revocation takes effect.
+
+    Propagation bound: ENCRYPTION_KEY_CACHE_SECONDS (default 300s) is the
+    maximum time a warm container can keep serving with a stale key. Targeted
+    eviction makes an administrative revocation immediate for warm containers
+    that receive the call.
+    """
+    if controller_id is None:
+        _cache.clear()
+        return
+    base = kid_for(controller_id)
+    for kid in [k for k in _cache if k == base or k.startswith(base + "-V")]:
+        _cache.pop(kid, None)
 
 
 def _load_key(kid: str) -> bytes:
@@ -195,9 +206,12 @@ def encrypt(payload: dict, *, controller_id: str, request_id: str) -> str:
         require_available()  # raises with a useful message
         raise errors.AppError("CONFIGURATION_ERROR", "cryptography is unavailable")
 
-    payload = _secret_payload()
-    kid = _resolve_kid(controller_id, payload)
-    key = _key_from(payload, kid)
+    # NB: the parameter is the RESPONSE payload. The key material is a separate
+    # name — an earlier version assigned the secret payload over this variable
+    # and encrypted the key material into the response body.
+    secret_payload = _secret_payload()
+    kid = _resolve_kid(controller_id, secret_payload)
+    key = _key_from(secret_payload, kid)
     protected = _b64e(json.dumps(
         {"alg": ALG, "enc": ENC, "kid": kid, "request_id": request_id,
          "exp": int(time.time()) + 300},

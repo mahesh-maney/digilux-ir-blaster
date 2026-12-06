@@ -127,11 +127,27 @@ audited = []
 
 
 class FakeAuditTable:
+    claimed: dict = {}
+
     def put_item(self, Item, **kwargs):
         audited.append(Item)
+        if Item.get("record_type") == "ALERT":
+            FakeAuditTable.claimed[Item["sk"]] = Item
+
+    def update_item(self, Key, **kwargs):
+        dedup = FakeAuditTable.claimed.get(Key["sk"])
+        if dedup is None:
+            return {}
+        exprs = kwargs.get("ExpressionAttributeValues", {})
+        state = exprs.get(":claimed", exprs.get(":d"))
+        if state:
+            dedup["state"] = state
+            dedup["claim_expires_at"] = exprs.get(":exp", 0)
+        return {}
 
     def get_item(self, Key, ConsistentRead=False):
-        return {}  # no dedup marker recorded in this harness
+        item = FakeAuditTable.claimed.get(Key["sk"])
+        return {"Item": item} if item else {}
 
 
 class FakeDdb:

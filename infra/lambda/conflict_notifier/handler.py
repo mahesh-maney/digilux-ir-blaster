@@ -99,28 +99,79 @@ def _audit_delivery(conflict_id: str, detected_at: str, outcome: str,
         metrics.emit("AuditWriteFailure", 1, Route="conflict_notifier")
 
 
+CLAIM_LEASE_SECONDS = int(os.environ.get("ALERT_CLAIM_LEASE_SECONDS", "120"))
+ALERT_STATES = {"CLAIMED": 0, "DELIVERED": 1}
+
+
 def _claim_alert(conflict_id: str) -> bool:
     """Atomically claim the right to alert for this conflict.
 
-    Delivery is AT-LEAST-ONCE: the claim is written before publishing, so a
-    crash between claim and publish loses one alert rather than duplicating it.
-    This is the deliberate trade — duplicates page someone twice, silence loses
-    a conflict signal.
+    #2 (round 5): a claim is a LEASE, not a tombstone. The previous version
+    wrote a permanent CLAIMED marker before publishing — so a crash, SNS
+    throttle or expired Lambda between claim and publish lost the alert
+    FOREVER. The record now carries a state and an expiry:
+
+        CLAIMED    <- we may publish; expires after ALERT_CLAIM_LEASE_SECONDS
+        DELIVERED  <- published successfully; permanent, never re-sent
+
+    An interrupted publication therefore becomes retryable once the lease
+    lapses, while a delivered alert is never duplicated.
     """
     if not AUDIT_TABLE:
         return True
+    table = _ddb.Table(AUDIT_TABLE)
+    now = int(time.time())
+    key = {"record_type": "ALERT", "sk": conflict_id}
+
     try:
-        _ddb.Table(AUDIT_TABLE).put_item(
-            Item={"record_type": "ALERT", "sk": conflict_id,
-                  "conflict_id": conflict_id, "claimed_at": _now()},
+        table.put_item(
+            Item={**key, "conflict_id": conflict_id, "state": "CLAIMED",
+                  "claimed_at": _now(), "claim_expires_at": now + CLAIM_LEASE_SECONDS},
             ConditionExpression="attribute_not_exists(sk)",
         )
+        return True
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            applog.warn("alert dedup store unavailable", error=str(exc))
+            return True
+
+    # A record already exists: it is either DELIVERED (never resend) or an
+    # expired CLAIMED (a previous attempt died — take it over atomically).
+    try:
+        table.update_item(
+            Key=key,
+            UpdateExpression="SET #s = :claimed, claim_expires_at = :exp",
+            ConditionExpression="#s = :claimed AND claim_expires_at <= :now",
+            ExpressionAttributeNames={"#s": "state"},
+            ExpressionAttributeValues={
+                ":claimed": "CLAIMED", ":now": now,
+                ":exp": now + CLAIM_LEASE_SECONDS},
+        )
+        metrics.emit("AlertClaimReclaimed", 1, Route="conflict_notifier")
         return True
     except ClientError as exc:
         if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
             return False
         applog.warn("alert dedup store unavailable", error=str(exc))
         return True
+
+
+def _mark_delivered(conflict_id: str) -> None:
+    """Promote a claim to DELIVERED so the alert is never resent."""
+    if not AUDIT_TABLE:
+        return
+    try:
+        _ddb.Table(AUDIT_TABLE).update_item(
+            Key={"record_type": "ALERT", "sk": conflict_id},
+            UpdateExpression="SET #s = :d, delivered_at = :t REMOVE claim_expires_at",
+            ExpressionAttributeNames={"#s": "state"},
+            ExpressionAttributeValues={":d": "DELIVERED", ":t": _now()},
+        )
+    except ClientError as exc:
+        # Failing to mark delivered means the alert may be sent twice after the
+        # lease lapses. Duplicates are preferable to silence.
+        applog.error("alert delivery marker failed", conflict_id=conflict_id,
+                     error=str(exc))
 
 
 def _already_alerted(conflict_id: str) -> bool:
@@ -268,7 +319,7 @@ def handler(event, context):
             else:
                 window_count += 1
                 published += 1
-                _mark_alerted(conflict_id, detected_at)
+                _mark_delivered(conflict_id)
                 metrics.emit("CodeConflict", 1, Route="conflict_notifier")
                 _audit_delivery(conflict_id, detected_at, "PUBLISHED", attempts,
                                 message_id=resp.get("MessageId"))

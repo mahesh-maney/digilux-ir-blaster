@@ -430,70 +430,108 @@ def _ensure_catalog(manufacturer: str, device_type: str, model_number: str) -> N
 def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
                      device_type, model_number, button_id, operation_id,
                      button_code, idem: dict | None = None) -> dict:
+    """Record a rejected conflicting upload atomically with its completion.
+
+    A conflict is a completed business outcome. The conflict row and the
+    idempotency completion are written in ONE transaction, so a crash between
+    them cannot leave a conflict recorded but the request still retryable
+    (which would re-evaluate and re-alert), or vice versa.
+
+    Repeat detection (same conflict seen again) bumps `occurrences` instead of
+    inserting a second row.
+    """
     current = codes_table().get_item(
         Key={"catalog_key": ck, "sk": sk}, ConsistentRead=True
     ).get("Item", {})
-    # REP-04: conflict identity is stable per (code, existing signature), so a
-    # retry of the same rejected payload cannot create a second row. The
-    # existing-side hash participates in the identity: once the master is
-    # corrected, a recurrence of the same incoming code is a *new* conflict
-    # rather than a silent overwrite of a RESOLVED record.
+
+    from . import idempotency
+
+    last_detected = _now()
     existing_hash = current.get("code_hash") or "MISSING"
+    # REP-04: conflict identity is stable per (code, existing signature) so a
+    # retry cannot create a second row; an existing-side change makes a genuine
+    # recurrence a new conflict.
     conflict_id = hashlib.sha256(
         f"{ck}|{sk}|{incoming}|{existing_hash}".encode()
     ).hexdigest()[:32]
-    try:
-        conflicts_table().put_item(
-            Item={
-                "conflict_id": conflict_id,
-                "detected_at": _now(),
-                "occurrences": 1,
-                "severity": "RED",
-                "status": "OPEN",
-                "catalog_key": ck,
-                "sk": sk,
-                "manufacturer": manufacturer,
-                "device_type": canonical_device_type(device_type),
-                "model_number": model_number,
-                "button_id": button_id,
-                "operation_id": operation_id,
-                "existing_code": current.get("button_code"),
-                "existing_code_hash": current.get("code_hash"),
-                "existing_controller_id": current.get("first_learned_by"),
-                "incoming_code": canonical_code(button_code),
-                "incoming_code_hash": incoming,
-                "incoming_controller_id": controller_id,
-                "request_id": request_id,
-            },
-            ConditionExpression="attribute_not_exists(conflict_id)",
-        )
-    except ClientError as exc:
-        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
-            raise
-        # Same conflict seen again: bump the counter, never add a row.
-        conflicts_table().update_item(
-            Key={"conflict_id": conflict_id},
-            UpdateExpression="ADD occurrences :one SET last_detected_at = :t",
-            ExpressionAttributeValues={":one": 1, ":t": _now()},
-        )
 
-    # #2: a conflict is a completed business result. Record it in the same
-    # step so a retry replays the 409 instead of re-evaluating the comparison.
+    conflict_item = {
+        "conflict_id": conflict_id,
+        "detected_at": last_detected,
+        "occurrences": 1,
+        "severity": "RED",
+        "status": "OPEN",
+        "catalog_key": ck,
+        "sk": sk,
+        "manufacturer": manufacturer,
+        "device_type": canonical_device_type(device_type),
+        "model_number": model_number,
+        "button_id": button_id,
+        "operation_id": operation_id,
+        "existing_code": current.get("button_code"),
+        "existing_code_hash": current.get("code_hash"),
+        "existing_controller_id": current.get("first_learned_by"),
+        "incoming_code": canonical_code(button_code),
+        "incoming_code_hash": incoming,
+        "incoming_controller_id": controller_id,
+        "request_id": request_id,
+    }
+
+    payload = {"status": 409, "code": "IR_CODE_CONFLICT",
+               "data": {"manufacturer": manufacturer,
+                        "device_type": canonical_device_type(device_type),
+                        "model_number": model_number, "button_id": button_id,
+                        "operation_id": operation_id, "action": "REJECTED",
+                        "severity": "RED", "conflict_id": conflict_id},
+               "target": f"{normalize(manufacturer)}/"
+                         f"{canonical_device_type(device_type)}/"
+                         f"{normalize(model_number)}/{normalize(button_id)}"}
+
+    # ── First sighting: insert conflict + completion together ─────────────
+    items = [{"Put": {
+        "TableName": CONFLICTS_TABLE,
+        "Item": conflict_item,
+        "ConditionExpression": "attribute_not_exists(conflict_id)",
+    }}]
     if idem:
-        from . import idempotency
+        items.append({"Put": {
+            "TableName": os.environ.get("IDEMPOTENCY_TABLE", ""),
+            "Item": idempotency.completion_item(
+                idem["principal"], idem["route"], idem["key"], payload),
+        }})
 
-        idempotency.complete(
-            idem["principal"], idem["route"], idem["key"],
-            {"status": 409, "code": "IR_CODE_CONFLICT",
-             "data": {"manufacturer": manufacturer,
-                      "device_type": canonical_device_type(device_type),
-                      "model_number": model_number, "button_id": button_id,
-                      "operation_id": operation_id, "action": "REJECTED",
-                      "severity": "RED", "conflict_id": conflict_id},
-             "target": f"{normalize(manufacturer)}/"
-                       f"{canonical_device_type(device_type)}/"
-                       f"{normalize(model_number)}/{normalize(button_id)}"},
-        )
+    try:
+        _ddb.meta.client.transact_write_items(TransactItems=items,
+                                              ReturnConsumedCapacity="NONE")
+        return {"action": "CONFLICT", "conflict_id": conflict_id,
+                "completion_recorded": idem is not None}
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] not in (
+                "TransactionCanceledException", "ConditionalCheckFailedException",
+                "TransactionConflictException"):
+            raise
+
+    # ── Repeat sighting: bump occurrences + complete, also atomically ──────
+    repeat = [{"Update": {
+        "TableName": CONFLICTS_TABLE,
+        "Key": {"conflict_id": conflict_id},
+        "UpdateExpression": "ADD occurrences :one SET last_detected_at = :t",
+        "ExpressionAttributeValues": {":one": 1, ":t": last_detected},
+    }}]
+    if idem:
+        repeat.append({"Put": {
+            "TableName": os.environ.get("IDEMPOTENCY_TABLE", ""),
+            "Item": idempotency.completion_item(
+                idem["principal"], idem["route"], idem["key"], payload),
+        }})
+    try:
+        _ddb.meta.client.transact_write_items(TransactItems=repeat,
+                                              ReturnConsumedCapacity="NONE")
+    except ClientError as exc:
+        # The conflict row exists; completion may already be recorded. Do not
+        # turn a successful rejection into a 500.
+        applog.warn("conflict repeat write failed", conflict_id=conflict_id,
+                    error=str(exc))
 
     return {"action": "CONFLICT", "conflict_id": conflict_id,
             "completion_recorded": idem is not None}

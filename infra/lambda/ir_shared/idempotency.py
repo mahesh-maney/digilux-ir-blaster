@@ -133,8 +133,38 @@ def claim(principal: str, route: str, idem_key: str, payload_fingerprint: str) -
             raise
         metrics.emit("IdempotencyReclaimed", 1, Route=route)
         return {"state": "NEW"}
-    # FAILED — the prior attempt did not complete, so a retry may proceed.
-    return {"state": "NEW"}
+    if status == "FAILED":
+        # #1 (round 5): FAILED recovery must be concurrency-safe. Two retries
+        # arriving together would both read FAILED and both proceed, mutating
+        # twice. Reclaim with a condition that only one can win.
+        try:
+            _table().update_item(
+                Key=key,
+                UpdateExpression="SET #s = :inprog, lease_expires_at = :l",
+                ConditionExpression="#s = :failed AND fingerprint = :f",
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={
+                    ":inprog": "IN_PROGRESS",
+                    ":failed": "FAILED",
+                    ":f": payload_fingerprint,
+                    ":l": int(time.time()) + LEASE_SECONDS,
+                },
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise errors.AppError(
+                    "SERVICE_UNAVAILABLE",
+                    "A retry of this request is already in progress",
+                    retry_after_seconds=1,
+                )
+            raise
+        metrics.emit("IdempotencyReclaimed", 1, Route=route)
+        return {"state": "NEW"}
+
+    # Any other state is a corrupted record; treat it as a retryable fault
+    # rather than silently treating it as new.
+    raise errors.AppError("SERVICE_UNAVAILABLE",
+                          "Idempotency record is in an unexpected state")
 
 
 def completion_item(principal: str, route: str, idem_key: str,
@@ -183,9 +213,9 @@ def fail(principal: str, route: str, idem_key: str) -> None:
     try:
         _table().update_item(
             Key=key,
-            UpdateExpression="SET #s = :s",
+            UpdateExpression="SET #s = :s, lease_expires_at = :zero",
             ExpressionAttributeNames={"#s": "status"},
-            ExpressionAttributeValues={":s": "FAILED"},
+            ExpressionAttributeValues={":s": "FAILED", ":zero": 0},
         )
     except ClientError:
         from . import applog

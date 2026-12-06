@@ -29,6 +29,7 @@ METRIC_NAMES = {
     "AlertPublishFailure": "Count",
     "AlertStorm": "Count",
     "AlertSuppressed": "Count",
+    "AlertClaimReclaimed": "Count",
     "CatalogMarkerFailure": "Count",
     "EncryptionFailure": "Count",
     "IdempotencyInProgress": "Count",

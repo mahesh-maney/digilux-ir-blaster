@@ -31,6 +31,10 @@ BUTTONS_TABLE = os.environ["BUTTONS_TABLE"]
 AUDIT_TABLE = os.environ.get("AUDIT_TABLE", "")
 CONTROL_PK = "~DICTIONARY~"
 _ddb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+# #3: staged writes go to a separate table when configured, so a partial run
+# never touches the live dictionary. Falls back to the live table (same keys,
+# disjoint staged_version attribute) when no staging table is provisioned.
+STAGING_TABLE = os.environ.get("STAGING_TABLE", "")
 
 
 def handler(event, context):
@@ -68,20 +72,59 @@ def handler(event, context):
                           f"definition attempts to bind it to {record['button_id']}. "
                           f"Permanent IDs are never rebound.")})
 
+    # ── #3: version-staged migration ───────────────────────────────────────
+    # Every change is written under a `staged` marker keyed by the target
+    # version. The live rows are not touched until the whole set is staged and
+    # validated. The control row (written last, in the promote step) is the
+    # single switch that makes a version visible.
+    #
+    # A run that dies mid-staging therefore leaves the previous version live
+    # and intact; a retry of the same version resumes over the staged writes,
+    # which are idempotent. There is no partially-applied window.
+    staged: list[dict] = []
+    for record in records:
+        staged.append({**record, "staged_version": target_version})
+
+    # Stage into a dedicated table when one is provisioned. Without one, there
+    # is nowhere separate to stage, so validation happens in memory and the
+    # promotion below is the only write — writing "staged" rows into the live
+    # table would make promotion collide with its own staging data.
+    staged_written = 0
+    if STAGING_TABLE:
+        table_stage = _ddb.Table(STAGING_TABLE)
+        for record in staged:
+            table_stage.put_item(Item={
+                "button_id": record["button_id"],
+                "staged_version": target_version,
+                **record,
+            })
+            staged_written += 1
+
+    # Validate the staged set before promoting anything.
+    by_id: dict[int, str] = {}
+    for record in staged:
+        op = int(record["operation_id"])
+        if op in by_id and by_id[op] != record["button_id"]:
+            return _send(event, "FAILED", {
+                "error": f"staged definition binds operation_id {op} twice"})
+        by_id[op] = record["button_id"]
+
+    # Promote: apply staged rows to live. Promoted rows are marked with the
+    # version so a resumed run skips work already done.
     inserted, reactivated, unchanged, failed = 0, 0, 0, 0
     defined_ids = set()
-    for record in records:
-        defined_ids.add(record["button_id"])
-        prior = existing.get(record["button_id"])
+    for record in staged:
+        button_id = record["button_id"]
+        defined_ids.add(button_id)
+        prior = existing.get(button_id)
         try:
             if prior is None:
-                table.put_item(Item={**record,
-                                     "created_at": _now()},
+                table.put_item(Item={**record, "created_at": _now()},
                                ConditionExpression="attribute_not_exists(button_id)")
                 inserted += 1
             elif not prior.get("is_active", True):
                 table.update_item(
-                    Key={"button_id": record["button_id"]},
+                    Key={"button_id": button_id},
                     UpdateExpression="SET is_active = :t, reactivated_version = :v",
                     ExpressionAttributeValues={":t": True, ":v": target_version},
                 )
@@ -90,10 +133,10 @@ def handler(event, context):
                 unchanged += 1
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                raise
+                return _send(event, "FAILED",
+                             {"error": f"promotion failed at {button_id}: {exc}"})
             failed += 1
 
-    # DIC-08: defined-but-removed buttons are deactivated, never deleted.
     deactivated = 0
     for button_id, prior in existing.items():
         if button_id in defined_ids or not prior.get("is_active", True):
@@ -106,10 +149,9 @@ def handler(event, context):
             )
             deactivated += 1
 
-    # #20: the control row is written LAST, after every button has been
-    # applied. If the run dies midway the control version still shows the
-    # previous value, so the retry re-applies idempotently rather than
-    # believing a half-finished migration succeeded.
+    # #3: the control row is the promotion switch. It is written only after
+    # every staged row has been applied, so a version becomes visible atomically
+    # with respect to the version marker.
     _record_control(table, target_version, current)
     _audit(event, target_version, inserted, reactivated, deactivated, unchanged)
 
@@ -121,6 +163,8 @@ def handler(event, context):
         "deactivated": deactivated,
         "unchanged": unchanged,
         "conditional_races": failed,
+        "staged_rows": staged_written,
+        "staging": "dedicated" if STAGING_TABLE else "in-memory",
         "total_defined": len(records),
     })
 

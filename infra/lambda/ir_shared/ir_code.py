@@ -132,8 +132,17 @@ def validate(code) -> dict:
         raise errors.AppError(
             "INVALID_BUTTON_CODE", f"RAW data exceeds {MAX_RAW_SAMPLES} samples",
         )
-    if data[-1] < 0:  # trailing gap is allowed to be negative (-1) in some formats
+    # Type-check BEFORE any comparison: a non-integer sample here previously
+    # raised TypeError (a 500) instead of a validation error.
+    if isinstance(data[-1], int) and not isinstance(data[-1], bool) and data[-1] < 0:
+        # A trailing gap may be -1 in some formats; strip exactly that marker.
+        if data[-1] != -1:
+            raise errors.AppError(
+                "INVALID_BUTTON_CODE", "trailing sample may only be -1")
         data = data[:-1]
+        if not data:
+            raise errors.AppError(
+                "INVALID_BUTTON_CODE", "RAW data must not be empty")
     for index, sample in enumerate(data):
         # #8: bool is an int subclass in Python; it is never a valid timing.
         if isinstance(sample, bool) or not isinstance(sample, int):

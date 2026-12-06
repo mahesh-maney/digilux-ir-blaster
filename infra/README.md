@@ -91,6 +91,20 @@ receive a `Request` and return `(data, code, message, status)`, or raise
 | 12 | `invalidate_key_cache(controller_id)` supports targeted eviction; propagation bound is `ENCRYPTION_KEY_CACHE_SECONDS` (default 300s, documented). |
 | 13 | Migration writes the control row last, so an interrupted run re-applies idempotently rather than appearing complete. |
 
+### Round 5 — mandatory fixes and acceptance
+
+| # | Fix |
+|---|---|
+| 1 | **Conflict is atomic.** The conflict row and its idempotency completion are written in one `TransactWriteItems` (repeat sightings bump `occurrences` in the same transaction). **FAILED claims are recovered concurrency-safely**: a reclaim is conditional on `status = FAILED AND fingerprint = :f`, so two retries cannot both proceed. |
+| 2 | **Interrupted alerts are retryable.** An alert claim is a *lease*, not a tombstone: `CLAIMED` (expires after `ALERT_CLAIM_LEASE_SECONDS`) → `DELIVERED` (permanent). A crash or SNS throttle mid-publish no longer loses the alert; it is retried once the lease lapses. Verified: delivered alerts never resend; expired claims do. |
+| 3 | **Version-staged migration.** Changes are staged under `staged_version` (dedicated table when `STAGING_TABLE` is set), validated, then promoted; the control row is the promotion switch, written last. A run that dies mid-staging leaves the previous version live. Without a staging table the migration validates in memory and promotes directly — that mode is *not* partially-applied safe and is reported as `staging: in-memory`. |
+
+### Acceptance suite (`tests/test_acceptance.py`, 31 checks, moto-backed)
+
+Covers the six verification items: key ownership and binding, rotation/revocation/cache expiry, RAW tolerance (including a beyond-tolerance negative case), RAW/DECODED validation, token-bucket burst/refill/concurrency/fail-closed, and distributed storm protection with digest recovery.
+
+**It found three real defects:** `encrypt()` shadowed its response parameter with the *secret payload*, so it encrypted key material into the response body; a non-integer RAW sample raised `TypeError` (a 500) instead of a validation error; and a lone negative sample was silently stripped.
+
 ### COM-01 note
 
 Encryption is implemented (RFC 7516, `alg=dir`, `enc=A256GCM`, fresh 96-bit
