@@ -11,12 +11,10 @@ change. It is returned to clients so they can detect a dictionary change.
 """
 import os
 
-from . import errors, repository
+from . import device_types, errors, repository
 
 CACHE_SECONDS = int(os.environ.get("DICTIONARY_CACHE_SECONDS", "300"))
-_SUPPORTED = {
-    "TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA",
-}
+CONTROL_PK = "~DICTIONARY~"
 _cache: dict[str, tuple[float, list[dict]]] = {}
 
 
@@ -28,7 +26,7 @@ def _version() -> int:
 
 
 def supported(device_type: str) -> bool:
-    return repository.canonical_device_type(device_type) in _SUPPORTED
+    return device_types.is_supported(device_type)
 
 
 def for_device_type(device_type: str) -> list[dict]:
@@ -37,12 +35,13 @@ def for_device_type(device_type: str) -> list[dict]:
     Common buttons apply to every supported category. An unsupported category
     is rejected rather than silently served common buttons (CAT-09).
     """
-    canonical = repository.canonical_device_type(device_type)
-    if canonical not in _SUPPORTED:
+    canonical = device_types.canonical(device_type)
+    if not device_types.is_supported(canonical):
         raise errors.AppError(
             "INVALID_REQUEST",
             f"Unsupported device_type: {device_type}",
-            details={"device_type": device_type, "supported": sorted(_SUPPORTED)},
+            details={"device_type": device_type,
+                     "supported": device_types.supported()},
         )
 
     cached = _cache.get(canonical)
@@ -58,9 +57,13 @@ def for_device_type(device_type: str) -> list[dict]:
             kwargs["ExclusiveStartKey"] = start
         resp = table.scan(**kwargs)
         for item in resp.get("Items", []):
+            if item.get("button_id") == CONTROL_PK:
+                continue
             if not item.get("is_active", True):
                 continue
-            if item.get("category") in (canonical, "COMMON"):
+            # DIC-06: applicability is explicit on the row, not inferred.
+            applies = item.get("applicable_device_types") or [item.get("category")]
+            if canonical in applies or "COMMON" in applies:
                 buttons.append({
                     "button_id": item["button_id"],
                     "operation_id": int(item["operation_id"]),

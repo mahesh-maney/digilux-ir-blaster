@@ -186,10 +186,39 @@ from every discovery endpoint, with only a metric to show for it.
 The pagination secret **must exist before deploy** or every catalog request
 returns 503.
 
+## Dictionary lifecycle (DIC-01…DIC-08)
+
+| ID | Concern | Where | Notes |
+|---|---|---|---|
+| DIC-01 | Single runtime source | `dictionary.py` | API reads the **table**; `button_dictionary.py` is the seed definition only |
+| DIC-02 | ID uniqueness | `validate_definition()` | Runs at import **and** at seed time; duplicate/out-of-range IDs fail the deploy |
+| DIC-03 | Numeric keypad | dictionary | `NUM_0`–`NUM_9` at operation IDs 30–39 |
+| DIC-04 | One vocabulary | `device_types.py` | The only alias map in the codebase; `validators` and `repository` delegate to it |
+| DIC-05 | Versioned migration | bootstrap handler + `dictionaryVersion` | Applied version recorded in a control item; **downgrades refused** |
+| DIC-06 | Applicability | `applicable_device_types` | Explicit per row at seed time; COMMON expands to all categories |
+| DIC-07 | Immutable binding | bootstrap `by_id` check | An `operation_id` already bound to a different button **aborts the migration** |
+| DIC-08 | Deactivation | bootstrap | Buttons absent from the definition become `is_active=false`; never deleted, reactivation is the mirror operation |
+
+### How to change the dictionary
+
+1. Edit `ir_shared/button_dictionary.py` (add a button, or remove one).
+2. Bump `dictionaryVersion` in `config/<env>.json`.
+3. Deploy. The migration inserts new buttons, reactivates returned ones,
+   deactivates removed ones, and refuses to rebind any permanent ID.
+
+Never edit a live `operation_id` for an existing `button_id`. The migration
+aborts if you try, by design — that ID is a firmware contract.
+
+### Control item
+
+The buttons table carries one reserved row, `button_id = "~DICTIONARY~"`,
+holding `applied_version` and `applied_at`. It is skipped by every read path.
+
 ## Tests
 
 ```bash
-./.venv/bin/python tests/test_middleware.py   # 19 local contract tests, no AWS
+. .venv/bin/python tests/test_middleware.py   # 44 middleware/API contract tests
+./.venv/bin/python tests/test_dictionary.py   # 16 dictionary and migration tests
 ```
 
 ## Commands

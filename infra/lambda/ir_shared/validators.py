@@ -9,7 +9,7 @@ the spec's "validate datatype, length, format and permitted values".
 """
 import re
 
-from . import errors
+from . import device_types, errors
 
 # ── identifier rules ──────────────────────────────────────────────────────────
 _IDENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/&()+,]{0,127}$")
@@ -159,8 +159,8 @@ def validate_button_for_device(button_id: str, device_type: str) -> None:
     if not entry:
         raise errors.AppError("INVALID_BUTTON_ID", f"Unknown button_id: {button_id}")
     category = entry[2]
-    declared = (device_type or "").strip().upper()
-    if category != "COMMON" and declared and not _compatible(category, declared):
+    declared = (device_type or "").strip()
+    if declared and not device_types.applicable(category, declared):
         raise errors.AppError(
             "INVALID_BUTTON_ID",
             f"{button_id} is not applicable to device type {declared}",
@@ -169,26 +169,9 @@ def validate_button_for_device(button_id: str, device_type: str) -> None:
         )
 
 
-_CATEGORY_ALIASES = {
-    "TELEVISION": "TV", "TVS": "TV",
-    "AIR_CONDITIONER": "AC", "AIRCONDITIONER": "AC", "ACS": "AC",
-    "SET_TOP_BOX": "STB", "SETTOPBOX": "STB", "CABLE_BOX": "STB",
-    "AUDIO_AND_VIDEO_RECEIVERS": "AUDIO", "AV_RECEIVER": "AUDIO",
-    "SPEAKERS": "AUDIO", "SOUNDBAR": "AUDIO", "SOUND_BAR": "AUDIO",
-    "FANS": "FAN",
-    "PROJECTORS": "PROJECTOR",
-    "MEDIA_PLAYER": "MEDIA", "DVD_PLAYER": "MEDIA", "BLU-RAY": "MEDIA",
-}
-
-
 def canonical_device_type(device_type: str) -> str:
-    """Map the platform's device vocabulary onto dictionary categories."""
-    declared = (device_type or "").strip().upper().replace(" ", "_")
-    return _CATEGORY_ALIASES.get(declared, declared)
-
-
-def _compatible(category: str, declared: str) -> bool:
-    return canonical_device_type(declared) == category
+    """Delegates to the single vocabulary (DIC-04)."""
+    return device_types.canonical(device_type)
 
 
 def validate_device_type(value, *, field="device_type") -> str:

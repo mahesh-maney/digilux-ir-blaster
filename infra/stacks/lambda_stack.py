@@ -172,16 +172,20 @@ class LambdaStack(Stack):
                                   assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         buttons_table.grant_read_write_data(bootstrap_role)
 
+        audit_table.grant_read_write_data(bootstrap_role)
         bootstrap_fn = make_fn("DictionaryBootstrap",
                                "bootstrap_dictionary.handler.handler",
                                bootstrap_role, timeout=300,
-                               env={"BUTTONS_TABLE": buttons_table.table_name})
+                               env={"BUTTONS_TABLE": buttons_table.table_name,
+                                    "AUDIT_TABLE": audit_table.table_name})
 
         from aws_cdk import CustomResource, custom_resources as cr
 
         provider = cr.Provider(self, "DictionaryProvider", on_event_handler=bootstrap_fn)
         CustomResource(self, "DictionarySeed", service_token=provider.service_token,
-                       properties={"Version": "1"})
+                       properties={
+                           "DictionaryVersion": str(config.get("dictionaryVersion", 1)),
+                       })
 
         # ── conflict notifier (Streams -> SNS) ─────────────────────────────
         notifier_role = iam.Role(self, "ConflictNotifierRole",

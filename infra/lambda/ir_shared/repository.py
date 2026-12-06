@@ -33,7 +33,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from . import applog
+from . import applog, device_types
 
 REGION = os.environ.get("AWS_REGION", "ap-south-1")
 CODES_TABLE = os.environ["CODES_TABLE"]
@@ -96,23 +96,9 @@ def normalize(value: str) -> str:
 
 # CAT-06: a single device-type vocabulary. The platform uses both "TV" and
 # "Television"; the dictionary uses TV/AC/STB/FAN/AUDIO/PROJECTOR/MEDIA.
-_DEVICE_TYPE_ALIASES = {
-    "TELEVISION": "TV", "TVS": "TV",
-    "AIR_CONDITIONER": "AC", "AIRCONDITIONER": "AC", "ACS": "AC",
-    "SET_TOP_BOX": "STB", "SETTOPBOX": "STB", "STB_DEVICE": "STB",
-    "AUDIO_AND_VIDEO_RECEIVERS": "AUDIO", "AV_RECEIVER": "AUDIO",
-    "SPEAKERS": "AUDIO", "SOUNDBAR": "AUDIO", "SOUND_BAR": "AUDIO",
-    "FANS": "FAN",
-    "PROJECTORS": "PROJECTOR",
-    "MEDIA_PLAYER": "MEDIA", "DVD_PLAYER": "MEDIA", "BLU-RAY": "MEDIA",
-    "BLURAY": "MEDIA",
-}
-
-
 def canonical_device_type(value: str) -> str:
-    """Canonical device-type segment used in every key and catalog marker."""
-    text = normalize(value)
-    return _DEVICE_TYPE_ALIASES.get(text, text)
+    """Delegates to the single vocabulary (DIC-04)."""
+    return device_types.canonical(value)
 
 
 def catalog_key(manufacturer: str, device_type: str, model_number: str) -> str:

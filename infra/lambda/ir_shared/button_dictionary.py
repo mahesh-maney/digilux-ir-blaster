@@ -1,8 +1,16 @@
-"""Controlled button dictionary.
+"""Seed definition of the controlled button dictionary.
+
+This module is the *seed*, not the runtime source of truth (DIC-01). The
+bootstrap Lambda loads it once into the buttons table; the API reads the table.
 
 Engineering-owned. The numeric operation_id <-> string button_id mapping is
-permanent: never reuse an ID, never alias two IDs to one operation.
-Controllers cannot create IDs; the cloud derives operation_id from this table.
+permanent: never reuse an ID, never alias two IDs to one operation (DIC-02).
+Controllers cannot create IDs; the cloud derives operation_id from the table.
+
+Applicability (DIC-06): every button declares which device categories it
+applies to. COMMON buttons declare all categories explicitly at seed time, so
+the table never needs runtime interpretation. A TV button does not appear for
+an AC device.
 """
 
 # (operation_id, display_name, category)
@@ -32,6 +40,17 @@ BUTTONS = {
     "FAST_FORWARD": (22, "Fast Forward", "COMMON"),
     "REWIND": (23, "Rewind", "COMMON"),
     "SLEEP": (24, "Sleep", "COMMON"),
+    # 30-39 numeric keypad (standard remote layout)
+    "NUM_0": (30, "0", "COMMON"),
+    "NUM_1": (31, "1", "COMMON"),
+    "NUM_2": (32, "2", "COMMON"),
+    "NUM_3": (33, "3", "COMMON"),
+    "NUM_4": (34, "4", "COMMON"),
+    "NUM_5": (35, "5", "COMMON"),
+    "NUM_6": (36, "6", "COMMON"),
+    "NUM_7": (37, "7", "COMMON"),
+    "NUM_8": (38, "8", "COMMON"),
+    "NUM_9": (39, "9", "COMMON"),
     # 100-199 TV
     "CHANNEL_UP": (100, "Channel Up", "TV"),
     "CHANNEL_DOWN": (101, "Channel Down", "TV"),
@@ -134,3 +153,54 @@ def for_category(category: str):
         for bid, meta in sorted(BUTTONS.items(), key=lambda kv: kv[1][0])
         if meta[2] == category or meta[2] == "COMMON"
     ]
+
+
+# ── validation (DIC-02, DIC-07) ───────────────────────────────────────────────
+
+def validate_definition(buttons: dict | None = None) -> None:
+    """Enforce the one-to-one operation_id mapping at import and seed time.
+
+    Raises ValueError on any conflict. This is a development-time guard: a bad
+    dictionary fails the deploy rather than corrupting the table.
+    """
+    buttons = buttons if buttons is not None else BUTTONS
+    seen_ids: dict[int, str] = {}
+    seen_names: dict[str, int] = {}
+    for button_id, (op_id, display, category) in buttons.items():
+        if not isinstance(op_id, int) or isinstance(op_id, bool):
+            raise ValueError(f"{button_id}: operation_id must be an integer")
+        if not 1 <= op_id <= 65535:
+            raise ValueError(f"{button_id}: operation_id {op_id} outside 1-65535")
+        if op_id in seen_ids:
+            raise ValueError(
+                f"operation_id {op_id} assigned to both {seen_ids[op_id]} and {button_id}"
+            )
+        if button_id in seen_names:
+            raise ValueError(f"duplicate button_id: {button_id}")
+        seen_ids[op_id] = button_id
+        seen_names[button_id] = op_id
+        if not category:
+            raise ValueError(f"{button_id}: category is required")
+
+
+validate_definition()
+
+
+def seed_records(dictionary_version: int) -> list[dict]:
+    """Render the dictionary as table records with explicit applicability."""
+    from .device_types import resolve_applicability
+
+    records = []
+    for button_id, (op_id, display, category) in sorted(
+            BUTTONS.items(), key=lambda kv: kv[1][0]):
+        records.append({
+            "button_id": button_id,
+            "operation_id": op_id,
+            "display_name": display,
+            "category": category,
+            "applicable_device_types": resolve_applicability(category, None),
+            "is_active": True,
+            "introduced_version": dictionary_version,
+            "updated_version": dictionary_version,
+        })
+    return records
