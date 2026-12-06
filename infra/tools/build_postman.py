@@ -219,6 +219,14 @@ pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturer
 pm.test('user responses are TLS-only (not JWE)', () =>
     pm.expect(pm.response.json().format).to.be.undefined);
 """, description="Any signed-in user may read. No Cognito groups are needed."),
+        req("List manufacturers for a device type", "GET", "/api/v1/ir/manufacturers",
+            auth=auth, decrypt=decrypt, query={"device_type": "{{deviceType}}"},
+            tests=OK + """\
+pm.test('filtered by device type', () =>
+    pm.expect(pm.response.json().data.device_type).to.eql(pm.variables.get('deviceType').toUpperCase()));
+pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));
+""", description="For an app that asks for the device type first: only manufacturers "
+                 "with codes for that device type."),
         req("List device types", "GET", "/api/v1/ir/device-types", auth=auth,
             decrypt=decrypt, query={"manufacturer": "{{manufacturer}}"}, tests=OK + """\
 pm.test('has device types', () => pm.expect(pm.response.json().data.device_types).to.be.an('array'));

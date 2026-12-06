@@ -1,5 +1,5 @@
 """Catalog reads:
-    GET /api/v1/ir/manufacturers
+    GET /api/v1/ir/manufacturers[?device_type=]
     GET /api/v1/ir/device-types?manufacturer=
     GET /api/v1/ir/models?manufacturer=&device_type=
     GET /api/v1/ir/buttons?device_type=
@@ -9,7 +9,7 @@ invalid tokens and limits are rejected rather than ignored (CAT-04/05/10), the
 device-type vocabulary is canonical (CAT-06), and the button dictionary is read
 from its authoritative table with a real version (CAT-07/08/09).
 """
-from ir_shared import dictionary, errors, middleware, pagination, repository
+from ir_shared import device_types, dictionary, errors, middleware, pagination, repository
 from ir_shared.validators import validate_device_type, validate_query_int
 
 PAGE_DEFAULT = 50
@@ -33,9 +33,21 @@ def _state(request, limit):
 
 def _manufacturers(request):
     route, limit, last_key = _state(request, _limit(request))
-    names, key = repository.list_manufacturers(limit, last_key)
-    return ({"manufacturers": sorted(names),
-             "next_token": pagination.encode(route, request.query, key) if key else None},
+    device_type = None
+    if (request.query.get("device_type") or "").strip():
+        device_type = device_types.canonical(request.query["device_type"])
+        if not device_types.is_supported(device_type):
+            raise errors.AppError(
+                "INVALID_REQUEST",
+                f"Unsupported device_type: {request.query['device_type']}",
+                details={"device_type": request.query["device_type"],
+                         "supported": device_types.supported()})
+    names, key = repository.list_manufacturers(limit, last_key, device_type=device_type)
+    data = {"manufacturers": sorted(names),
+            "next_token": pagination.encode(route, request.query, key) if key else None}
+    if device_type:
+        data["device_type"] = device_type
+    return (data,
             "IR_MANUFACTURERS_RETRIEVED", "Manufacturers retrieved", 200)
 
 

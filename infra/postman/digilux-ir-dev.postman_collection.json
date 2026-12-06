@@ -1,6 +1,6 @@
 {
   "info": {
-    "_postman_id": "cc817885-f482-449a-ab11-8526fd8dd803",
+    "_postman_id": "eea947d6-a0aa-461b-b280-3fc3ae799522",
     "name": "Digilux IR (dev)",
     "description": "The deployed IR API in the dev account. **Import and run**: authentication is automatic.\n\n- **App requests** (folder 3, and 4): set `username` / `password` once (any existing app user) in the collection's Variables tab. The collection signs in and renews the token itself.\n- **Controller requests** (folders 1, 2): signed with AWS credentials issued for the controller certificate. Easiest: run `tools/dev_test_controller.py postman-env` and import the environment it writes (it also fills the app login and the decryption key). Or add the controller certificate in Postman Settings -> Certificates for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the collection fetches credentials itself.\n\nController responses are encrypted to the controller's key; with `encryptionKeyB64` set they are decrypted before the tests run.\n\nRun order: folders 1 -> 4. Folder 5 sends a real RED alert email.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
@@ -1562,6 +1562,63 @@
                   "pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));",
                   "pm.test('user responses are TLS-only (not JWE)', () =>",
                   "    pm.expect(pm.response.json().format).to.be.undefined);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List manufacturers for a device type",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?device_type={{deviceType}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "For an app that asks for the device type first: only manufacturers with codes for that device type."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('filtered by device type', () =>",
+                  "    pm.expect(pm.response.json().data.device_type).to.eql(pm.variables.get('deviceType').toUpperCase()));",
+                  "pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));"
                 ]
               }
             }

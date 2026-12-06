@@ -2,14 +2,16 @@
 
 Two accepted shapes, both schema-validated before normalisation:
 
-DECODED  {"protocol": str, "frequency_hz": int, "bit_length": int,
-          "data": hex string, optional "repeat_count": int}
+DECODED  {"protocol": str, "frequency_hz": int, "bit_length": int (any width,
+          1-2048; hex padded to whole digits), "data": hex string,
+          optional "repeat_count": int}
 RAW      {"protocol": str, "frequency_hz": int, "timing_unit": "us",
           "starts_with": "MARK"|"SPACE", "data": [int, ...],
           optional "repeat_count": int}
 
 Canonical form (what gets hashed and stored):
-- decoded: lowercase hex, explicit defaults for optional fields
+- decoded: lowercase hex at exactly ceil(bit_length / 4) digits, explicit
+           defaults for optional fields
 - raw:     carrier frequency rounded to the nearest kHz, and durations
            tolerance-quantised so capture jitter does not create false
            conflicts (LRN-11). Quantisation is deterministic: a duration is
@@ -99,16 +101,23 @@ def validate(code) -> dict:
                 "INVALID_BUTTON_CODE", "DECODED data must be a hex string",
             )
         bits = _int_field(code, "bit_length", required=False, lo=1, hi=2048)
-        if bits is not None and bits % 4 != 0:
-            raise errors.AppError("INVALID_BUTTON_CODE", "bit_length must be a multiple of 4")
-        # #12: a declared bit_length that disagrees with the payload is a
-        # malformed code, not a detail to normalise away.
-        derived = len(data.strip()) * 4
-        if bits is not None and bits != derived:
-            raise errors.AppError(
-                "INVALID_BUTTON_CODE",
-                f"bit_length {bits} does not match {derived} bits of data",
-            )
+        hex_text = data.strip().lower()
+        if bits is None:
+            bits = len(hex_text) * 4
+        else:
+            # Protocols such as Philips RC5 (13-14 bits) and Sony SIRC (12, 15,
+            # 20 bits) are not whole hex digits: the value sits in the low
+            # `bits` bits, the leading hex digit padded with zeros.
+            # #12: a value wider than the declared bit_length is a malformed
+            # code, not a detail to normalise away.
+            if int(hex_text, 16).bit_length() > bits:
+                raise errors.AppError(
+                    "INVALID_BUTTON_CODE",
+                    f"data does not fit in bit_length {bits}",
+                )
+            # Canonical width = exactly the digits `bits` needs, so "0a90" and
+            # "a90" at 12 bits are one code, not a false conflict.
+            hex_text = format(int(hex_text, 16), f"0{(bits + 3) // 4}x")
         protocol = str(code.get("protocol") or "UNKNOWN").upper()
         if not re.match(r"^[A-Z0-9_]{1,32}$", protocol):
             raise errors.AppError("INVALID_BUTTON_CODE", "protocol has an invalid name")
@@ -116,8 +125,8 @@ def validate(code) -> dict:
             "format": "DECODED",
             "protocol": protocol,
             "frequency_hz": freq,
-            "bit_length": derived,
-            "data": data.strip().lower(),
+            "bit_length": bits,
+            "data": hex_text,
             "repeat_count": repeat,
         }
 

@@ -1,6 +1,6 @@
 {
   "info": {
-    "_postman_id": "065ba6b5-c16a-460c-b750-c369c74b3eb1",
+    "_postman_id": "00e4ea66-041b-46fd-af68-a941f7725cf1",
     "name": "Digilux IR (local harness)",
     "description": "Exercises the IR service against `tools/local_api.py`.\n\n```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\n**Two callers, as in production:**\n- *Controller* (folders 1-2): `POST /codes/learn` and `/codes/download`. `X-Local-Certificate` names the controller whose certificate signed; the harness passes the identity API Gateway would, and the real Lambda proves the certificate maps to that controller. Replies are JWE-encrypted with `--encrypt`; the collection decrypts them.\n- *App user* (folder 3): GETs with a signed-in user. No groups.\n\nRun the folders in order: the learn requests create the data the reads use.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
@@ -1576,6 +1576,139 @@
                   "t('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));",
                   "t('user responses are TLS-only (not JWE)', () =>",
                   "    pm.expect(pm.response.json().format).to.be.undefined);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List manufacturers for a device type",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{appUser}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?device_type={{deviceType}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "For an app that asks for the device type first: only manufacturers with codes for that device type."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "t('status is 200', () => pm.response.to.have.status(200));",
+                  "t('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "t('filtered by device type', () =>",
+                  "    pm.expect(pm.response.json().data.device_type).to.eql(pm.variables.get('deviceType').toUpperCase()));",
+                  "t('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));"
                 ]
               }
             }

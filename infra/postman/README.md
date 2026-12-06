@@ -54,7 +54,7 @@ decryption key, and the app login. After an hour, run `postman-env` again and re
 |---|---:|---|
 | 1. Controller: learn | 6 | insert, replay, key reuse 409, invalid button 422, opaque code 422, missing key 400 |
 | 2. Controller: download | 3 | model, cursor, unknown model 404 |
-| 3. App: catalog | 6 | manufacturers, device types, models, buttons, next page, GET codes |
+| 3. App: catalog | 7 | manufacturers, manufacturers for a device type, device types, models, buttons, next page, GET codes |
 | 4. Security and errors | 7 | no token → 401, app token on learn/download → 403, 4 validation errors |
 | 5. Optional: conflict | 1 | 409 RED. **Sends a real RED alert email** to the alert list |
 
@@ -86,7 +86,7 @@ cd infra
 |---|---:|---|
 | 1. Controller: learn | 7 | as in dev |
 | 2. Controller: download | 3 | as in dev |
-| App: catalog | 6 | as in dev, now with data |
+| App: catalog | 7 | as in dev, now with data |
 | 4. Security | 5 | another IAM role → 401, non-certificate signer → 401, unsigned → 403, app user on learn / download → 403 |
 | 5. Errors and limits | 4 | validation errors |
 
@@ -105,7 +105,7 @@ run the harness without `--encrypt`. The encrypted path is covered by
 
 ## Expected results
 
-- **Local under newman** (no `--encrypt`): 25 requests, 44 assertions, 0 failures.
+- **Local under newman** (no `--encrypt`): 26 requests, 48 assertions, 0 failures.
 - **Dev:** folders 1–4 pass with the ready environment.
 
 ## Regenerating

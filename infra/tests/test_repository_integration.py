@@ -136,6 +136,27 @@ with mock_aws():
     check("REP-10 reconcile is idempotent",
           repo.reconcile_catalog()["models_reconciled"] >= 1)
 
+    # ── CAT: manufacturers filtered by device type ───────────────────────────
+    repo.upsert_code(controller_id="ctrl-1", request_id="req-ac",
+                     manufacturer="Daikin", device_type="AC", model_number="FTKF35",
+                     button_id="POWER_ON", button_code=GOOD, operation_id=1)
+    check("all manufacturers listed without a filter",
+          {"SONY", "DAIKIN"} <= set(repo.list_manufacturers()[0]))
+    check("TV filter lists only TV manufacturers",
+          repo.list_manufacturers(device_type="TV")[0] == ["SONY"],
+          repo.list_manufacturers(device_type="TV"))
+    check("AC filter lists only AC manufacturers",
+          repo.list_manufacturers(device_type="air conditioner")[0] == ["DAIKIN"],
+          repo.list_manufacturers(device_type="AC"))
+    check("type with no codes lists nothing",
+          repo.list_manufacturers(device_type="FAN")[0] == [])
+    codes.delete_item(Key={"catalog_key": "~CATALOG~#~TYPE~#AC", "sk": "M#DAIKIN"})
+    check("by-type marker removal hides the manufacturer",
+          repo.list_manufacturers(device_type="AC")[0] == [])
+    repo.reconcile_catalog()
+    check("reconciliation restores the by-type marker",
+          repo.list_manufacturers(device_type="AC")[0] == ["DAIKIN"])
+
     # ── REP-09: distinct identifiers stay distinct ──────────────────────────
     check("REP-09 'A_B' and 'A B' are different identities",
           repo.normalize("A_B") != repo.normalize("A B"),

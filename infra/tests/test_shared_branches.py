@@ -149,10 +149,27 @@ check("boolean bit_length rejected",
       code_of(lambda: ir_code.validate({"format": "DECODED", "data": "aa",
                                         "bit_length": True}))
       == "INVALID_BUTTON_CODE")
-check("non-multiple-of-four bit_length rejected",
+check("data wider than bit_length rejected",
       code_of(lambda: ir_code.validate({"format": "DECODED", "data": "aa",
                                         "bit_length": 6}))
       == "INVALID_BUTTON_CODE")
+# Step 2: widths that are not whole hex digits (RC5 13/14, Sony 12/15/20 bits).
+rc5 = ir_code.validate({"format": "DECODED", "protocol": "RC5", "frequency_hz": 36000,
+                        "bit_length": 13, "data": "1A0C"})
+check("RC5 13-bit code accepted", (rc5["bit_length"], rc5["data"]) == (13, "1a0c"), rc5)
+check("Sony 15-bit code accepted",
+      ir_code.validate({"format": "DECODED", "protocol": "SONY15", "frequency_hz": 40000,
+                        "bit_length": 15, "data": "7fff"})["bit_length"] == 15)
+check("15-bit code with bit 16 set rejected",
+      code_of(lambda: ir_code.validate({"format": "DECODED", "bit_length": 15,
+                                        "data": "8000"})) == "INVALID_BUTTON_CODE")
+padded = ir_code.validate({"format": "DECODED", "bit_length": 12, "data": "0a90"})
+bare = ir_code.validate({"format": "DECODED", "bit_length": 12, "data": "A90"})
+check("zero-padded and bare 12-bit codes are one canonical code", padded == bare,
+      (padded, bare))
+check("32-bit canonical form unchanged by the width rule",
+      ir_code.validate({"format": "DECODED", "bit_length": 32, "data": "E0E040BF"})
+      == ir_code.validate({"format": "DECODED", "data": "e0e040bf"}))
 check("bad protocol name rejected",
       code_of(lambda: ir_code.validate({"format": "DECODED", "data": "aa",
                                         "protocol": "bad name!"}))

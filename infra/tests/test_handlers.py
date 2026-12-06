@@ -269,6 +269,14 @@ with mock_aws():
     check("device-types without manufacturer is 400", r["statusCode"] == 400)
     r = catalog_h.handler(event(resource="/api/v1/ir/buttons", query={}), None)
     check("buttons without device_type is 400", r["statusCode"] == 400)
+    r = catalog_h.handler(event(resource="/api/v1/ir/manufacturers",
+                                query={"device_type": "Television"}), None)
+    body = json.loads(r["body"])
+    check("manufacturers filtered by an aliased device type",
+          r["statusCode"] == 200 and body["data"]["device_type"] == "TV", body)
+    r = catalog_h.handler(event(resource="/api/v1/ir/manufacturers",
+                                query={"device_type": "Toaster"}), None)
+    check("manufacturers with an unsupported device type is 400", r["statusCode"] == 400)
     r = catalog_h.handler(event(resource="/api/v1/ir/unknown"), None)
     check("unknown catalog route is 404", r["statusCode"] == 404)
 

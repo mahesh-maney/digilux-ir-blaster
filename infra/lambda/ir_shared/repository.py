@@ -11,9 +11,11 @@ Catalog marker items (written only when a code INSERT succeeds; idempotent)
     PK "~CATALOG~#MANUFACTURERS"  SK "M#<MANUFACTURER>"
     PK "~CATALOG~#<MANUFACTURER>" SK "D#<DEVICE_TYPE>"
     PK "~CATALOG~#<MANUFACTURER>#<DEVICE_TYPE>" SK "M#<MODEL>"
+    PK "~CATALOG~#~TYPE~#<DEVICE_TYPE>" SK "M#<MANUFACTURER>"   (by device type)
 
     The "~CATALOG~" prefix guarantees no collision with a manufacturer literally
-    named "CATALOG".
+    named "CATALOG". Manufacturer names must start with a letter or digit, so
+    "~TYPE~" can never be a manufacturer segment.
 
 Conflict rule
     UpdateItem condition: attribute_not_exists(catalog_key) OR code_hash = :h
@@ -44,6 +46,7 @@ CONFLICTS_TABLE = os.environ["CONFLICTS_TABLE"]
 _ddb = boto3.resource("dynamodb", region_name=REGION)
 
 CATALOG_ROOT = "~CATALOG~"
+BY_TYPE = "~TYPE~"
 
 # UpdateExpression uses these aliases; kept here so tests can import them.
 _UPDATE_EXPR = (
@@ -416,6 +419,7 @@ def _catalog_markers(manufacturer: str, device_type: str, model_number: str):
         ({"catalog_key": f"{CATALOG_ROOT}#MANUFACTURERS", "sk": f"M#{b}"}, dict(base)),
         ({"catalog_key": f"{CATALOG_ROOT}#{b}", "sk": f"D#{d}"}, dict(base)),
         ({"catalog_key": f"{CATALOG_ROOT}#{b}#{d}", "sk": f"M#{m}"}, dict(base)),
+        ({"catalog_key": f"{CATALOG_ROOT}#{BY_TYPE}#{d}", "sk": f"M#{b}"}, dict(base)),
     ]
 
 
@@ -579,8 +583,17 @@ def list_codes(manufacturer: str, device_type: str, model_number: str,
     return items
 
 
-def list_manufacturers(limit: int = 50, start: dict = None):
-    items, next_key = _query_all(f"{CATALOG_ROOT}#MANUFACTURERS", "M#", limit, start)
+def list_manufacturers(limit: int = 50, start: dict = None, device_type: str | None = None):
+    """All manufacturers, or only those with codes for `device_type`.
+
+    Models learned before the by-type marker existed gain it on their next
+    learn, or from reconcile_catalog().
+    """
+    if device_type:
+        pk = f"{CATALOG_ROOT}#{BY_TYPE}#{canonical_device_type(device_type)}"
+    else:
+        pk = f"{CATALOG_ROOT}#MANUFACTURERS"
+    items, next_key = _query_all(pk, "M#", limit, start)
     return [i["brand"] for i in items], next_key
 
 

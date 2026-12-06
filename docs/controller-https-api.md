@@ -82,6 +82,12 @@ Never put your identity in the body. IR takes it from the certificate. A
 A raw capture uses
 `{"format": "RAW", "frequency_hz": 38000, "timing_unit": "us", "starts_with": "MARK", "data": [9000, 4500, 560, 1690, ...]}`.
 
+`bit_length` can be any width from 1 to 2048. For widths that are not whole hex digits
+(Philips RC5 13 or 14 bits, Sony 12, 15 or 20 bits), put the value in the low bits and
+pad the first hex digit with zeros: RC5 13-bit is `{"bit_length": 13, "data": "1A0C"}`.
+A value wider than `bit_length` is refused. Leading zero digits don't matter: `"0A90"` and
+`"A90"` at 12 bits are the same code.
+
 | HTTP | `code` | Meaning | Controller should |
 |---|---|---|---|
 | 201 | `IR_CODE_INSERTED` | first code for this model + button | done |
