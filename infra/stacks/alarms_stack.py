@@ -89,6 +89,30 @@ class AlarmsStack(Stack):
         alarm("CodeConflictAlarm", "code-conflict", emf("CodeConflict"), threshold=1,
               description="IR code conflicts detected (RED ALERT)")
 
+        # INF-12: complete operational coverage — throttles, latency and the
+        # stream iterator age that reveals a stalled consumer. The platform has
+        # a history of consumers left disabled, so iterator age is the alarm
+        # that catches a silently dead notifier.
+        for label, fn in (("Learn", learn_fn), ("Codes", codes_fn), ("Catalog", catalog_fn)):
+            alarm(f"{label}ThrottlesAlarm", f"{label.lower()}-throttles",
+                  fn.metric_throttles(period=Duration.minutes(5), statistic="Sum"),
+                  threshold=1, description=f"{label} Lambda throttled")
+            alarm(f"{label}DurationAlarm", f"{label.lower()}-latency",
+                  fn.metric_duration(period=Duration.minutes(5), statistic="p99"),
+                  threshold=config.get("latencyAlarmMs", 3000),
+                  description=f"{label} Lambda p99 duration above target")
+
+        # Iterator age on the conflict stream: a stalled consumer shows up here
+        # before it shows up as missing alerts.
+        age = conflict_notifier_fn.metric(
+            "IteratorAge", period=Duration.minutes(5), statistic="Maximum")
+        alarm("ConflictIteratorAgeAlarm", "conflict-iterator-age", age,
+              threshold=config.get("iteratorAgeAlarmMs", 300_000),
+              description="Conflict notifier stream is falling behind")
+
+        # Iterator age on the idempotency/rate tables is not modelled: those are
+        # request-path writes, not consumed streams.
+
         # CNF-06: the notifier's failure alarms. These are the ones that matter
         # operationally — a conflict whose alert never went out is invisible
         # without them.

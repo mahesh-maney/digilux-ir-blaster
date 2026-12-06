@@ -20,7 +20,9 @@ from aws_cdk import (
     Duration,
     Stack,
     aws_dynamodb as dynamodb,
+    aws_ec2 as ec2,
     aws_iam as iam,
+    aws_kms as kms,
     aws_lambda as lambda_,
     aws_lambda_event_sources as event_sources,
     aws_logs as logs,
@@ -42,6 +44,31 @@ def _import_subscriptions(scope, config):
     )
 
 
+def _vpc_config(scope, config):
+    """Build the VPC attachment from configuration, or return None.
+
+    INF-03/04: the Lambdas may run outside a VPC or inside the approved one.
+    When inside, the subnets must have a route to Secrets Manager and IoT Core;
+    DynamoDB and S3 are reachable through the platform's gateway endpoints.
+    """
+    settings = config.get("vpc") or {}
+    if not settings.get("vpcId") or not settings.get("subnetIds"):
+        return None
+
+    subnets = [
+        ec2.Subnet.from_subnet_id(scope, f"IrSubnet{index}", subnet_id)
+        for index, subnet_id in enumerate(settings["subnetIds"])
+    ]
+    security_groups = None
+    if settings.get("securityGroupId"):
+        security_groups = [
+            ec2.SecurityGroup.from_security_group_id(
+                scope, "IrLambdaSg", settings["securityGroupId"])
+        ]
+    return {"subnets": ec2.SubnetSelection(subnets=subnets),
+            "security_groups": security_groups}
+
+
 class LambdaStack(Stack):
     def __init__(
         self,
@@ -55,16 +82,53 @@ class LambdaStack(Stack):
         audit_table: dynamodb.Table,
         rate_limit_table: dynamodb.Table,
         idempotency_table: dynamodb.Table,
+        data_key: kms.Key,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
         prefix = config["namePrefix"]
-        runtime = lambda_.Runtime.PYTHON_3_12
+
+        # INF-06: honour the configured runtime instead of hardcoding it.
+        runtime_map = {
+            "python3.12": lambda_.Runtime.PYTHON_3_12,
+            "python3.13": lambda_.Runtime.PYTHON_3_13,
+        }
+        configured = config.get("lambdaRuntime", "python3.12")
+        if configured not in runtime_map:
+            raise ValueError(
+                f"Unsupported lambdaRuntime {configured!r}; "
+                f"choose one of {sorted(runtime_map)}"
+            )
+        runtime = runtime_map[configured]
+
+        # INF-05: retention comes from configuration; unknown names fail fast.
+        retention_name = config.get("logRetentionDays", 30)
+        retention_map = {
+            7: logs.RetentionDays.ONE_WEEK,
+            14: logs.RetentionDays.TWO_WEEKS,
+            30: logs.RetentionDays.ONE_MONTH,
+            90: logs.RetentionDays.THREE_MONTHS,
+            365: logs.RetentionDays.ONE_YEAR,
+        }
+        if retention_name not in retention_map:
+            raise ValueError(
+                f"Unsupported logRetentionDays {retention_name!r}; "
+                f"choose one of {sorted(retention_map)}"
+            )
+        retention = retention_map[retention_name]
+
         code = lambda_.Code.from_asset(LAMBDA_ROOT, exclude=["**/__pycache__", "**/*.pyc"])
 
-        # Operational settings, identical for every handler. LOG_LEVEL and
-        # RESPONSE_ENCRYPTION are the two switches expected to change per env.
+        # INF-03/04: optional VPC attachment. When configured, every function
+        # joins the approved private subnets and reaches AWS services through
+        # the platform's VPC endpoints. This is configuration, not a default:
+        # attaching to a VPC without egress silently breaks Secrets Manager and
+        # IoT lookups, which the handlers depend on.
+        vpc_config = _vpc_config(self, config)
+
+        # Operational settings shared by every handler. Per-environment
+        # switches live in config/<env>.json, never in code.
         common_env = {
             "CODES_TABLE": codes_table.table_name,
             "BUTTONS_TABLE": buttons_table.table_name,
@@ -72,9 +136,10 @@ class LambdaStack(Stack):
             "AUDIT_TABLE": audit_table.table_name,
             "RATE_LIMIT_TABLE": rate_limit_table.table_name,
             "IDEMPOTENCY_TABLE": idempotency_table.table_name,
-            "SUBSCRIPTIONS_TABLE": config.get("subscriptionsTable", "digilux_controller_subscriptions"),
+            "SUBSCRIPTIONS_TABLE": config.get("subscriptionsTable", ""),
             "VERIFY_CONTROLLER": str(config.get("verifyController", True)).lower(),
-            "CONTROLLER_THING_TYPES": ",".join(config.get("controllerThingTypes", ["digilux-network-controller"])),
+            "CONTROLLER_THING_TYPES": ",".join(
+                config.get("controllerThingTypes", ["digilux-network-controller"])),
             "CERT_CACHE_SECONDS": str(config.get("certCacheSeconds", 30)),
             "IDEMPOTENCY_TTL_SECONDS": str(config.get("idempotencyTtlSeconds", 86400)),
             "API_VERSION": "1.0",
@@ -107,7 +172,23 @@ class LambdaStack(Stack):
             self.alerts_topic.add_subscription(subs.EmailSubscription(address))
 
         def log_group(name: str) -> logs.LogGroup:
-            return logs.LogGroup(self, f"{name}Logs", retention=logs.RetentionDays.ONE_MONTH)
+            return logs.LogGroup(self, f"{name}Logs", retention=retention)
+
+        def grant_logging(role: iam.Role) -> None:
+            """INF-01: custom roles get no basic-execution policy from CDK.
+
+            Without these actions the function runs but every log write silently
+            fails, so the platform loses its primary observability signal.
+            Scoped to this function set's own log groups only.
+            """
+            role.add_to_policy(iam.PolicyStatement(
+                actions=["logs:CreateLogStream", "logs:PutLogEvents"],
+                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/lambda/{prefix}-*:*"],
+            ))
+
+        def grant_kms(role: iam.Role) -> None:
+            """INF-09: read/write through the dedicated data key."""
+            data_key.grant_encrypt_decrypt(role)
 
         def secret_arn_action(role: iam.Role) -> None:
             secret = config.get("paginationSecret")
@@ -117,9 +198,26 @@ class LambdaStack(Stack):
                     resources=[f"arn:aws:secretsmanager:{self.region}:{self.account}:secret:{secret}*"],
                 ))
 
+        fn_settings = config.get("lambdaSettings") or {}
+
         def make_fn(name: str, handler_path: str, role: iam.Role, *,
-                    timeout: int = 15, memory: int = 256, env=None):
-            return lambda_.Function(
+                    timeout: int | None = None, memory: int | None = None,
+                    env=None):
+            # INF-07: per-function memory/timeout overrides live in config.
+            overrides = fn_settings.get(name.lower(), {})
+            timeout = timeout or overrides.get("timeout", 15)
+            memory = memory or overrides.get("memory", 256)
+            kwargs = {}
+            # INF-08: reserved concurrency protects critical paths from being
+            # starved by a noisy neighbour. Unset means account-pooled.
+            if "reservedConcurrency" in overrides:
+                kwargs["reserved_concurrent_executions"] = overrides["reservedConcurrency"]
+            if vpc_config:
+                kwargs["vpc"] = vpc_config["vpc"]
+                kwargs["vpc_subnets"] = vpc_config["subnets"]
+                if vpc_config.get("security_groups"):
+                    kwargs["security_groups"] = vpc_config["security_groups"]
+            fn = lambda_.Function(
                 self,
                 f"{name}Fn",
                 function_name=f"{prefix}-{name.lower()}",
@@ -132,17 +230,35 @@ class LambdaStack(Stack):
                 environment={**common_env, **(env or {})},
                 log_group=log_group(name),
                 tracing=lambda_.Tracing.ACTIVE,
+                **kwargs,
             )
+            # INF-11: publish an immutable version and point a stable alias at
+            # it. Rollback is "repoint the alias", not "redeploy the stack".
+            # The API and event sources reference the alias through the
+            # function object returned here, so this is transparent to callers.
+            if config.get("publishVersions", True):
+                alias = lambda_.Alias(
+                    self,
+                    f"{name}Alias",
+                    alias_name=config.get("lambdaAliasName", "live"),
+                    version=fn.current_version,
+                )
+                return alias
+            return fn
 
         # ── read roles: codes/buttons read, audit write, rate-limit write ──
         def read_role(name: str) -> iam.Role:
             role = iam.Role(self, f"{name}Role",
                             assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
+            # Read paths: no write to codes, no access to conflicts or
+            # idempotency records at all (INF-02).
             codes_table.grant_read_data(role)
             buttons_table.grant_read_data(role)
             audit_table.grant_read_write_data(role)
             rate_limit_table.grant_read_write_data(role)
             secret_arn_action(role)
+            grant_logging(role)
+            grant_kms(role)
             return role
 
         self.catalog_fn = make_fn("Catalog", "catalog.handler.handler",
@@ -164,6 +280,8 @@ class LambdaStack(Stack):
         idempotency_table.grant_read_write_data(write_role)
 
         secret_arn_action(write_role)
+        grant_logging(write_role)
+        grant_kms(write_role)
         self.learn_fn = make_fn("Learn", "learn.handler.handler", write_role,
                                 timeout=10)
 
@@ -183,8 +301,9 @@ class LambdaStack(Stack):
         bootstrap_role = iam.Role(self, "BootstrapRole",
                                   assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         buttons_table.grant_read_write_data(bootstrap_role)
-
         audit_table.grant_read_write_data(bootstrap_role)
+        grant_logging(bootstrap_role)
+        grant_kms(bootstrap_role)
         bootstrap_fn = make_fn("DictionaryBootstrap",
                                "bootstrap_dictionary.handler.handler",
                                bootstrap_role, timeout=300,
@@ -210,6 +329,8 @@ class LambdaStack(Stack):
         ))
 
         audit_table.grant_read_write_data(notifier_role)
+        grant_logging(notifier_role)
+        grant_kms(notifier_role)
         self.conflict_notifier_fn = make_fn(
             "ConflictNotifier", "conflict_notifier.handler.handler",
             notifier_role, timeout=30,

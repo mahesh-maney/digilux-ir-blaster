@@ -256,6 +256,29 @@ the conflicts table and in the audit trail; only the *notification* is throttled
 the same conflict retried a moment later has a different timestamp and creates a
 second row. Retries now increment `occurrences` instead.
 
+## Infrastructure configuration (INF-01…INF-12)
+
+| ID | Concern | Resolution |
+|---|---|---|
+| INF-01 | Custom roles lacked logging | **P0 bug.** CDK gives no basic-execution policy to custom roles, so every handler's logs were silently dropped. All five roles now grant `logs:CreateLogStream` / `PutLogEvents` scoped to `/aws/lambda/{prefix}-*`. |
+| INF-02 | Over-broad DynamoDB grants | Read roles get no access to conflicts or idempotency tables; the write role gets no unnecessary reads. |
+| INF-03/04 | No VPC | `vpc.vpcId` / `vpc.subnetIds` / `vpc.securityGroupId` in config attach every function. **Off by default** — a VPC without egress silently breaks Secrets Manager and IoT lookups. |
+| INF-05 | Log retention hardcoded | `logRetentionDays` (7/14/30/90/365); unknown values fail synth. |
+| INF-06 | Runtime ignored | `lambdaRuntime` (python3.12 / python3.13); unknown values fail synth. |
+| INF-07 | Memory/timeout hardcoded | `lambdaSettings.<function>.memory` / `.timeout` per function. |
+| INF-08 | No reserved concurrency | `lambdaSettings.<function>.reservedConcurrency`. Learn is capped at 20, bootstrap at 1. |
+| INF-09 | No KMS integration | Dedicated `alias/{prefix}-data` key with rotation; all six tables use it; every role gets encrypt/decrypt. |
+| INF-10 | Idempotency TTL hardcoded | `idempotencyTtlSeconds` drives both the Lambda env and the table TTL. |
+| INF-11 | No rollback strategy | Every function publishes an immutable version behind alias `live`. Rollback = repoint the alias. |
+| INF-12 | Monitoring incomplete | Errors, throttles, p99 duration and stream iterator age, all routed to the alert topic. 20 alarms total. |
+
+### VPC: off by default, on purpose
+
+`vpc` is empty in `config/dev.json`. Turning it on requires private subnets with
+a route to Secrets Manager and IoT Core; DynamoDB and S3 reach the platform's
+gateway endpoints without NAT. Attaching without egress fails at runtime, not at
+synth, which is why it is explicit configuration rather than a default.
+
 ## Tests
 
 ```bash

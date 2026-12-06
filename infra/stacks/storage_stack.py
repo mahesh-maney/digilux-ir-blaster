@@ -29,6 +29,7 @@ from aws_cdk import (
     RemovalPolicy,
     Stack,
     aws_dynamodb as dynamodb,
+    aws_kms as kms,
 )
 from constructs import Construct
 
@@ -45,6 +46,21 @@ class StorageStack(Stack):
 
         prefix = config["namePrefix"]
 
+        # INF-09: a dedicated customer-managed key for this subsystem. The
+        # platform's Foundation key belongs to another stack and is shared by
+        # unrelated workloads; a dedicated key keeps the blast radius and the
+        # rotation policy local to IR.
+        self.key = kms.Key(
+            self,
+            "IrDataKey",
+            alias=f"alias/{prefix}-data",
+            description="IR code repository, audit and idempotency data",
+            enable_key_rotation=True,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+        encryption = dynamodb.TableEncryption.CUSTOMER_MANAGED
+        enc_kwargs = {"encryption": encryption, "encryption_key": self.key}
+
         self.buttons = dynamodb.Table(
             self,
             "IrButtons",
@@ -52,7 +68,7 @@ class StorageStack(Stack):
             partition_key=dynamodb.Attribute(name="button_id", type=dynamodb.AttributeType.STRING),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery_specification=_retained_pitr(),
-            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            **enc_kwargs,
             removal_policy=RemovalPolicy.RETAIN,
         )
 
@@ -64,7 +80,7 @@ class StorageStack(Stack):
             sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery_specification=_retained_pitr(),
-            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            **enc_kwargs,
             removal_policy=RemovalPolicy.RETAIN,
         )
 
@@ -78,7 +94,7 @@ class StorageStack(Stack):
             stream=dynamodb.StreamViewType.NEW_IMAGE,
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery_specification=_retained_pitr(),
-            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            **enc_kwargs,
             removal_policy=RemovalPolicy.RETAIN,
         )
 
@@ -91,7 +107,7 @@ class StorageStack(Stack):
             sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
             time_to_live_attribute="expires_at",
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
-            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            **enc_kwargs,
             removal_policy=RemovalPolicy.RETAIN,
         )
 
@@ -106,7 +122,7 @@ class StorageStack(Stack):
             time_to_live_attribute="expires_at",
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery_specification=_retained_pitr(),
-            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            **enc_kwargs,
             removal_policy=RemovalPolicy.RETAIN,
         )
 
@@ -118,6 +134,6 @@ class StorageStack(Stack):
             sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
             time_to_live_attribute="expires_at",
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
-            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            **enc_kwargs,
             removal_policy=RemovalPolicy.DESTROY,
         )

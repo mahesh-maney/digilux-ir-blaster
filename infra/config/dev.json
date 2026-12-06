@@ -24,5 +24,35 @@
   "alertEmails": [
     "mahesh.maney@digilux.co.in"
   ],
-  "alertCapPerMinute": 30
+  "alertCapPerMinute": 30,
+  "logLevel": "INFO",
+  "metricsEnvironment": "ir",
+  "lambdaSettings": {
+    "learn": {
+      "memory": 256,
+      "timeout": 10,
+      "reservedConcurrency": 20
+    },
+    "catalog": {
+      "memory": 256,
+      "timeout": 15
+    },
+    "codes": {
+      "memory": 256,
+      "timeout": 15
+    },
+    "conflictnotifier": {
+      "memory": 256,
+      "timeout": 30
+    },
+    "dictionarybootstrap": {
+      "memory": 256,
+      "timeout": 300,
+      "reservedConcurrency": 1
+    }
+  },
+  "publishVersions": true,
+  "lambdaAliasName": "live",
+  "latencyAlarmMs": 3000,
+  "iteratorAgeAlarmMs": 300000
 }
