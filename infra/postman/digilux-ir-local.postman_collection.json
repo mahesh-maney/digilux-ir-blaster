@@ -1,6 +1,5 @@
 {
   "info": {
-    "_postman_id": "00e4ea66-041b-46fd-af68-a941f7725cf1",
     "name": "Digilux IR (local harness)",
     "description": "Exercises the IR service against `tools/local_api.py`.\n\n```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\n**Two callers, as in production:**\n- *Controller* (folders 1-2): `POST /codes/learn` and `/codes/download`. `X-Local-Certificate` names the controller whose certificate signed; the harness passes the identity API Gateway would, and the real Lambda proves the certificate maps to that controller. Replies are JWE-encrypted with `--encrypt`; the collection decrypts them.\n- *App user* (folder 3): GETs with a signed-in user. No groups.\n\nRun the folders in order: the learn requests create the data the reads use.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"

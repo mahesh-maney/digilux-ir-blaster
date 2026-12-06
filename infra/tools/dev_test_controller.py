@@ -227,7 +227,7 @@ def postman_env(args):
         if entry["key"] in values:
             entry["value"] = values[entry["key"]]
     env["name"] = "Digilux IR dev (ready)"
-    env["id"] = "6c1f7a52-2f8e-4a1c-9d3e-1b7a0d1e0002"  # distinct from the blank template
+    env.pop("id", None)  # no fixed id: Postman refuses an id already in the workspace
     out = os.path.join(POSTMAN_OUT, "digilux-ir-dev-ready.postman_environment.json")
     _private_write(out, json.dumps(env, indent=2))
     print(f"wrote {out}")

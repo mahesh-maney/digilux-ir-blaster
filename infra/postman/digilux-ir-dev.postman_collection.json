@@ -1,6 +1,5 @@
 {
   "info": {
-    "_postman_id": "eea947d6-a0aa-461b-b280-3fc3ae799522",
     "name": "Digilux IR (dev)",
     "description": "The deployed IR API in the dev account. **Import and run**: authentication is automatic.\n\n- **App requests** (folder 3, and 4): set `username` / `password` once (any existing app user) in the collection's Variables tab. The collection signs in and renews the token itself.\n- **Controller requests** (folders 1, 2): signed with AWS credentials issued for the controller certificate. Easiest: run `tools/dev_test_controller.py postman-env` and import the environment it writes (it also fills the app login and the decryption key). Or add the controller certificate in Postman Settings -> Certificates for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the collection fetches credentials itself.\n\nController responses are encrypted to the controller's key; with `encryptionKeyB64` set they are decrypted before the tests run.\n\nRun order: folders 1 -> 4. Folder 5 sends a real RED alert email.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"

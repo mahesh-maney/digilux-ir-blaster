@@ -361,7 +361,6 @@ pm.test('refused', () => pm.response.to.have.status(401));
 
 local_collection = {
     "info": {
-        "_postman_id": uid(),
         "name": "Digilux IR (local harness)",
         "description": (
             "Exercises the IR service against `tools/local_api.py`.\n\n"
@@ -380,7 +379,7 @@ local_collection = {
     "item": local_items, "event": [], "variable": [],
 }
 local_env = {
-    "id": uid(), "name": "Digilux IR local",
+    "name": "Digilux IR local",
     "values": [
         {"key": "baseUrl", "value": "http://127.0.0.1:8000", "type": "default", "enabled": True},
         {"key": "appUser", "value": "demo-user", "type": "default", "enabled": True},
@@ -394,6 +393,9 @@ local_env = {
     "_postman_variable_scope": "environment",
 }
 
+# No fixed ids anywhere: Postman refuses an import whose id is already in the
+# workspace (an earlier import) or repeated within one import. Without ids,
+# every import is a fresh item; delete the older copy in Postman.
 # ── dev collection (deployed API) ─────────────────────────────────────────────
 # Runs with no manual steps: a collection-level pre-request script signs the app
 # user in (Cognito) and fetches controller credentials (IoT credentials
@@ -524,7 +526,6 @@ dev_items = [
 ]
 dev_collection = {
     "info": {
-        "_postman_id": uid(),
         "name": "Digilux IR (dev)",
         "description": (
             "The deployed IR API in the dev account. **Import and run**: "
@@ -551,7 +552,7 @@ dev_collection = {
     "variable": [{"key": k, "value": v, "type": "string"} for k, v, _ in DEV_DEFAULTS],
 }
 dev_env = {
-    "id": "6c1f7a52-2f8e-4a1c-9d3e-1b7a0d1e0001", "name": "Digilux IR dev",
+    "name": "Digilux IR dev",
     "values": [{"key": k, "value": v, "type": t, "enabled": True} for k, v, t in DEV_DEFAULTS],
     "_postman_variable_scope": "environment",
 }

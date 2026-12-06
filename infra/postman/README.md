@@ -15,6 +15,14 @@ IR has two kinds of caller, both over HTTPS:
   credentials at the AWS IoT credentials provider (role alias `digilux-ir-controller`)
   and signs `POST /codes/learn` and `POST /codes/download` with them.
 
+## Before importing: remove older copies
+
+Earlier versions were named **Digilux IR API (local harness)** and **Digilux IR dev**
+(collection). In Postman, delete every Digilux IR collection and environment first,
+then import only the files below. The files carry no fixed ids, so each import
+creates new items and never clashes; re-importing gives a second copy, so delete
+the old one.
+
 ## Dev (deployed): `digilux-ir-dev`
 
 **Import and run. Authentication is automatic.** A collection-level script handles it:
