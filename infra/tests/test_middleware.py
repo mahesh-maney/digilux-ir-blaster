@@ -15,15 +15,33 @@ os.environ.update(
     CODES_TABLE="t-codes", CONFLICTS_TABLE="t-conf", BUTTONS_TABLE="t-btn",
     AUDIT_TABLE="t-audit", RATE_LIMIT_TABLE="t-rate", RESPONSE_ENCRYPTION="off",
     RATE_LIMIT_ENABLED="false", AUDIT_ENABLED="false", LOG_LEVEL="ERROR",
+    IDEMPOTENCY_TABLE="t-idem", SUBSCRIPTIONS_TABLE="t-subs", VERIFY_CONTROLLER="false",
 )
 
 import ir_shared.audit as audit          # noqa: E402
+import ir_shared.idempotency as idem     # noqa: E402
+import ir_shared.registry as registry    # noqa: E402
 import ir_shared.ratelimit as ratelimit  # noqa: E402
 import ir_shared.repository as repo      # noqa: E402
 import ir_shared.applog as applog        # noqa: E402
+import ir_shared.errors as errors        # noqa: E402
 
 audit.record = lambda *a, **k: None
 ratelimit.check = lambda *a, **k: {"limited": False}
+idem.claim = lambda *a, **k: {"state": "NEW"}
+idem.complete = lambda *a, **k: None
+idem.fail = lambda *a, **k: None
+registry.verify = lambda cid: {"controller": cid}
+
+GOOD_CODE = {"format": "DECODED", "protocol": "SAMSUNG32",
+             "frequency_hz": 38000, "bit_length": 32, "data": "E0E040BF"}
+
+
+def learn_body(**over):
+    body = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
+            "button_id": "POWER_ON", "button_code": dict(GOOD_CODE)}
+    body.update(over)
+    return body
 
 PASS, FAIL = 0, []
 
@@ -109,30 +127,89 @@ check("buttons without device_type -> 400", r["statusCode"] == 400, r.get("statu
 # ── conflict path ────────────────────────────────────────────────────────────
 repo.upsert_code = lambda **k: {"action": "CONFLICT", "conflict_id": "C-1"}
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
-                        headers={"Idempotency-Key": "k1"},
-                        body={"manufacturer": "Sony", "device_type": "TV",
-                              "model_number": "Bravia", "button_id": "POWER_ON",
-                              "button_code": "AAA"}))
+                        headers={"Idempotency-Key": "conflict-key-01"}, body=learn_body()))
 check("conflict -> 409", r["statusCode"] == 409, r.get("statusCode"))
 check("conflict body has RED severity", "RED" in r["body"])
 
-repo.upsert_code = lambda **k: {"action": "INSERTED", "operation_id": 1}
+repo.upsert_code = lambda **k: {"action": "INSERTED", "operation_id": 1, "catalog_maintained": True}
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
-                        headers={"Idempotency-Key": "k1"},
-                        body={"manufacturer": "Sony", "device_type": "TV",
-                              "model_number": "Bravia", "button_id": "POWER_ON",
-                              "button_code": "AAA"}))
+                        headers={"Idempotency-Key": "learn-key-0001"}, body=learn_body()))
 check("insert -> 201", r["statusCode"] == 201, r.get("statusCode"))
 
-repo.upsert_code = lambda **k: {"action": "INSERTED", "operation_id": 1}
+repo.upsert_code = lambda **k: {"action": "UPDATED", "operation_id": 1, "catalog_maintained": False}
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
-                        body={"manufacturer": "Sony"}))
+                        headers={"Idempotency-Key": "learn-key-0002"}, body=learn_body()))
+check("update -> 200", r["statusCode"] == 200, r.get("statusCode"))
+
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        body=learn_body()))
 check("learn without Idempotency-Key -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "short"}, body=learn_body()))
+check("LRN-17 too-short idempotency key -> 400", r["statusCode"] == 400, r.get("statusCode"))
+
+# LRN-10 / LRN-16: code schema
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-0003"},
+                        body=learn_body(button_code="A90F0012")))
+check("LRN-10 opaque string code -> 422", r["statusCode"] == 422, r.get("statusCode"))
+
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-0004"},
+                        body=learn_body(button_code={"format": "DECODED", "data": "ZZZZ",
+                                                     "frequency_hz": 38000})))
+check("LRN-10 non-hex decoded data -> 422", r["statusCode"] == 422, r.get("statusCode"))
+
+repo.upsert_code = lambda **k: {"action": "INSERTED", "operation_id": 1, "catalog_maintained": True}
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-0005"},
+                        body=learn_body(button_code={"format": "RAW", "data": [9000, 4500, 560],
+                                                     "frequency_hz": 38000})))
+check("valid RAW code accepted", r["statusCode"] == 201, r.get("statusCode"))
+
+# LRN-12: button applicability
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-0006"},
+                        body=learn_body(device_type="TV", button_id="TURBO")))
+check("LRN-12 AC button on a TV -> 422", r["statusCode"] == 422, r.get("statusCode"))
+
+repo.upsert_code = lambda **k: {"action": "INSERTED", "operation_id": 4, "catalog_maintained": True}
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-0007"},
+                        body=learn_body(button_id="VOLUME_UP")))
+check("LRN-12 common button on a TV -> 201", r["statusCode"] == 201, r.get("statusCode"))
+
+# LRN-05/06: replay and key reuse
+idem.claim = lambda *a, **k: {"state": "REPLAY",
+                              "outcome": {"status": 201, "code": "IR_CODE_INSERTED",
+                                          "data": {"action": "INSERTED"}, "target": "t"}}
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-0008"}, body=learn_body()))
+check("LRN-05 replay returns original 201", r["statusCode"] == 201, r.get("statusCode"))
+
+def _conflict(*a, **k):
+    raise errors.AppError("IDEMPOTENCY_KEY_CONFLICT")
+idem.claim = _conflict
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-0009"}, body=learn_body()))
+check("LRN-06 key reuse with different payload -> 409", r["statusCode"] == 409, r.get("statusCode"))
+
+idem.claim = lambda *a, **k: {"state": "NEW"}
+
+# LRN-01/02: controller verification
+import ir_shared.config as cfgmod
+cfgmod.VERIFY_CONTROLLER = True
+
+def _revoked(cid):
+    raise errors.AppError("CONTROLLER_NOT_AUTHORIZED", details={"reason": "entitlement:SUSPENDED"})
+registry.verify = _revoked
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-0010"}, body=learn_body()))
+check("LRN-02 revoked controller -> 403", r["statusCode"] == 403, r.get("statusCode"))
+cfgmod.VERIFY_CONTROLLER = False
+
 # ── rate limit + Retry-After ─────────────────────────────────────────────────
-import ir_shared.errors as errors
-
-
 def _limited(*a, **k):
     raise errors.AppError("RATE_LIMIT_EXCEEDED")
 

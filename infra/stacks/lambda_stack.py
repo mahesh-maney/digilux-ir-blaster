@@ -32,6 +32,15 @@ from constructs import Construct
 LAMBDA_ROOT = os.path.join(os.path.dirname(os.path.dirname(__file__)), "lambda")
 
 
+def _import_subscriptions(scope, config):
+    """Reference the platform's existing subscription table, if present."""
+    if not config.get("subscriptionsTable"):
+        return None
+    return dynamodb.Table.from_table_name(
+        scope, "ImportedSubscriptions", config["subscriptionsTable"]
+    )
+
+
 class LambdaStack(Stack):
     def __init__(
         self,
@@ -44,6 +53,7 @@ class LambdaStack(Stack):
         conflicts_table: dynamodb.Table,
         audit_table: dynamodb.Table,
         rate_limit_table: dynamodb.Table,
+        idempotency_table: dynamodb.Table,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -60,6 +70,12 @@ class LambdaStack(Stack):
             "CONFLICTS_TABLE": conflicts_table.table_name,
             "AUDIT_TABLE": audit_table.table_name,
             "RATE_LIMIT_TABLE": rate_limit_table.table_name,
+            "IDEMPOTENCY_TABLE": idempotency_table.table_name,
+            "SUBSCRIPTIONS_TABLE": config.get("subscriptionsTable", "digilux_controller_subscriptions"),
+            "VERIFY_CONTROLLER": str(config.get("verifyController", True)).lower(),
+            "CONTROLLER_THING_TYPES": ",".join(config.get("controllerThingTypes", ["digilux-network-controller"])),
+            "CERT_CACHE_SECONDS": str(config.get("certCacheSeconds", 30)),
+            "IDEMPOTENCY_TTL_SECONDS": str(config.get("idempotencyTtlSeconds", 86400)),
             "API_VERSION": "1.0",
             "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
             "LOG_LEVEL": config.get("logLevel", "INFO"),
@@ -116,9 +132,22 @@ class LambdaStack(Stack):
         buttons_table.grant_read_data(write_role)
         audit_table.grant_read_write_data(write_role)
         rate_limit_table.grant_read_write_data(write_role)
+        idempotency_table.grant_read_write_data(write_role)
 
         self.learn_fn = make_fn("Learn", "learn.handler.handler", write_role,
                                 timeout=10)
+
+        # Controller verification needs live reads from IoT Core and the
+        # subscription table; both are read-only and scoped as tightly as the
+        # APIs allow.
+        subscriptions_table = _import_subscriptions(self, config)
+        if subscriptions_table is not None:
+            subscriptions_table.grant_read_data(write_role)
+        write_role.add_to_policy(iam.PolicyStatement(
+            actions=["iot:DescribeThing", "iot:ListThingPrincipals",
+                     "iot:DescribeCertificate", "iot:ListAttachedPolicies"],
+            resources=["*"],  # IoT read APIs do not support resource scoping
+        ))
 
         # ── dictionary bootstrap (custom resource) ─────────────────────────
         bootstrap_role = iam.Role(self, "BootstrapRole",

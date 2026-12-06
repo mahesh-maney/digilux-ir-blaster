@@ -57,6 +57,7 @@ lambdas = LambdaStack(
     conflicts_table=storage.conflicts,
     audit_table=storage.audit,
     rate_limit_table=storage.rate_limit,
+    idempotency_table=storage.idempotency,
     **stack_kwargs,
 )
 

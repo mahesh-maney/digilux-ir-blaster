@@ -20,6 +20,10 @@ Tables
 
 {dp}-ratelimit
     Per-identity fixed-window counters, short TTL, self-cleaning.
+
+{dp}-idempotency
+    Durable Idempotency-Key records: payload fingerprint + original outcome.
+    24h TTL. Keyed by principal+route, sort key hashed from the raw key.
 """
 from aws_cdk import (
     RemovalPolicy,
@@ -92,6 +96,19 @@ class StorageStack(Stack):
 
         # Rate limiter counters. TTL is required, not optional: without it the
         # table grows unbounded with one item per identity per window.
+        self.idempotency = dynamodb.Table(
+            self,
+            "IrIdempotency",
+            table_name=f"{prefix}-idempotency",
+            partition_key=dynamodb.Attribute(name="pk", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
+            time_to_live_attribute="expires_at",
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            point_in_time_recovery_specification=_retained_pitr(),
+            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
         self.rate_limit = dynamodb.Table(
             self,
             "IrRateLimit",

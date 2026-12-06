@@ -27,11 +27,13 @@ import json
 import os
 import re
 import time
-import uuid
+import unicodedata
 
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
+
+from . import applog
 
 REGION = os.environ.get("AWS_REGION", "ap-south-1")
 CODES_TABLE = os.environ["CODES_TABLE"]
@@ -71,15 +73,23 @@ def conflicts_table():
 
 _SEP = "#"
 _WS = re.compile(r"\s+")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_ZERO_WIDTH = re.compile("[\u200b-\u200f\u202a-\u202e\ufeff]")
 
 
 def normalize(value: str) -> str:
-    """Canonical uppercase identifier, safe as a key segment.
+    """Canonical identifier, safe as a key segment (LRN-13).
 
-    '#' is the key separator and '%' introduces an escape, so both are
-    percent-encoded rather than dropped.
+    Unicode NFKC, control and zero-width characters removed, whitespace
+    collapsed to single underscores, uppercase. '#' is the key separator and
+    '%' the escape character, so both are percent-encoded rather than dropped.
+    Two inputs that differ only in case, spacing or invisible characters
+    therefore map to the same catalog identity, and two genuinely different
+    names do not.
     """
-    text = _WS.sub("_", (value or "").strip())
+    text = unicodedata.normalize("NFKC", value or "")
+    text = _ZERO_WIDTH.sub("", _CONTROL.sub(" ", text))
+    text = "_".join(_WS.sub(" ", text.strip()).split())
     return text.replace("%", "%25").replace("#", "%23").upper()
 
 
@@ -106,7 +116,22 @@ def canonical_code(button_code) -> str:
 
 
 def code_hash(button_code) -> str:
+    """Hash of the stored canonical code — the value the condition compares."""
     return hashlib.sha256(canonical_code(button_code).encode("utf-8")).hexdigest()
+
+
+def request_hash(manufacturer: str, device_type: str, model_number: str,
+                 button_id: str, button_code) -> str:
+    """Hash of the semantic learning request (LRN-06).
+
+    Deliberately independent of the stored representation: an idempotency
+    fingerprint must stay stable even if storage normalisation changes.
+    """
+    envelope = "|".join((
+        normalize(manufacturer), normalize(device_type),
+        normalize(model_number), normalize(button_id),
+    )) + "|" + canonical_code(button_code)
+    return hashlib.sha256(envelope.encode("utf-8")).hexdigest()
 
 
 def _now() -> str:
@@ -148,10 +173,23 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
 
     # created_at only appears in UPDATED_NEW when if_not_exists actually wrote it.
     inserted = "created_at" in resp.get("Attributes", {})
+
+    # LRN-09: catalog markers are derived state. If they cannot be written the
+    # code insertion still stands — the code item is authoritative, and missing
+    # markers only hide the model from discovery. They are repaired lazily on
+    # the next successful insert, and the failure is visible, not silent.
     if inserted:
-        _ensure_catalog(manufacturer, device_type, model_number)
+        try:
+            _ensure_catalog(manufacturer, device_type, model_number)
+        except ClientError as exc:
+            applog.error("catalog marker write failed", model=model_number,
+                         error=str(exc))
+            from . import metrics
+            metrics.emit("CatalogMarkerFailure", 1, Route="learn")
+
     return {"action": "INSERTED" if inserted else "UPDATED",
-            "operation_id": operation_id}
+            "operation_id": operation_id,
+            "catalog_maintained": inserted}
 
 
 def _ensure_catalog(manufacturer: str, device_type: str, model_number: str) -> None:
@@ -182,8 +220,12 @@ def _ensure_catalog(manufacturer: str, device_type: str, model_number: str) -> N
 def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
                      device_type, model_number, button_id, operation_id,
                      button_code) -> dict:
-    current = codes_table().get_item(Key={"catalog_key": ck, "sk": sk}).get("Item", {})
-    conflict_id = str(uuid.uuid4())
+    current = codes_table().get_item(
+        Key={"catalog_key": ck, "sk": sk}, ConsistentRead=True
+    ).get("Item", {})
+    # LRN-08: deterministic id so retrying the same rejected payload cannot
+    # create a second audit row for the same conflict.
+    conflict_id = hashlib.sha256(f"{ck}|{sk}|{incoming}".encode()).hexdigest()[:32]
     try:
         conflicts_table().put_item(
             Item={

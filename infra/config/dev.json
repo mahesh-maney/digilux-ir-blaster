@@ -9,5 +9,12 @@
   "learnRateLimit": 10,
   "learnBurstLimit": 20,
   "readRateLimit": 20,
-  "readBurstLimit": 40
+  "readBurstLimit": 40,
+  "subscriptionsTable": "digilux_controller_subscriptions",
+  "controllerThingTypes": [
+    "digilux-network-controller"
+  ],
+  "verifyController": true,
+  "certCacheSeconds": 30,
+  "idempotencyTtlSeconds": 86400
 }

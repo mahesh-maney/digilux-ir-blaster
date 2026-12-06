@@ -129,6 +129,68 @@ def validate_learn(payload: dict) -> dict:
     return validated
 
 
+MAX_IDEMPOTENCY_KEY = 128
+_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
+
+
+def validate_idempotency_key(value) -> str:
+    """LRN-17: bounded, safe identifier. Rejects empty, oversized and odd keys."""
+    if not value:
+        raise errors.AppError("INVALID_REQUEST", "Idempotency-Key header is required")
+    value = str(value).strip()
+    if len(value) > MAX_IDEMPOTENCY_KEY:
+        raise errors.AppError(
+            "INVALID_REQUEST",
+            f"Idempotency-Key must be at most {MAX_IDEMPOTENCY_KEY} characters",
+        )
+    if not _IDEMPOTENCY_KEY.match(value):
+        raise errors.AppError(
+            "INVALID_REQUEST",
+            "Idempotency-Key must be 8-128 characters of A-Z a-z 0-9 . _ : -",
+        )
+    return value
+
+
+def validate_button_for_device(button_id: str, device_type: str) -> None:
+    """LRN-12: a button must be applicable to the declared device type."""
+    from .button_dictionary import BUTTONS
+
+    entry = BUTTONS.get(button_id)
+    if not entry:
+        raise errors.AppError("INVALID_BUTTON_ID", f"Unknown button_id: {button_id}")
+    category = entry[2]
+    declared = (device_type or "").strip().upper()
+    if category != "COMMON" and declared and not _compatible(category, declared):
+        raise errors.AppError(
+            "INVALID_BUTTON_ID",
+            f"{button_id} is not applicable to device type {declared}",
+            details={"button_id": button_id, "category": category,
+                     "device_type": declared},
+        )
+
+
+_CATEGORY_ALIASES = {
+    "TELEVISION": "TV", "TVS": "TV",
+    "AIR_CONDITIONER": "AC", "AIRCONDITIONER": "AC", "ACS": "AC",
+    "SET_TOP_BOX": "STB", "SETTOPBOX": "STB", "CABLE_BOX": "STB",
+    "AUDIO_AND_VIDEO_RECEIVERS": "AUDIO", "AV_RECEIVER": "AUDIO",
+    "SPEAKERS": "AUDIO", "SOUNDBAR": "AUDIO", "SOUND_BAR": "AUDIO",
+    "FANS": "FAN",
+    "PROJECTORS": "PROJECTOR",
+    "MEDIA_PLAYER": "MEDIA", "DVD_PLAYER": "MEDIA", "BLU-RAY": "MEDIA",
+}
+
+
+def canonical_device_type(device_type: str) -> str:
+    """Map the platform's device vocabulary onto dictionary categories."""
+    declared = (device_type or "").strip().upper().replace(" ", "_")
+    return _CATEGORY_ALIASES.get(declared, declared)
+
+
+def _compatible(category: str, declared: str) -> bool:
+    return canonical_device_type(declared) == category
+
+
 def validate_query_int(params: dict, field: str, default: int, maximum: int) -> int:
     raw = (params or {}).get(field)
     if raw is None or raw == "":

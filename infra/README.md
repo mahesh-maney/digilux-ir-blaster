@@ -115,6 +115,45 @@ rows are never overwritten.
    identity per window; limiter outage degrades to no limiting rather than
    outage of the API. Set `RATE_LIMIT_FAIL_CLOSED=1` to invert.
 
+## Learn integrity (LRN-01…LRN-17)
+
+`learn/handler.py` implements the required learning order. Handlers below the
+middleware are thin; the integrity rules live in shared modules:
+
+| ID | Concern | Where | Notes |
+|---|---|---|---|
+| LRN-01 | Genuine controller | `registry.py` | Thing exists + ACTIVE cert + policy attached |
+| LRN-02 | Active/revoked | `registry.py` | `subscription status=ACTIVE` and not expired, consistent read, never cached |
+| LRN-03 | Learn permission | `validators.ROLES` | `controller:learn` group required |
+| LRN-04 | Missing identity | `validators.identity` | Fails closed with 401 |
+| LRN-05/06/07 | Durable idempotency | `idempotency.py` | Claim → mutate → complete; replay returns original outcome; key reuse with a different fingerprint = 409 |
+| LRN-08 | Duplicate conflicts | `repository.py` | Conflict id is a deterministic hash of key+code |
+| LRN-09 | Catalog consistency | `repository.py` | Code item is authoritative; markers are derived, repaired lazily, failures emit a metric |
+| LRN-10 | Code schema | `ir_code.py` | Explicit DECODED / RAW schemas; opaque strings rejected |
+| LRN-11 | RAW normalisation | `ir_code.py` | Frequencies → kHz, durations tolerance-quantised (4%, 10–100 µs) |
+| LRN-12 | Button applicability | `validators.validate_button_for_device` | Category must match device type or be COMMON |
+| LRN-13 | Identifier normalisation | `repository.normalize` | NFKC, control/zero-width stripped, separator-safe |
+| LRN-14 | Learning audit | `audit.py` + handler | One BUSINESS record per outcome, including replays |
+| LRN-15 | Conflict read | `repository.py` | `ConsistentRead=True` |
+| LRN-16 | Payload size | `validators` + `ir_code` | 128 KB request cap, 64 KB code, 4096 RAW samples |
+| LRN-17 | Idempotency key | `validators.validate_idempotency_key` | 8–128 chars of `A-Za-z0-9._:-` |
+
+### Identity
+
+The controller id comes from the Cognito token — `custom:controller_id` claim,
+falling back to `sub`. It is never read from the body.
+
+### Caveats that need a decision before production
+
+- **Thing types are unset on the live registry.** `CONTROLLER_THING_TYPES`
+  defaults to `digilux-network-controller`; if provisioning leaves
+  `thingTypeName` empty, the check passes through rather than rejecting. Tighten
+  once provisioning sets a type.
+- **IoT thing attributes are empty** in the account today, so LRN-01 relies on
+  certificates and the subscription table, not attributes.
+- **Idempotency records carry a payload fingerprint**, so the same key with a
+  semantically different body is a 409 by design.
+
 ## Tests
 
 ```bash

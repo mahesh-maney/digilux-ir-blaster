@@ -40,3 +40,11 @@ RATE_LIMIT_TABLE = os.environ.get("RATE_LIMIT_TABLE", "")
 # Audit trail
 AUDIT_ENABLED = enabled("AUDIT_ENABLED", True)
 AUDIT_TABLE = os.environ.get("AUDIT_TABLE", "")
+
+# Durable idempotency
+IDEMPOTENCY_TABLE = os.environ.get("IDEMPOTENCY_TABLE", "")
+IDEMPOTENCY_TTL_SECONDS = int(os.environ.get("IDEMPOTENCY_TTL_SECONDS", "86400"))
+
+# Genuine-controller verification
+SUBSCRIPTIONS_TABLE = os.environ.get("SUBSCRIPTIONS_TABLE", "")
+VERIFY_CONTROLLER = enabled("VERIFY_CONTROLLER", True)
