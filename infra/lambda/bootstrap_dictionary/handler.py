@@ -106,6 +106,10 @@ def handler(event, context):
             )
             deactivated += 1
 
+    # #20: the control row is written LAST, after every button has been
+    # applied. If the run dies midway the control version still shows the
+    # previous value, so the retry re-applies idempotently rather than
+    # believing a half-finished migration succeeded.
     _record_control(table, target_version, current)
     _audit(event, target_version, inserted, reactivated, deactivated, unchanged)
 

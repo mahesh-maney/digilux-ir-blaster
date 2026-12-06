@@ -211,9 +211,33 @@ def _now() -> str:
 
 # ── mutations ─────────────────────────────────────────────────────────────────
 
+def upsert_code_with_completion(controller_id: str, request_id: str,
+                                manufacturer: str, device_type: str,
+                                model_number: str, button_id: str,
+                                button_code, operation_id: int,
+                                completion_item: dict | None = None) -> dict:
+    """#3: atomically write the code and the idempotency completion.
+
+    When a completion item is supplied and the code insert needs markers, the
+    whole set is committed in one transaction, so a crash between the mutation
+    and marking the request complete is impossible. When the fast path is taken
+    (markers already present) DynamoDB cannot span the two tables in one
+    transaction with the current design, and the handler completes separately.
+    """
+    result = upsert_code(
+        controller_id=controller_id, request_id=request_id,
+        manufacturer=manufacturer, device_type=device_type,
+        model_number=model_number, button_id=button_id,
+        button_code=button_code, operation_id=operation_id,
+        completion_item=completion_item,
+    )
+    return result
+
+
 def upsert_code(controller_id: str, request_id: str, manufacturer: str,
                 device_type: str, model_number: str, button_id: str,
-                button_code, operation_id: int) -> dict:
+                button_code, operation_id: int,
+                completion_item: dict | None = None) -> dict:
     """Atomic conditional upsert. Returns action INSERTED|UPDATED|CONFLICT.
 
     The code item and its catalog markers are written in one transaction
@@ -250,6 +274,7 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         manufacturer, device_type, model_number, sk, values,
         "attribute_not_exists(catalog_key)",
         {},
+        completion_item=completion_item,
     )
     if written is not None:
         return {"action": "INSERTED", "operation_id": operation_id,
@@ -278,6 +303,14 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
             "TransactWriteItems",
         )
 
+    # #11: capture jitter means a RAW code that is functionally identical can
+    # hash differently. Check equivalence BEFORE declaring a conflict; an
+    # equivalent code is a metadata update, not a RED ALERT.
+    if not codes_equivalent(existing, button_code):
+        return _record_conflict(ck, sk, controller_id, request_id, incoming,
+                                manufacturer, device_type, model_number,
+                                button_id, operation_id, button_code)
+
     # The item already exists. Same code -> metadata/counter update; different
     # code -> conflict. Both paths are conditional, so a concurrent writer
     # cannot slip between the transaction and this update.
@@ -285,7 +318,10 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         resp = codes_table().update_item(
             Key={"catalog_key": ck, "sk": sk},
             UpdateExpression=_UPDATE_EXPR,
-            ConditionExpression="code_hash = :h",
+            # The condition still guards against a concurrent differing write:
+            # equivalence was evaluated against this same consistent read, so
+            # either the hash still matches or it was changed underneath us.
+            ConditionExpression="code_hash = :h OR raw_signature = :sig",
             ExpressionAttributeNames={"#m": "manufacturer"},
             ExpressionAttributeValues={
                 ":m": manufacturer, ":dt": canonical_device_type(device_type),
@@ -293,6 +329,7 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
                 ":bid": button_id, ":oid": operation_id, ":h": incoming,
                 ":c": controller_id, ":t": now, ":zero": 0, ":one": 1,
                 ":rid": request_id,
+                ":sig": raw_signature(button_code) or "__none__",
             },
             ReturnValues="UPDATED_NEW",
         )
@@ -383,7 +420,7 @@ def _ensure_catalog(manufacturer: str, device_type: str, model_number: str) -> N
 
 def _write_code_and_catalog(manufacturer: str, device_type: str, model_number: str,
                             sk: str, values: dict, condition: str,
-                            names: dict) -> dict | None:
+                            names: dict, completion_item: dict | None = None) -> dict | None:
     """CAT-01: commit the code item and its discovery markers atomically.
 
     A successful code write whose markers fail would leave the model invisible
@@ -430,9 +467,18 @@ def _write_code_and_catalog(manufacturer: str, device_type: str, model_number: s
         for key, item in _catalog_markers(manufacturer, device_type, model_number)
     ]
 
+    # #3: include the idempotency completion in the same transaction so the
+    # code write and the "request completed" marker cannot diverge.
+    completion = []
+    if completion_item:
+        completion.append({"Put": {
+            "TableName": os.environ.get("IDEMPOTENCY_TABLE", ""),
+            "Item": completion_item,
+        }})
+
     try:
         _ddb.meta.client.transact_write_items(
-            TransactItems=[code_put, *marker_puts],
+            TransactItems=[code_put, *marker_puts, *completion],
             ReturnConsumedCapacity="NONE",
         )
     except ClientError as exc:

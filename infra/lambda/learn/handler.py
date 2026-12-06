@@ -40,6 +40,13 @@ def _dispatch(request):
     )
 
     claimed = idempotency.claim(request.actor, ROUTE, idem_key, fingerprint)
+    # #4: credentials are checked before any replay. Returning a stored outcome
+    # to a revoked controller would let it keep collecting learned codes after
+    # its subscription lapsed. The mutation is not re-run — only the right to
+    # receive a response is re-established.
+    if config.VERIFY_CONTROLLER:
+        registry.verify(request.controller_id)
+
     if claimed["state"] == "REPLAY":
         outcome = claimed["outcome"]
         audit.record("BUSINESS", "codes:learn", "REPLAY", actor=request.actor,
@@ -56,9 +63,6 @@ def _dispatch(request):
                 "Idempotent replay of the original request", stored_status)
 
     try:
-        if config.VERIFY_CONTROLLER:
-            registry.verify(request.controller_id)
-
         result = repository.upsert_code(
             controller_id=request.controller_id,
             request_id=idem_key,

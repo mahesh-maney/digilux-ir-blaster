@@ -61,8 +61,12 @@ def for_device_type(device_type: str) -> list[dict]:
                 continue
             if not item.get("is_active", True):
                 continue
-            # DIC-06: applicability is explicit on the row, not inferred.
-            applies = item.get("applicable_device_types") or [item.get("category")]
+            # #7: applicability is authoritative on the row only. A missing
+            # list means the row predates the migration; skip it rather than
+            # invent a second interpretation of `category`.
+            applies = item.get("applicable_device_types")
+            if not applies or not isinstance(applies, list):
+                continue
             if canonical in applies or "COMMON" in applies:
                 buttons.append({
                     "button_id": item["button_id"],
