@@ -21,20 +21,21 @@ preconditions, table key shape). moto enforces those.
 
 Two kinds of caller, as in production
 -------------------------------------
-REST  (the mobile app, a signed-in person; read only)
-      GET /api/v1/ir/{manufacturers,device-types,models,buttons,codes}
+App (a signed-in person; Cognito; read only)
+      GET  /api/v1/ir/{manufacturers,device-types,models,buttons,codes}
       Identity: X-Local-Sub (any value = a signed-in user). No groups.
 
-MQTT  (controllers; learn + bulk download)
-      POST /local/mqtt/controllers/{controllerId}/ir/{learn|codes}/request
-      The body is the MQTT message. The harness builds the event the IoT rule
-      would produce and runs the real device Lambda, including the check that
-      the sending certificate belongs to the controller in the topic.
-      X-Local-Certificate picks which registered controller's certificate
-      "sends" (default: the one in the path) — use it to see spoofing refused.
-      Response: HTTP status = the reply's status; body = the reply's envelope;
-      X-Mqtt-Topic = the response topic. HTTP 202 + {"published": false} means
-      the device Lambda dropped the message without replying.
+Controller (AWS signature from certificate-issued credentials; read + learn)
+      POST /api/v1/ir/codes/learn
+      POST /api/v1/ir/codes/download
+      Identity: X-Local-Certificate names the registered controller whose
+      certificate "signed" (demo-controller, other-controller). The harness
+      builds the requestContext.identity API Gateway would pass after verifying
+      the signature, and the real Lambda then proves the certificate maps to a
+      controller. Any other value is used verbatim as the session name (to see
+      a non-certificate signer refused); X-Local-Role overrides the role name
+      (to see another IAM role refused). No X-Local-Certificate = unsigned,
+      which API Gateway itself refuses with 403.
 
       Registered controllers: demo-controller (has an encryption key) and
       other-controller (no key).
@@ -68,16 +69,19 @@ TABLES = {
     "buttons": [("button_id", "HASH")],
 }
 
+# (method, path) -> (module, authorizer)
 ROUTES = {
-    ("GET", "/api/v1/ir/manufacturers"): "catalog",
-    ("GET", "/api/v1/ir/device-types"): "catalog",
-    ("GET", "/api/v1/ir/models"): "catalog",
-    ("GET", "/api/v1/ir/buttons"): "catalog",
-    ("GET", "/api/v1/ir/codes"): "codes",
+    ("GET", "/api/v1/ir/manufacturers"): ("catalog", "cognito"),
+    ("GET", "/api/v1/ir/device-types"): ("catalog", "cognito"),
+    ("GET", "/api/v1/ir/models"): ("catalog", "cognito"),
+    ("GET", "/api/v1/ir/buttons"): ("catalog", "cognito"),
+    ("GET", "/api/v1/ir/codes"): ("codes", "cognito"),
+    ("POST", "/api/v1/ir/codes/download"): ("codes", "iam"),
+    ("POST", "/api/v1/ir/codes/learn"): ("learn", "iam"),
 }
-MQTT_PREFIX = "/local/mqtt/"
 CONTROLLERS = ("demo-controller", "other-controller")
 ACCOUNT_ID = "123456789012"  # moto's default account
+CONTROLLER_ROLE = "digilux-ir-controller-role"
 
 
 def configure(args):
@@ -86,6 +90,7 @@ def configure(args):
         "AWS_ACCESS_KEY_ID": "local",
         "AWS_SECRET_ACCESS_KEY": "local",
         "AWS_ACCOUNT_ID": ACCOUNT_ID,
+        "CONTROLLER_ROLE_NAME": CONTROLLER_ROLE,
         "CONTROLLER_THING_TYPES": "digilux-network-controller",
         "CODES_TABLE": "codes",
         "BUTTONS_TABLE": "buttons",
@@ -148,8 +153,8 @@ def seed(resource, client, *, encrypt, verify):
                 "CTRL-demo-controller": {
                     "key": base64.urlsafe_b64encode(b"k" * 32).decode()}}}))
 
-    # Controllers are always registered: the device Lambda always proves the
-    # sending certificate. --verify additionally turns on the registry and
+    # Controllers are always registered: the controller routes always prove
+    # the signing certificate. --verify additionally turns on the registry and
     # subscription checks (VERIFY_CONTROLLER).
     iot = boto3_client("iot")
     iot.create_thing_type(thingTypeName="digilux-network-controller")
@@ -180,82 +185,54 @@ def client_secrets():
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     modules = {}
-    device = None
     certificates = {}
 
     def log_message(self, fmt, *args):  # quieter default logging
         if os.environ.get("LOCAL_API_VERBOSE") == "1":
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
-    def _mqtt(self, path):
-        # /local/mqtt/controllers/{id}/ir/{op}/request
-        parts = path[len(MQTT_PREFIX):].split("/")
-        if len(parts) != 5 or parts[0] != "controllers" or parts[2] != "ir" \
-                or parts[4] != "request":
-            self._write(404, {"success": False, "code": "IR_RESOURCE_NOT_FOUND",
-                              "message": "Use /local/mqtt/controllers/{id}/ir/{op}/request"})
-            return
-        controller_id, operation = parts[1], parts[3]
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b""
-        sender = self.headers.get("X-Local-Certificate", controller_id)
-        principal = self.certificates.get(sender, sender)
-        event = {"payload_b64": base64.b64encode(raw).decode(),
-                 "controller_id": controller_id, "operation": operation,
-                 "principal": principal, "client_id": sender, "received_at": 0}
-
-        from moto.iotdata.models import iotdata_backends
-        sink = iotdata_backends[ACCOUNT_ID][os.environ["AWS_DEFAULT_REGION"]].published_payloads
-        before = len(sink)
-        try:
-            outcome = self.device.handler(event, None)
-        except Exception:  # noqa: BLE001 - surface the traceback locally
-            self._write(500, {"success": False, "code": "LOCAL_HARNESS_ERROR",
-                              "message": traceback.format_exc()})
-            return
-        if len(sink) == before:
-            self._write(202, {"published": False, **outcome})
-            return
-        topic, payload = sink[-1]
-        message = json.loads(payload)
-        self._write(message["status"], message["response"],
-                    extra_headers={"X-Mqtt-Topic": topic,
-                                   "X-Mqtt-Request-Id": message["request_id"],
-                                   "X-Mqtt-Bytes": str(len(payload))})
+    def _identity_context(self, authorizer):
+        """What API Gateway would hand Lambda after its authorizer passed."""
+        if authorizer == "cognito":
+            # A signed-in app user. IR reads no groups or custom claims.
+            sub = self.headers.get("X-Local-Sub", "demo-user")
+            return {"authorizer": {"claims": {"sub": sub, "cognito:username": sub}}}
+        signer = self.headers.get("X-Local-Certificate")
+        if not signer:
+            return None  # unsigned: API Gateway refuses before Lambda runs
+        session = self.certificates.get(signer, signer)
+        role = self.headers.get("X-Local-Role", CONTROLLER_ROLE)
+        return {"identity": {
+            "userArn": f"arn:aws:sts::{ACCOUNT_ID}:assumed-role/{role}/{session}",
+            "caller": f"AROALOCALEXAMPLE:{session}",
+            "accountId": ACCOUNT_ID}}
 
     def _dispatch(self, method):
         parsed = urlparse(self.path)
-        if method == "POST" and parsed.path.startswith(MQTT_PREFIX):
-            self._mqtt(parsed.path)
-            return
-        module_name = ROUTES.get((method, parsed.path))
-        if module_name is None:
-            # Drain the body first: on a keep-alive connection unread bytes
-            # would be parsed as the next request and corrupt the stream.
-            length = int(self.headers.get("Content-Length") or 0)
-            if length:
-                self.rfile.read(length)
-            self._write(404, {"success": False, "code": "IR_RESOURCE_NOT_FOUND",
-                              "message": f"No route for {method} {parsed.path}"})
-            return
-
         length = int(self.headers.get("Content-Length") or 0)
+        # Always drain the body: on a keep-alive connection unread bytes would
+        # be parsed as the next request and corrupt the stream.
         body = self.rfile.read(length).decode("utf-8") if length else None
 
-        headers = {k: v for k, v in self.headers.items()}
-        # A signed-in app user. IR reads no groups or custom claims.
-        sub = self.headers.get("X-Local-Sub", "demo-user")
-        claims = {"sub": sub, "cognito:username": sub}
+        route = ROUTES.get((method, parsed.path))
+        if route is None:
+            self._write(403, {"message": "Missing Authentication Token"})
+            return
+        module_name, authorizer = route
+        context = self._identity_context(authorizer)
+        if context is None:
+            self._write(403, {"message": "Missing Authentication Token"})
+            return
+
         event = {
             "httpMethod": method,
             "path": parsed.path,
             "resource": parsed.path,
-            "headers": headers,
+            "headers": {k: v for k, v in self.headers.items()},
             "queryStringParameters": {k: v[0] for k, v in parse_qs(parsed.query).items()},
             "body": body,
             "isBase64Encoded": False,
-            "requestContext": {"requestId": str(uuid.uuid4()),
-                               "authorizer": {"claims": claims}},
+            "requestContext": {"requestId": str(uuid.uuid4()), **context},
         }
 
         try:
@@ -319,12 +296,10 @@ def main():
     # read configuration and build clients at import time.
     import catalog.handler as catalog_h
     import codes.handler as codes_h
-    import device.handler as device_h
+    import learn.handler as learn_h
 
-    # moto serves the IoT data plane on its default endpoint only.
-    device_h._iot_data = boto3.client("iot-data", region_name=args.region)
-    Handler.modules = {"catalog": catalog_h.handler, "codes": codes_h.handler}
-    Handler.device = device_h
+    Handler.modules = {"catalog": catalog_h.handler, "codes": codes_h.handler,
+                       "learn": learn_h.handler}
     Handler.certificates = certificates
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
@@ -334,9 +309,10 @@ def main():
     print(f"  encryption : {'enforce' if args.encrypt else 'off'}", flush=True)
     print(f"  verify     : {args.verify}", flush=True)
     print(f"  rate limit : {args.rate_limit}", flush=True)
-    print("  REST       : GET /api/v1/ir/...   (X-Local-Sub = signed-in user)", flush=True)
-    print("  MQTT       : POST /local/mqtt/controllers/{id}/ir/{learn|codes}/request", flush=True)
-    print(f"  controllers: {', '.join(CONTROLLERS)}  (X-Local-Certificate to spoof)", flush=True)
+    print("  app        : GET  /api/v1/ir/...            (X-Local-Sub = signed-in user)", flush=True)
+    print("  controller : POST /api/v1/ir/codes/learn     (X-Local-Certificate = signer)", flush=True)
+    print("               POST /api/v1/ir/codes/download", flush=True)
+    print(f"  controllers: {', '.join(CONTROLLERS)}", flush=True)
     print("  Ctrl-C to stop\n", flush=True)
     try:
         server.serve_forever()

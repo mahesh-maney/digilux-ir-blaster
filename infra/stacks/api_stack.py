@@ -7,21 +7,28 @@ Why a dedicated API rather than new routes on ds6nxf8ac5:
     A dedicated API gives identical authentication at zero risk to the platform
     API, and is a single-file change if the team later decides to merge it.
 
-Who calls it: the mobile app, on behalf of a signed-in person. Auth is
-COGNITO_USER_POOLS on the platform pool; any signed-in user may read. IR uses
-no Cognito groups.
+Two kinds of caller, one authorizer per route:
 
-Controllers do NOT use this API. They authenticate with their X.509
-certificate and use MQTT (controllers/{id}/ir/{learn|codes}/request), handled
-by the device Lambda — see stacks/lambda_stack.py.
+  app         GET catalog + GET /codes. COGNITO_USER_POOLS on the platform
+              pool; any signed-in user may read. IR uses no Cognito groups.
+  controller  POST /codes/learn + POST /codes/download. AWS_IAM: the
+              controller trades its X.509 certificate for short-lived
+              credentials at the IoT credentials provider (role alias below)
+              and signs the request. Only the IR controller role may invoke
+              these two routes, and it may invoke nothing else. The Lambda then
+              proves which controller's certificate it was
+              (lambda/ir_shared/controller_auth.py).
 
-Throttling: stage-level baseline plus per-method overrides for the write path
-(learn is deliberately tighter than read).
+Throttling: stage-level baseline plus a tighter per-method limit on learn.
 """
 from aws_cdk import (
+    CfnOutput,
+    Duration,
     Stack,
     aws_apigateway as apigw,
     aws_cognito as cognito,
+    aws_iam as iam,
+    aws_iot as iot,
     aws_lambda as lambda_,
 )
 from constructs import Construct
@@ -36,6 +43,7 @@ class ApiStack(Stack):
         config: dict,
         catalog_fn: lambda_.Function,
         codes_fn: lambda_.Function,
+        learn_fn: lambda_.Function,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -60,6 +68,12 @@ class ApiStack(Stack):
                 # per-stage and safe; detailed access logs are not.
                 metrics_enabled=True,
                 tracing_enabled=True,
+                method_options={
+                    "/api/v1/ir/codes/learn/POST": apigw.MethodDeploymentOptions(
+                        throttling_rate_limit=config.get("learnRateLimit", 10),
+                        throttling_burst_limit=config.get("learnBurstLimit", 20),
+                    ),
+                },
             ),
             # RestApi defaults cloudWatchRole to True, which synthesises an
             # account-wide AWS::ApiGateway::Account. It must be OFF.
@@ -94,7 +108,40 @@ class ApiStack(Stack):
             )
 
         # ── codes: retrieval for the app (GET) ────────────────────────────
-        # Bulk download and learning are controller operations over MQTT.
         codes = ir.add_resource("codes")
         codes_integration = apigw.LambdaIntegration(codes_fn, proxy=True)
         codes.add_method("GET", codes_integration, **auth_kwargs)
+
+        # ── controller routes (AWS signature) ─────────────────────────────
+        controller_auth = dict(authorization_type=apigw.AuthorizationType.IAM)
+        download = codes.add_resource("download").add_method(
+            "POST", codes_integration, **controller_auth)
+        learn = codes.add_resource("learn").add_method(
+            "POST", apigw.LambdaIntegration(learn_fn, proxy=True), **controller_auth)
+
+        # The role the IoT credentials provider assumes for a controller. It
+        # can invoke the two controller routes and nothing else; the Lambda
+        # handlers refuse any other signer by role name.
+        duration = int(config.get("controllerCredentialSeconds", 3600))
+        controller_role = iam.Role(
+            self, "ControllerRole",
+            role_name=config["controllerRoleName"],
+            assumed_by=iam.ServicePrincipal("credentials.iot.amazonaws.com"),
+            max_session_duration=Duration.seconds(max(duration, 3600)),
+            description="IR controllers: AWS IoT credentials provider -> IR controller routes",
+        )
+        controller_role.add_to_policy(iam.PolicyStatement(
+            actions=["execute-api:Invoke"],
+            resources=[download.method_arn, learn.method_arn],
+        ))
+        role_alias = iot.CfnRoleAlias(
+            self, "ControllerRoleAlias",
+            role_alias=config["controllerRoleAlias"],
+            role_arn=controller_role.role_arn,
+            credential_duration_seconds=duration,
+        )
+
+        CfnOutput(self, "ControllerRoleAliasName", value=config["controllerRoleAlias"],
+                  description="Role alias controllers request credentials for")
+        CfnOutput(self, "ControllerRoleAliasArn", value=role_alias.attr_role_alias_arn,
+                  description="Grant iot:AssumeRoleWithCertificate on this in the device IoT policy")

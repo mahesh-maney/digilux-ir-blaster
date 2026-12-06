@@ -1,8 +1,9 @@
 """Request validation and application-level authorization (COM-02, COM-05).
 
-Identity comes from verified Cognito claims, never from the request body.
-Gateway authorisation proves the token is valid; this module decides whether
-that identity may perform the specific operation.
+Identity comes from what API Gateway verified, never from the request body:
+Cognito claims for the app, an AWS signature for a controller. Gateway
+authorisation proves the credential is valid; this module decides whether that
+identity may perform the specific operation.
 
 Field validation enforces type, length, character set and permitted values —
 the spec's "validate datatype, length, format and permitted values".
@@ -21,7 +22,7 @@ MAX_STRING_BYTES = 8 * 1024
 
 # Permissions by identity kind. IR defines no Cognito groups:
 #   user        any signed-in user of the platform pool (mobile app) -> read
-#   controller  a device proven by its IoT certificate (MQTT)         -> read+learn
+#   controller  a device proven by its IoT certificate (AWS-signed)  -> read+learn
 # A user token can never learn or bulk-download, whatever groups it carries.
 USER_PERMISSIONS = frozenset({"read"})
 CONTROLLER_PERMISSIONS = frozenset({"read", "learn"})
@@ -33,12 +34,25 @@ REQUIRED_DOWNLOAD = ("manufacturer", "device_type", "model_number")
 # ── identity and authorization ────────────────────────────────────────────────
 
 def identity(event) -> dict:
-    """Extract the signed-in user from Cognito claims (REST API).
+    """Resolve the caller API Gateway verified.
 
-    Any authenticated user of the pool may read. Group membership is ignored on
-    purpose: IR relies on no Cognito groups, and a user is never a controller.
+    Cognito routes (the app) carry token claims; AWS_IAM routes (controllers)
+    carry the signing principal. A route has exactly one authorizer, so the
+    two never meet on one request.
     """
     claims = (event.get("requestContext", {}).get("authorizer", {}) or {}).get("claims") or {}
+    if claims:
+        return user_identity(claims)
+    from . import controller_auth
+    if controller_auth.is_signed_request(event):
+        controller_id, certificate_id = controller_auth.authenticate(event)
+        return controller_identity(controller_id, certificate_id)
+    raise errors.AppError("AUTHENTICATION_FAILED")
+
+
+def user_identity(claims: dict) -> dict:
+    """A signed-in user of the pool. Group membership is ignored on purpose:
+    IR relies on no Cognito groups, and a user is never a controller."""
     principal = claims.get("sub") or claims.get("cognito:username")
     if not principal:
         raise errors.AppError("AUTHENTICATION_FAILED")

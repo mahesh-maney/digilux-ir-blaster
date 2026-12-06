@@ -4,9 +4,9 @@ Responsibilities, in order:
   1. correlation id and structured request log
   2. size / content-type guard
   3. identity extraction and permission check          (COM-02)
-     REST: any signed-in Cognito user (read only).
-     MQTT: a controller proven by its X.509 certificate (read + learn),
-           resolved by `device.py` and passed in as `identity_fn`.
+     app:        any signed-in Cognito user (read only)
+     controller: AWS-signed with credentials issued for its X.509
+                 certificate (read + learn), see controller_auth.py
   4. per-identity rate limiting                         (COM-03)
   5. handler invocation under a central exception mapper (COM-04)
   6. audit + business/security metrics                   (COM-08, COM-12)
@@ -115,7 +115,7 @@ class Request:
 
     @property
     def is_controller(self) -> bool:
-        """True only for a certificate-proven device identity (MQTT path)."""
+        """True only for a certificate-proven device identity."""
         return self.identity.get("kind") == "controller"
 
     @property
@@ -174,9 +174,9 @@ def handle(handler_fn, permission: str, route_class: str, *,
            limit: int = 20, burst: int = 40, identity_fn=None):
     """Wrap a handler function as a Lambda entry point.
 
-    `identity_fn(event) -> identity dict` defaults to the Cognito resolver used
-    by the REST API. The MQTT adapter supplies a resolver bound to the
-    certificate-verified controller instead; nothing in the event body can
+    `identity_fn(event) -> identity dict` defaults to validators.identity, which
+    resolves whatever API Gateway verified (Cognito claims or an AWS signature).
+    It exists as an injection point for tests; nothing in the event body can
     influence which identity is used.
     """
     resolve_identity = identity_fn or validators.identity

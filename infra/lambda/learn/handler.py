@@ -1,11 +1,12 @@
-"""Learn an IR code — controllers only, over MQTT.
+"""Learn an IR code — controllers only.
 
-Entry: controllers/{controllerId}/ir/learn/request, via device/handler.py,
-which proves the sending certificate belongs to the controller before this
-runs. There is no REST route: a user token can never learn.
+Entry: POST /api/v1/ir/codes/learn, AWS-signed with credentials the IoT
+credentials provider issued for the controller's certificate. API Gateway
+verifies the signature; ir_shared/controller_auth.py proves which controller's
+certificate it was. The app's Cognito token can never learn.
 
 Flow (mirrors the required learning order):
-  1 authenticate      device.py -> certificate bound to the topic's controller (LRN-04)
+  1 authenticate      signature -> certificate -> thing (controller_auth) (LRN-04)
   2 genuine controller registry (thing + active cert + policy) and
                       subscription ACTIVE/not expired              (LRN-01/02)
   3 rate limiting     middleware, per identity and route class
@@ -147,8 +148,5 @@ def _dispatch(request):
     return (data, code, "IR code accepted", status)
 
 
-# Retained only so the previously deployed learn Lambda keeps a valid handler
-# until it is removed. With the Cognito resolver every call is refused
-# (users have no learn permission); controllers use device/handler.py.
 handler = middleware.handle(_dispatch, permission="learn", route_class=ROUTE,
                             limit=10, burst=20)

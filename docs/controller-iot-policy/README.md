@@ -35,8 +35,9 @@ but it breaks device identity, which entitlement and OTA depend on.
 The Honeywell template's `digilux-honeywell-provisioning-policy` is also
 `Action "*"`, but has no targets today.
 
-The IR service does **not** depend on this fix: its rule passes `principal()` and
-the Lambda checks the certificate is attached to the thing in the topic.
+The IR service does **not** depend on this fix. Controllers call IR over HTTPS
+with credentials issued for their certificate, and IR maps that certificate to
+its thing before doing anything.
 
 ## Inventory (what controllers use)
 
@@ -52,7 +53,6 @@ provisioning validation Lambda's topic contract and the Jobs registry.
 | `iot/device/{thing}/health` | (in provisioning contract) |
 | `iot/device/{thing}/ota/register`, `/ota/status`, `/ota/handshake/request` | OTA Lambdas |
 | `controllers/{thing}/entitlement/request` | `digilux_entitlement_publisher` |
-| `controllers/{thing}/ir/{learn,codes}/request` | IR device Lambda (new) |
 | `$aws/things/{thing}/jobs/...` | AWS IoT Jobs (OTA jobs are in use) |
 
 **Cloud → device (subscribe / receive)**
@@ -64,7 +64,6 @@ provisioning validation Lambda's topic contract and the Jobs registry.
 | `iot/device/{thing}/ota/handshake/response` | `digilux_ota_artifact_key` |
 | `controllers/{thing}/entitlement/update` | `digilux_entitlement_publisher` |
 | `controllers/keys/update` (shared, retained) | `digilux_key_rotator` |
-| `controllers/{thing}/ir/{learn,codes}/response` | IR device Lambda (new) |
 | `$aws/things/{thing}/jobs/...` | AWS IoT Jobs |
 
 Not used by controllers: classic shadows (none found), the app topics
@@ -73,14 +72,15 @@ Not used by controllers: classic shadows (none found), the app topics
 
 ## Draft policy
 
-[`controller-policy.draft.json`](controller-policy.draft.json) — 1,895 characters
+[`controller-policy.draft.json`](controller-policy.draft.json) — 1,814 characters
 (limit 2,048). Every resource is scoped with `${iot:Connection.Thing.ThingName}`:
 
 | Statement | Grants |
 |---|---|
 | `ConnectAsSelfOnly` | connect only with client id = own thing name, and only if the certificate is attached to that thing |
-| `PublishOwnTopics` | own `iot/device/{thing}/*`, own entitlement request, own IR requests, own Jobs topics |
-| `SubscribeOwnTopics` / `ReceiveOwnTopics` | own `iot/device/{thing}/*`, own entitlement update, own IR responses, shared `controllers/keys/update`, own Jobs topics |
+| `PublishOwnTopics` | own `iot/device/{thing}/*`, own entitlement request, own Jobs topics |
+| `SubscribeOwnTopics` / `ReceiveOwnTopics` | own `iot/device/{thing}/*`, own entitlement update, shared `controllers/keys/update`, own Jobs topics |
+| `AssumeRoleAliases` | get HTTPS credentials via role aliases `digilux-ir-controller` (IR API) and `digilux-ota-device` (optional OTA key request) |
 
 The own-subtree wildcard `iot/device/{thing}/*` keeps every existing feature
 working on the device's *own* topics while removing all cross-device access —
@@ -125,5 +125,5 @@ blocking the OTA topics would remove the ability to ship a firmware fix. Dev has
 ## After the policy is fixed
 
 The topic-derived identity in the entitlement and OTA rules becomes trustworthy.
-Until then, those rules should also check `principal()` against the thing, as the
-IR rule does.
+Until then, those rules should also check `principal()` against the thing in
+the topic.

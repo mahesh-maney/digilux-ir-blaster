@@ -20,37 +20,40 @@ certificate-to-controller check always runs.
 
 ## Two kinds of caller
 
-| Caller | Transport | Harness route | Identity |
-|---|---|---|---|
-| App user (a person) | REST, read only | `GET /api/v1/ir/...` | `X-Local-Sub` (any value = signed in). No groups. |
-| Controller (device) | MQTT | `POST /local/mqtt/controllers/{id}/ir/{learn\|codes}/request` | the certificate of `X-Local-Certificate` (default: the controller in the path) |
+| Caller | Routes | Identity in the harness |
+|---|---|---|
+| App user (a person) | `GET /api/v1/ir/...` | `X-Local-Sub` (any value = signed in). No groups. |
+| Controller (device) | `POST /api/v1/ir/codes/learn`, `POST /api/v1/ir/codes/download` | `X-Local-Certificate: <controller>` = that controller's certificate signed the request |
 
-The MQTT route builds the event the IoT rule produces and runs the real device
-Lambda. The reply comes back as: HTTP status = reply `status`, body = reply
-envelope, headers `X-Mqtt-Topic`, `X-Mqtt-Request-Id`, `X-Mqtt-Bytes`.
-`202 {"published": false}` = dropped without a reply (sender not proven).
+For a controller route the harness builds the `requestContext.identity` API
+Gateway passes after verifying an AWS signature, and the real Lambda then proves
+the certificate is attached to a controller. Other values of
+`X-Local-Certificate` are used verbatim as the session name (a non-certificate
+signer → 401); `X-Local-Role` changes the role name (another IAM role → 401). A
+controller route with no `X-Local-Certificate` is unsigned, so the harness
+answers as API Gateway would: `403 Missing Authentication Token`.
 
 ## Walkthrough
 
 ```bash
 B=http://127.0.0.1:8000
-M=$B/local/mqtt/controllers/demo-controller/ir
+C=(-H 'Content-Type: application/json' -H 'X-Local-Certificate: demo-controller')
 
-# controller learns a code (request_id is also the idempotency key)
-curl -s -X POST "$M/learn/request" -d '{"request_id":"demo-0001",
+# controller learns a code (Idempotency-Key required)
+curl -s -X POST "$B/api/v1/ir/codes/learn" "${C[@]}" -H 'Idempotency-Key: learn-0001' -d '{
   "manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700",
   "button_id":"POWER_TOGGLE",
   "button_code":{"format":"DECODED","protocol":"SAMSUNG32",
                  "frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}'
 
-# same request again (MQTT redelivery) -> stored outcome, no second write
-# controller downloads the model, chunked; repeat with after_operation_id
-curl -s -X POST "$M/codes/request" -d '{"request_id":"dl-000001",
+# same key again (a retry) -> stored outcome, no second write
+# controller downloads the model
+curl -s -X POST "$B/api/v1/ir/codes/download" "${C[@]}" -d '{
   "manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700"}'
 
-# spoofing: topic says demo-controller, certificate is other-controller -> 202, dropped
-curl -s -X POST "$M/learn/request" -H 'X-Local-Certificate: other-controller' \
-  -d '{"request_id":"spoof-001","manufacturer":"Samsung"}'
+# a signer that is not a controller certificate -> 401
+curl -s -X POST "$B/api/v1/ir/codes/learn" -H 'Content-Type: application/json' \
+  -H 'X-Local-Certificate: someone' -H 'Idempotency-Key: learn-0002' -d '{}'
 
 # the app reads
 curl -s "$B/api/v1/ir/manufacturers"
@@ -59,8 +62,8 @@ curl -s "$B/api/v1/ir/codes?manufacturer=Samsung&device_type=TV&model_number=UA4
 
 ## Reading encrypted responses
 
-With `--encrypt`, every **controller** reply is a JWE envelope (app-user
-REST responses stay plain JSON — keys are per controller):
+With `--encrypt`, every **controller** response is a JWE envelope (app-user
+responses stay plain JSON — keys are per controller):
 
 ```json
 {"version":"1","format":"JWE_COMPACT","payload":"<5-segment token>"}
@@ -70,7 +73,7 @@ Pipe any response through the helper instead of writing the decrypt snippet
 each time:
 
 ```bash
-curl -s -X POST "$M/codes/request" -d '{"request_id":"dl-000002","manufacturer":"Samsung",
+curl -s -X POST "$B/api/v1/ir/codes/download" "${C[@]}" -d '{"manufacturer":"Samsung",
   "device_type":"TV","model_number":"UA43AU7700"}' | ./.venv/bin/python tools/decrypt.py
 ```
 
@@ -92,15 +95,16 @@ detection, catalog consistency, encryption round-trip, rate limiting, and the
 error envelopes — with DynamoDB enforcing real transaction and condition
 semantics.
 
-**Does not prove:** API Gateway routing and authorizer wiring, the IoT rule's
-SQL and Lambda trigger, IAM permissions, Lambda packaging, cold starts, VPC, or
-the Cognito token flow. Those only surface on a deploy.
+**Does not prove:** API Gateway routing and authorizer wiring, SigV4 signature
+verification, the IoT credentials provider and role alias, IAM permissions,
+Lambda packaging, cold starts, VPC, or the Cognito token flow. Those only
+surface on a deploy.
 
 **Shell gotcha (zsh):** variables are *not* word-split, so
 `H='-H A -H B'; curl $H ...` sends one malformed header. Put headers inline, or
 use an array: `H=(-H "A: b" -H "C: d"); curl "${H[@]}" ...`.
 
-**`request_id` (the idempotency key) must be 8-128 characters** of `A-Z a-z 0-9 . _ : -`.
+**`Idempotency-Key` must be 8-128 characters** of `A-Z a-z 0-9 . _ : -`.
 
 **Always restart after `--encrypt` changes:** handler modules read configuration
 at import time, so the flags only take effect on a fresh process.

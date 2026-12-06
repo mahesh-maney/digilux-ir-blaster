@@ -1,13 +1,13 @@
 {
   "info": {
-    "_postman_id": "a7852a1e-9143-4107-a74b-5465379164e4",
+    "_postman_id": "9c096527-5aa7-4385-a176-357c7d1a47d3",
     "name": "Digilux IR (local harness)",
-    "description": "Exercises the IR service against `tools/local_api.py`.\n\n```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\n**Two callers, as in production:**\n- *Controller* (folders 1-2): MQTT, simulated at `/local/mqtt/controllers/{id}/ir/{learn|codes}/request`. The harness runs the real device Lambda, including the certificate-to-controller check. Replies are JWE-encrypted with `--encrypt`; the collection decrypts them.\n- *App user* (folder 3): REST GETs with a signed-in user. No groups.\n\nRun the folders in order: the learn requests create the data the reads use.",
+    "description": "Exercises the IR service against `tools/local_api.py`.\n\n```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\n**Two callers, as in production:**\n- *Controller* (folders 1-2): `POST /codes/learn` and `/codes/download`. `X-Local-Certificate` names the controller whose certificate signed; the harness passes the identity API Gateway would, and the real Lambda proves the certificate maps to that controller. Replies are JWE-encrypted with `--encrypt`; the collection decrypts them.\n- *App user* (folder 3): GETs with a signed-in user. No groups.\n\nRun the folders in order: the learn requests create the data the reads use.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
     {
-      "name": "1. Controller: learn (MQTT)",
+      "name": "1. Controller: learn",
       "item": [
         {
           "name": "Learn a code  [new key]",
@@ -19,27 +19,37 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
-                "learn",
-                "request"
+                "codes",
+                "learn"
               ]
             },
-            "description": "Published to controllers/{id}/ir/learn/request. request_id is also the idempotency key; the pre-request script mints a fresh one.",
+            "description": "POST /api/v1/ir/codes/learn, signed by the controller. The pre-request script mints a fresh Idempotency-Key.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"{{idemKey}}\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -148,9 +158,6 @@
                   "    });",
                   "",
                   "t('accepted', () => pm.expect([201, 200]).to.include(pm.response.code));",
-                  "t('reply on the controller topic', () =>",
-                  "    pm.expect(pm.response.headers.get('X-Mqtt-Topic')).to.eql(",
-                  "        'controllers/' + pm.environment.get('controllerId') + '/ir/learn/response'));",
                   "t('action is reported', () =>",
                   "    pm.expect(pm.response.json().data.action).to.be.oneOf(['INSERTED', 'UPDATED']));"
                 ]
@@ -159,7 +166,7 @@
           ]
         },
         {
-          "name": "Replay same request_id  [idempotent]",
+          "name": "Replay same Idempotency-Key  [idempotent]",
           "request": {
             "method": "POST",
             "header": [
@@ -168,27 +175,37 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
-                "learn",
-                "request"
+                "codes",
+                "learn"
               ]
             },
-            "description": "MQTT QoS 1 can redeliver; the same request_id never writes twice.",
+            "description": "A retry after a timeout must never write twice.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"{{idemKey}}\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -309,27 +326,37 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
-                "learn",
-                "request"
+                "codes",
+                "learn"
               ]
             },
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"{{idemKey}}\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -445,7 +472,7 @@
           ]
         },
         {
-          "name": "request_id reuse, different payload  [expect 409]",
+          "name": "Key reuse, different payload  [expect 409]",
           "request": {
             "method": "POST",
             "header": [
@@ -454,27 +481,37 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
-                "learn",
-                "request"
+                "codes",
+                "learn"
               ]
             },
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"{{idemKey}}\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_ON\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_ON\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -594,27 +631,37 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
-                "learn",
-                "request"
+                "codes",
+                "learn"
               ]
             },
             "description": "TURBO is an AC button and cannot be learned for a TV.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"{{idemKey}}\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TURBO\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TURBO\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -738,27 +785,37 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
-                "learn",
-                "request"
+                "codes",
+                "learn"
               ]
             },
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"{{idemKey}}\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": \"E0E040BF\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": \"E0E040BF\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -873,7 +930,7 @@
           ]
         },
         {
-          "name": "Short request_id  [expect 400]",
+          "name": "Missing Idempotency-Key  [expect 400]",
           "request": {
             "method": "POST",
             "header": [
@@ -882,27 +939,31 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
-                "learn",
-                "request"
+                "codes",
+                "learn"
               ]
             },
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"short\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -993,134 +1054,7 @@
                   "        queue.forEach(([name, fn]) => pm.test(name, fn));",
                   "    });",
                   "",
-                  "t('request_id too short', () => pm.response.to.have.status(400));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Message is not JSON  [expect 400]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
-                "ir",
-                "learn",
-                "request"
-              ]
-            },
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "not json",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('non-JSON message refused', () => pm.response.to.have.status(400));"
+                  "t('key required', () => pm.response.to.have.status(400));"
                 ]
               }
             }
@@ -1129,10 +1063,10 @@
       ]
     },
     {
-      "name": "2. Controller: download (MQTT)",
+      "name": "2. Controller: download",
       "item": [
         {
-          "name": "Download a model  [first chunk]",
+          "name": "Download a model",
           "request": {
             "method": "POST",
             "header": [
@@ -1141,27 +1075,31 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/codes/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
                 "codes",
-                "request"
+                "download"
               ]
             },
-            "description": "Replies are chunked to fit MQTT's 128 KB limit. Repeat with after_operation_id = next_after_operation_id until complete is true.",
+            "description": "POST /api/v1/ir/codes/download, signed by the controller. Encrypted to the controller's key when encryption is on.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"pm-download-0001\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1254,21 +1192,14 @@
                   "",
                   "t('status is 200', () => pm.response.to.have.status(200));",
                   "t('codes returned', () => pm.expect(pm.response.json().data.codes).to.be.an('array'));",
-                  "t('chunk metadata present', () => {",
-                  "    const d = pm.response.json().data;",
-                  "    pm.expect(d.complete).to.be.a('boolean');",
-                  "    pm.expect(d.total_codes).to.be.a('number');",
-                  "    pm.environment.set('nextCursor', d.next_after_operation_id === null ? '' : d.next_after_operation_id);",
-                  "});",
-                  "t('fits one MQTT message', () =>",
-                  "    pm.expect(Number(pm.response.headers.get('X-Mqtt-Bytes'))).to.be.below(131072));"
+                  "t('counts reported', () => pm.expect(pm.response.json().data.total_codes).to.be.a('number'));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Download next chunk  [cursor]",
+          "name": "Download after a cursor",
           "request": {
             "method": "POST",
             "header": [
@@ -1277,27 +1208,31 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/codes/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
                 "codes",
-                "request"
+                "download"
               ]
             },
-            "description": "after_operation_id 0 returns from the first code onwards.",
+            "description": "after_operation_id returns only codes after it (resume a download).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"pm-download-0002\",\n  \"after_operation_id\": 0,\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"after_operation_id\": 0\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1388,7 +1323,7 @@
                   "        queue.forEach(([name, fn]) => pm.test(name, fn));",
                   "    });",
                   "",
-                  "t('cursor accepted', () => pm.expect([200, 404]).to.include(pm.response.code));"
+                  "t('cursor accepted', () => pm.response.to.have.status(200));"
                 ]
               }
             }
@@ -1404,27 +1339,31 @@
                 "value": "application/json",
                 "type": "text",
                 "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "{{controllerId}}",
+                "type": "text",
+                "disabled": false
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/codes/request",
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
+                "api",
+                "v1",
                 "ir",
                 "codes",
-                "request"
+                "download"
               ]
             },
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"request_id\": \"pm-download-0003\",\n  \"manufacturer\": \"Nobody\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"X1\"\n}",
+              "raw": "{\n  \"manufacturer\": \"Nobody\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"X1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2253,7 +2192,7 @@
                 }
               ]
             },
-            "description": "The app reads codes with GET. Bulk download is controller-only (MQTT)."
+            "description": "The app reads codes with GET. Bulk download is POST and controller-only."
           },
           "event": [
             {
@@ -2351,7 +2290,7 @@
       "name": "4. Security",
       "item": [
         {
-          "name": "Learn with another controller's certificate  [no reply]",
+          "name": "Signed with another IAM role  [expect 401]",
           "request": {
             "method": "POST",
             "header": [
@@ -2363,274 +2302,19 @@
               },
               {
                 "key": "X-Local-Certificate",
-                "value": "other-controller",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
-                "ir",
-                "learn",
-                "request"
-              ]
-            },
-            "description": "The topic names demo-controller but the certificate belongs to other-controller. The device Lambda audits and drops it.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"request_id\": \"pm-spoof-00001\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('dropped without a reply', () => pm.response.to.have.status(202));",
-                  "t('nothing was published', () => pm.expect(pm.response.json().published).to.eql(false));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Non-certificate sender  [no reply]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
+                "value": "{{controllerId}}",
                 "type": "text",
                 "disabled": false
               },
               {
-                "key": "X-Local-Certificate",
-                "value": "AIDAEXAMPLE:console",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/local/mqtt/controllers/{{controllerId}}/ir/learn/request",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "local",
-                "mqtt",
-                "controllers",
-                "{{controllerId}}",
-                "ir",
-                "learn",
-                "request"
-              ]
-            },
-            "description": "IAM users and the console MQTT client are not controllers.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"request_id\": \"pm-spoof-00002\",\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const env = pm.environment;",
-                  "const keyB64 = env.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                env.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('dropped without a reply', () => pm.response.to.have.status(202));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "REST learn route is gone  [expect 404]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
                 "type": "text",
                 "disabled": false
               },
               {
-                "key": "X-Local-Sub",
-                "value": "{{appUser}}",
+                "key": "X-Local-Role",
+                "value": "digilux-iot-device-role",
                 "type": "text",
                 "disabled": false
               }
@@ -2648,7 +2332,7 @@
                 "learn"
               ]
             },
-            "description": "Learning is MQTT-only; a user token can never learn.",
+            "description": "Only the IR controller role counts, whatever else may invoke the API.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
@@ -2660,6 +2344,23 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.environment.get(varName)) {",
+                  "    pm.environment.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.environment.get(varName));"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -2742,14 +2443,470 @@
                   "        queue.forEach(([name, fn]) => pm.test(name, fn));",
                   "    });",
                   "",
-                  "t('no REST learn', () => pm.response.to.have.status(404));"
+                  "t('refused', () => pm.response.to.have.status(401));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "REST bulk download is gone  [expect 404]",
+          "name": "Signer is not a certificate  [expect 401]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Certificate",
+                "value": "console-user",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.environment.get(varName)) {",
+                  "    pm.environment.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.environment.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('refused', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsigned request  [expect 403]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.environment.get(varName)) {",
+                  "    pm.environment.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.environment.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('API Gateway refuses', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App user tries to learn  [expect 403]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{appUser}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "A Cognito token is not an AWS signature; the route refuses it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.environment.get(varName)) {",
+                  "    pm.environment.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.environment.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const env = pm.environment;",
+                  "const keyB64 = env.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                env.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('API Gateway refuses', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App user tries bulk download  [expect 403]",
           "request": {
             "method": "POST",
             "header": [
@@ -2873,7 +3030,7 @@
                   "        queue.forEach(([name, fn]) => pm.test(name, fn));",
                   "    });",
                   "",
-                  "t('no REST bulk download', () => pm.response.to.have.status(404));"
+                  "t('API Gateway refuses', () => pm.response.to.have.status(403));"
                 ]
               }
             }
@@ -2882,7 +3039,7 @@
       ]
     },
     {
-      "name": "5. Errors and limits (REST)",
+      "name": "5. Errors and limits",
       "item": [
         {
           "name": "Missing required field  [expect 400]",

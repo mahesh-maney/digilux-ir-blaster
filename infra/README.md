@@ -13,8 +13,8 @@ Infrastructure for the Digilux IR code repository and controller-learn API, per
 | Stack | Contents |
 |---|---|
 | `digilux-ir-storage` | 5 DynamoDB tables: `-buttons`, `-codes`, `-conflicts` (stream on), `-audit`, `-ratelimit` |
-| `digilux-ir-lambda` | Lambdas, roles, log groups, SNS `-alerts` topic, stream consumer, **IoT rule `digilux_ir_device_request`** + `-device-rule-errors` queue |
-| `digilux-ir-api` | REST API `/api/v1/ir/...` for the **app** (read only), Cognito authorizer, dev stage |
+| `digilux-ir-lambda` | Lambdas, roles, log groups, SNS `-alerts` topic, stream consumer |
+| `digilux-ir-api` | REST API `/api/v1/ir/...`: app routes (Cognito) and controller routes (AWS signature), dev stage; **controller role `digilux-ir-controller-role`** + IoT **role alias `digilux-ir-controller`** |
 | `digilux-ir-alarms` | 9 alarms: API 5xx, Lambda errors, auth denials, throttling, limiter/audit failures, conflicts |
 
 ## Shared middleware (COM-01…COM-12)
@@ -117,22 +117,25 @@ firmware agreement in the design docs. Set `RESPONSE_ENCRYPTION=enforce` (plus
 
 | Caller | Transport | Proven by | Permissions |
 |---|---|---|---|
-| **App user** (a person, mobile app) | REST | Cognito ID token (platform pool) | read |
-| **Controller** (device) | MQTT | its X.509 certificate, bound to the thing in the topic | read + learn + bulk download |
+| **App user** (a person, mobile app) | HTTPS | Cognito ID token (platform pool) | read |
+| **Controller** (device) | HTTPS | AWS signature with credentials the IoT credentials provider issued for its X.509 certificate | read + learn + bulk download |
 
 IR uses **no Cognito groups**: any signed-in user may read, and a user token can
 never learn or bulk-download, whatever groups it carries. Controllers never use
-Cognito. `validators.identity` resolves a user; `validators.controller_identity`
-is built by `device/handler.py` only after the certificate check passes, and is
-handed to the middleware through `identity_fn`. Denials are audited as `SECURITY`.
+Cognito. Each route has exactly one authorizer, so the two never meet on one
+request. `validators.identity` resolves whichever API Gateway verified: Cognito
+claims become a user; a signature goes to `controller_auth.authenticate`, which
+accepts only the IR controller role in this account, with a session that is a
+certificate id attached to a thing (that thing is the controller id). Denials
+are audited as `SECURITY`.
 
 Response encryption (JWE) is per controller. App-user responses are plain JSON
 over TLS (`X-Encryption: unavailable`).
 
-## API surface (app, REST)
+## API surface
 
-All routes are `COGNITO_USER_POOLS` authenticated against the platform pool
-`ap-south-1_h1o8s7257` — the same pool `ds6nxf8ac5` uses. Read only.
+**App routes** — `COGNITO_USER_POOLS` against the platform pool
+`ap-south-1_h1o8s7257` (the same pool `ds6nxf8ac5` uses). Read only.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -142,34 +145,42 @@ All routes are `COGNITO_USER_POOLS` authenticated against the platform pool
 | GET | `/api/v1/ir/buttons?device_type=` | Button dictionary for a category |
 | GET | `/api/v1/ir/codes?manufacturer=&device_type=&model_number=[&button_id=]` | Retrieve codes / one code |
 
-## Controller surface (MQTT)
+**Controller routes** — `AWS_IAM`. Only `digilux-ir-controller-role` may invoke
+them, and that role may invoke nothing else.
 
-Controllers speak MQTT only (confirmed by firmware). Topics, per controller
-(`{id}` = the IoT thing name):
-
-| Request topic | Response topic | Purpose |
+| Method | Path | Purpose |
 |---|---|---|
-| `controllers/{id}/ir/learn/request` | `controllers/{id}/ir/learn/response` | Learn one code |
-| `controllers/{id}/ir/codes/request` | `controllers/{id}/ir/codes/response` | Download a model's codes, chunked |
+| POST | `/api/v1/ir/codes/learn` | Learn one code (`Idempotency-Key` header required) |
+| POST | `/api/v1/ir/codes/download` | Download a model's codes; optional `after_operation_id` |
 
-Request: `{"request_id": "<8-128 chars; also the idempotency key>", ...fields}`.
-Response: `{"request_id", "operation", "status": <HTTP-style>, "response": <same
-envelope as REST; JWE when enabled>}`.
+How a controller calls them (firmware guide: `../docs/controller-https-api.md`):
 
-The IoT rule `digilux_ir_device_request` forwards the payload base64-wrapped
-together with `topic(2)` and `principal()` — the id of the certificate that sent
-the message. `device/handler.py` processes the request only if that certificate
-is attached to the thing named in the topic. Anything else (another controller's
-certificate, an IAM user, the console test client) is audited and **dropped
-without a reply**. This holds even though the platform's device policy currently
-allows any certificate to publish to any topic.
+1. `GET https://<iot:CredentialProvider endpoint>/role-aliases/digilux-ir-controller/credentials`
+   over mutual TLS with its device certificate, header `x-amzn-iot-thingname`.
+   AWS IoT returns credentials for `digilux-ir-controller-role` (1 hour).
+2. Sign the request with them (SigV4, service `execute-api`, region `ap-south-1`).
 
-**Download chunking.** AWS IoT caps a message at 128 KB. Codes are returned in
-`operation_id` order, as many per reply as fit `mqttMaxResponseBytes` (120 000,
-measured after encryption). Each reply carries `complete` and
-`next_after_operation_id`; repeat with `after_operation_id` until `complete`.
+API Gateway verifies the signature and passes the signer to Lambda
+(`requestContext.identity.userArn` =
+`arn:aws:sts::<account>:assumed-role/digilux-ir-controller-role/<session>`).
+`controller_auth.py` requires the session to be a certificate id (64 hex) and
+looks up the thing(s) it is attached to; that thing is the controller id. A
+certificate on several things must name one with `X-Controller-Id`. Anything
+else is `401 AUTHENTICATION_FAILED`, audited.
 
-Rule delivery failures land in `digilux-ir-device-rule-errors` (alarmed).
+> **To confirm on the first real call:** AWS documents the certificate id as an
+> IAM policy variable (`credentials-iot:AwsCertificateId`) but not the session
+> name format. If the session is not the certificate id, every controller call
+> is refused (fail closed) — never let through.
+
+The device IoT policy must allow `iot:AssumeRoleWithCertificate` on the role
+alias. Today's `provisioning_template_policy` (`Action "*"`) already does; the
+draft scoped policy in `../docs/controller-iot-policy/` includes it.
+
+Responses to a controller are encrypted to its key (`CTRL-<thing>` in
+`digilux-ir-encryption`) when `responseEncryption` is on. If encryption fails the
+body is replaced by `SERVICE_UNAVAILABLE` but the HTTP status is kept (R3-04),
+so clients must check the body's `success` field.
 
 ### Learn outcomes
 
@@ -222,8 +233,8 @@ middleware are thin; the integrity rules live in shared modules:
 |---|---|---|---|
 | LRN-01 | Genuine controller | `registry.py` | Thing exists + ACTIVE cert + policy attached |
 | LRN-02 | Active/revoked | `registry.py` | `subscription status=ACTIVE` and not expired, consistent read, never cached |
-| LRN-03 | Learn permission | `validators.controller_identity` | Only a certificate-proven controller (MQTT) may learn |
-| LRN-04 | Missing identity | `device/handler.verify_sender` | Unproven sender is dropped and audited |
+| LRN-03 | Learn permission | `validators.controller_identity` | Only a certificate-proven controller may learn |
+| LRN-04 | Missing identity | `controller_auth.authenticate` | Unproven signer is refused (401) and audited |
 | LRN-05/06/07 | Durable idempotency | `idempotency.py` | Claim → mutate → complete; replay returns original outcome; key reuse with a different fingerprint = 409 |
 | LRN-08 | Duplicate conflicts | `repository.py` | Conflict id is a deterministic hash of key+code |
 | LRN-09 | Catalog consistency | `repository.py` | Code item is authoritative; markers are derived, repaired lazily, failures emit a metric |
@@ -238,10 +249,9 @@ middleware are thin; the integrity rules live in shared modules:
 
 ### Identity
 
-The controller id is the IoT thing name in the request topic, accepted only
-after the sending certificate is shown to be attached to that thing. It is never
-read from the message body: the rule base64-wraps the payload, so a body field
-cannot shadow `controller_id` or `principal`.
+The controller id is the IoT thing the signing certificate is attached to. It
+is never read from the request body; `X-Controller-Id` can only choose among the
+things that certificate is already attached to.
 
 ### Caveats that need a decision before production
 

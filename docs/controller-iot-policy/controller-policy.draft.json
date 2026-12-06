@@ -22,7 +22,6 @@
       "Resource": [
         "arn:aws:iot:ap-south-1:986906626244:topic/iot/device/${iot:Connection.Thing.ThingName}/*",
         "arn:aws:iot:ap-south-1:986906626244:topic/controllers/${iot:Connection.Thing.ThingName}/entitlement/request",
-        "arn:aws:iot:ap-south-1:986906626244:topic/controllers/${iot:Connection.Thing.ThingName}/ir/*/request",
         "arn:aws:iot:ap-south-1:986906626244:topic/$aws/things/${iot:Connection.Thing.ThingName}/jobs/*"
       ]
     },
@@ -33,7 +32,6 @@
       "Resource": [
         "arn:aws:iot:ap-south-1:986906626244:topicfilter/iot/device/${iot:Connection.Thing.ThingName}/*",
         "arn:aws:iot:ap-south-1:986906626244:topicfilter/controllers/${iot:Connection.Thing.ThingName}/entitlement/update",
-        "arn:aws:iot:ap-south-1:986906626244:topicfilter/controllers/${iot:Connection.Thing.ThingName}/ir/*/response",
         "arn:aws:iot:ap-south-1:986906626244:topicfilter/controllers/keys/update",
         "arn:aws:iot:ap-south-1:986906626244:topicfilter/$aws/things/${iot:Connection.Thing.ThingName}/jobs/*"
       ]
@@ -45,9 +43,17 @@
       "Resource": [
         "arn:aws:iot:ap-south-1:986906626244:topic/iot/device/${iot:Connection.Thing.ThingName}/*",
         "arn:aws:iot:ap-south-1:986906626244:topic/controllers/${iot:Connection.Thing.ThingName}/entitlement/update",
-        "arn:aws:iot:ap-south-1:986906626244:topic/controllers/${iot:Connection.Thing.ThingName}/ir/*/response",
         "arn:aws:iot:ap-south-1:986906626244:topic/controllers/keys/update",
         "arn:aws:iot:ap-south-1:986906626244:topic/$aws/things/${iot:Connection.Thing.ThingName}/jobs/*"
+      ]
+    },
+    {
+      "Sid": "AssumeRoleAliases",
+      "Effect": "Allow",
+      "Action": "iot:AssumeRoleWithCertificate",
+      "Resource": [
+        "arn:aws:iot:ap-south-1:986906626244:rolealias/digilux-ir-controller",
+        "arn:aws:iot:ap-south-1:986906626244:rolealias/digilux-ota-device"
       ]
     }
   ]

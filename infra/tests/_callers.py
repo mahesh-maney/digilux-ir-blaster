@@ -1,16 +1,18 @@
-"""Route a test event to the entry point production would use for that caller.
+"""Route a test event to the identity production would resolve for that caller.
 
 IR has two kinds of caller:
 
-  user        the mobile app, Cognito-authenticated, REST API, read only
-  controller  a device proven by its X.509 certificate, MQTT, read + learn
+  user        the mobile app, Cognito-authenticated, read only
+  controller  a device, AWS-signed with credentials issued for its X.509
+              certificate, read + learn
 
-Production resolves a controller in device/handler.py (certificate bound to the
-thing in the topic) and hands that identity to the middleware. Unit tests that
-exercise handler logic do not need the MQTT envelope, so they mark a controller
-caller by putting the marker below in the test event's groups claim. This
-helper then runs the module's `_dispatch` through the middleware with a
-controller identity — exactly the call device/handler.py makes.
+Production resolves a controller from the verified signature and the IoT
+registry (ir_shared/controller_auth.py; covered end to end, against moto, in
+test_controller_auth.py). Unit tests that exercise handler logic do not need
+that machinery, so they mark a controller caller by putting the marker below in
+the test event's groups claim. This helper then runs the module's `_dispatch`
+through the middleware with a controller identity, using the same permission
+and limits as the module's deployed handler.
 
 The marker is a test convention only: production code reads no Cognito groups,
 so a real token carrying this group is still just a user. That is asserted in
@@ -20,7 +22,7 @@ test_middleware.py.
 CONTROLLER_MARKER = "controller:learn"
 TEST_CERTIFICATE_ID = "0" * 64
 
-# module name -> (permission, route class, limit, burst), as in device/handler.py
+# module name -> (permission, route class, limit, burst), as each module's handler
 _CONTROLLER_ROUTES = {
     "learn.handler": ("learn", "learn", 10, 20),
     "codes.handler": ("read", "codes", 20, 40),

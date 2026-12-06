@@ -4,8 +4,9 @@
     ./.venv/bin/python tools/build_postman.py
 
 Writes two collections + environments under postman/:
-  digilux-ir-local  everything, against tools/local_api.py (REST + simulated MQTT)
-  digilux-ir-dev    the deployed REST API, as a signed-in app user (Cognito)
+  digilux-ir-local  everything, against tools/local_api.py (app + controller)
+  digilux-ir-dev    the deployed API: the app (Cognito) and a controller
+                    (AWS signature from certificate-issued credentials)
 Kept as a generator rather than hand-edited JSON so the collections stay
 consistent with the API surface. Edit this file, not the JSON.
 """
@@ -126,14 +127,25 @@ def test(name, script):
 
 
 # ── request builder ───────────────────────────────────────────────────────────
-# Local harness: an app user is X-Local-Sub; a controller request goes to the
-# simulated MQTT endpoint. Dev: an app user sends the Cognito ID token.
+# Local harness: an app user is X-Local-Sub; a controller is the certificate
+# named by X-Local-Certificate. Dev: an app user sends the Cognito ID token; a
+# controller signs with AWS Signature V4 (Postman's built-in "AWS Signature").
 LOCAL_USER = hdr(("X-Local-Sub", "{{appUser}}"))
+LOCAL_CONTROLLER = hdr(("X-Local-Certificate", "{{controllerId}}"))
 DEV_USER = hdr(("Authorization", "{{idToken}}"))
+AWS_SIGV4 = {"type": "awsv4", "awsv4": [
+    {"key": "accessKey", "value": "{{accessKeyId}}", "type": "string"},
+    {"key": "secretKey", "value": "{{secretAccessKey}}", "type": "string"},
+    {"key": "sessionToken", "value": "{{sessionToken}}", "type": "string"},
+    {"key": "region", "value": "{{region}}", "type": "string"},
+    {"key": "service", "value": "execute-api", "type": "string"},
+]}
+IDEM = [("Idempotency-Key", "{{idemKey}}")]
 
 
 def req(name, method, path, query=None, body=None, raw_body=None, auth=None,
-        extra_headers=None, pre=None, tests="", description="", decrypt=True):
+        extra_headers=None, pre=None, tests="", description="", decrypt=True,
+        pm_auth=None):
     qs = ""
     if query:
         # Do NOT urlencode: Postman variables ({{x}}) must survive verbatim in
@@ -154,6 +166,8 @@ def req(name, method, path, query=None, body=None, raw_body=None, auth=None,
             "request": {"method": method, "header": headers, "url": url,
                         "description": description},
             "event": []}
+    if pm_auth:
+        item["request"]["auth"] = pm_auth
     if body is not None or raw_body is not None:
         item["request"]["body"] = {
             "mode": "raw",
@@ -172,11 +186,15 @@ def req(name, method, path, query=None, body=None, raw_body=None, auth=None,
     return item
 
 
-def mqtt(name, operation, body=None, raw_body=None, **kwargs):
-    """A controller request through the harness's simulated IoT rule."""
-    return req(name, "POST",
-               f"/local/mqtt/controllers/{{{{controllerId}}}}/ir/{operation}/request",
-               body=body, raw_body=raw_body, **kwargs)
+def learn_req(name, body=None, raw_body=None, auth=LOCAL_CONTROLLER, pre=PRE_LEARN,
+              headers=IDEM, **kwargs):
+    """POST /codes/learn as a controller (Idempotency-Key minted per request)."""
+    return req(name, "POST", "/api/v1/ir/codes/learn", body=body, raw_body=raw_body,
+               auth=auth, pre=pre, extra_headers=headers, **kwargs)
+
+
+def download_req(name, body, auth=LOCAL_CONTROLLER, **kwargs):
+    return req(name, "POST", "/api/v1/ir/codes/download", body=body, auth=auth, **kwargs)
 
 
 MODEL = {"manufacturer": "{{manufacturer}}", "device_type": "{{deviceType}}",
@@ -233,7 +251,7 @@ pm.test('paged response', () => pm.expect(pm.response.json().data.buttons).to.be
             tests="""\
 pm.test('200, or 404 when nothing has been learned yet', () =>
     pm.expect([200, 404]).to.include(pm.response.code));
-""", description="The app reads codes with GET. Bulk download is controller-only (MQTT)."),
+""", description="The app reads codes with GET. Bulk download is POST and controller-only."),
     ]}
 
 
@@ -254,101 +272,84 @@ def rest_errors_folder(auth, decrypt):
     ]
 
 
-# ── local collection ──────────────────────────────────────────────────────────
-local_items = [
-    {"name": "1. Controller: learn (MQTT)", "item": [
-        mqtt("Learn a code  [new key]", "learn",
-             body=dict({"request_id": "{{idemKey}}"}, **LEARN), pre=PRE_LEARN, tests="""\
+# ── controller folders (shared by local and dev) ──────────────────────────────
+LEARN_OK = """\
 pm.test('accepted', () => pm.expect([201, 200]).to.include(pm.response.code));
-pm.test('reply on the controller topic', () =>
-    pm.expect(pm.response.headers.get('X-Mqtt-Topic')).to.eql(
-        'controllers/' + pm.environment.get('controllerId') + '/ir/learn/response'));
 pm.test('action is reported', () =>
     pm.expect(pm.response.json().data.action).to.be.oneOf(['INSERTED', 'UPDATED']));
-""", description="Published to controllers/{id}/ir/learn/request. request_id is also "
-                 "the idempotency key; the pre-request script mints a fresh one."),
-        mqtt("Replay same request_id  [idempotent]", "learn",
-             body=dict({"request_id": "{{idemKey}}"}, **LEARN), pre=REPLAY_PRE, tests="""\
+"""
+
+
+def controller_folders(auth, pm_auth=None):
+    kw = dict(auth=auth, pm_auth=pm_auth)
+    learn = {"name": "1. Controller: learn", "item": [
+        learn_req("Learn a code  [new key]", body=LEARN, tests=LEARN_OK, **kw,
+                  description="POST /api/v1/ir/codes/learn, signed by the controller. "
+                              "The pre-request script mints a fresh Idempotency-Key."),
+        learn_req("Replay same Idempotency-Key  [idempotent]", body=LEARN, pre=REPLAY_PRE,
+                  tests="""\
 pm.test('replay returns the stored outcome', () =>
     pm.expect([200, 201]).to.include(pm.response.code));
 pm.test('message mentions replay', () =>
     pm.expect(pm.response.json().message.toLowerCase()).to.include('replay'));
-""", description="MQTT QoS 1 can redeliver; the same request_id never writes twice."),
-        mqtt("Conflict  [different code, expect 409]", "learn",
-             body=dict({"request_id": "{{idemKey}}"}, **CONFLICT), pre=PRE_LEARN, tests="""\
+""", description="A retry after a timeout must never write twice.", **kw),
+        learn_req("Conflict  [different code, expect 409]", body=CONFLICT, tests="""\
 pm.test('rejected with 409', () => pm.response.to.have.status(409));
 pm.test('RED severity', () => pm.expect(pm.response.json().error.details.severity).to.eql('RED'));
-"""),
-        mqtt("request_id reuse, different payload  [expect 409]", "learn",
-             body=dict({"request_id": "{{idemKey}}"}, **dict(LEARN, button_id="POWER_ON")),
-             pre=REPLAY_PRE, tests="""\
+""", **kw),
+        learn_req("Key reuse, different payload  [expect 409]",
+                  body=dict(LEARN, button_id="POWER_ON"), pre=REPLAY_PRE, tests="""\
 pm.test('reuse refused', () => pm.response.to.have.status(409));
 pm.test('idempotency conflict code', () =>
     pm.expect(pm.response.json().error.error_code).to.eql('IDEMPOTENCY_KEY_CONFLICT'));
-"""),
-        mqtt("Invalid button for device  [expect 422]", "learn",
-             body=dict({"request_id": "{{idemKey}}"}, **dict(LEARN, button_id="TURBO")),
-             pre=PRE_LEARN,
-             tests="pm.test('inapplicable button refused', () => pm.response.to.have.status(422));",
-             description="TURBO is an AC button and cannot be learned for a TV."),
-        mqtt("Opaque code string  [expect 422]", "learn",
-             body=dict({"request_id": "{{idemKey}}"}, **dict(LEARN, button_code="E0E040BF")),
-             pre=PRE_LEARN,
-             tests="pm.test('opaque string refused', () => pm.response.to.have.status(422));"),
-        mqtt("Short request_id  [expect 400]", "learn",
-             body=dict({"request_id": "short"}, **LEARN),
-             tests="pm.test('request_id too short', () => pm.response.to.have.status(400));"),
-        mqtt("Message is not JSON  [expect 400]", "learn", raw_body="not json",
-             tests="pm.test('non-JSON message refused', () => pm.response.to.have.status(400));"),
-    ]},
-    {"name": "2. Controller: download (MQTT)", "item": [
-        mqtt("Download a model  [first chunk]", "codes",
-             body=dict({"request_id": "pm-download-0001"}, **MODEL), tests="""\
+""", **kw),
+        learn_req("Invalid button for device  [expect 422]", body=dict(LEARN, button_id="TURBO"),
+                  tests="pm.test('inapplicable button refused', () => pm.response.to.have.status(422));",
+                  description="TURBO is an AC button and cannot be learned for a TV.", **kw),
+        learn_req("Opaque code string  [expect 422]", body=dict(LEARN, button_code="E0E040BF"),
+                  tests="pm.test('opaque string refused', () => pm.response.to.have.status(422));",
+                  **kw),
+        learn_req("Missing Idempotency-Key  [expect 400]", body=LEARN, pre=None, headers=None,
+                  tests="pm.test('key required', () => pm.response.to.have.status(400));", **kw),
+    ]}
+    download = {"name": "2. Controller: download", "item": [
+        download_req("Download a model", MODEL, tests="""\
 pm.test('status is 200', () => pm.response.to.have.status(200));
 pm.test('codes returned', () => pm.expect(pm.response.json().data.codes).to.be.an('array'));
-pm.test('chunk metadata present', () => {
-    const d = pm.response.json().data;
-    pm.expect(d.complete).to.be.a('boolean');
-    pm.expect(d.total_codes).to.be.a('number');
-    pm.environment.set('nextCursor', d.next_after_operation_id === null ? '' : d.next_after_operation_id);
-});
-pm.test('fits one MQTT message', () =>
-    pm.expect(Number(pm.response.headers.get('X-Mqtt-Bytes'))).to.be.below(131072));
-""", description="Replies are chunked to fit MQTT's 128 KB limit. Repeat with "
-                 "after_operation_id = next_after_operation_id until complete is true."),
-        mqtt("Download next chunk  [cursor]", "codes",
-             body=dict({"request_id": "pm-download-0002", "after_operation_id": 0}, **MODEL),
-             tests="""\
-pm.test('cursor accepted', () => pm.expect([200, 404]).to.include(pm.response.code));
-""", description="after_operation_id 0 returns from the first code onwards."),
-        mqtt("Unknown model  [expect 404]", "codes",
-             body={"request_id": "pm-download-0003", "manufacturer": "Nobody",
-                   "device_type": "TV", "model_number": "X1"},
-             tests="pm.test('not found', () => pm.response.to.have.status(404));"),
-    ]},
+pm.test('counts reported', () => pm.expect(pm.response.json().data.total_codes).to.be.a('number'));
+""", description="POST /api/v1/ir/codes/download, signed by the controller. "
+                 "Encrypted to the controller's key when encryption is on.", **kw),
+        download_req("Download after a cursor", dict(MODEL, after_operation_id=0), tests="""\
+pm.test('cursor accepted', () => pm.response.to.have.status(200));
+""", description="after_operation_id returns only codes after it (resume a download).", **kw),
+        download_req("Unknown model  [expect 404]",
+                     {"manufacturer": "Nobody", "device_type": "TV", "model_number": "X1"},
+                     tests="pm.test('not found', () => pm.response.to.have.status(404));", **kw),
+    ]}
+    return [learn, download]
+
+
+# ── local collection ──────────────────────────────────────────────────────────
+local_items = [
+    *controller_folders(LOCAL_CONTROLLER),
     catalog_folder(LOCAL_USER, True),
     {"name": "4. Security", "item": [
-        mqtt("Learn with another controller's certificate  [no reply]", "learn",
-             body=dict({"request_id": "pm-spoof-00001"}, **LEARN),
-             extra_headers=[("X-Local-Certificate", "other-controller")], tests="""\
-pm.test('dropped without a reply', () => pm.response.to.have.status(202));
-pm.test('nothing was published', () => pm.expect(pm.response.json().published).to.eql(false));
-""", description="The topic names demo-controller but the certificate belongs to "
-                 "other-controller. The device Lambda audits and drops it."),
-        mqtt("Non-certificate sender  [no reply]", "learn",
-             body=dict({"request_id": "pm-spoof-00002"}, **LEARN),
-             extra_headers=[("X-Local-Certificate", "AIDAEXAMPLE:console")], tests="""\
-pm.test('dropped without a reply', () => pm.response.to.have.status(202));
-""", description="IAM users and the console MQTT client are not controllers."),
-        req("REST learn route is gone  [expect 404]", "POST", "/api/v1/ir/codes/learn",
-            auth=LOCAL_USER, body=LEARN,
-            tests="pm.test('no REST learn', () => pm.response.to.have.status(404));",
-            description="Learning is MQTT-only; a user token can never learn."),
-        req("REST bulk download is gone  [expect 404]", "POST", "/api/v1/ir/codes/download",
-            auth=LOCAL_USER, body=MODEL,
-            tests="pm.test('no REST bulk download', () => pm.response.to.have.status(404));"),
+        learn_req("Signed with another IAM role  [expect 401]", body=LEARN,
+                  headers=IDEM + [("X-Local-Role", "digilux-iot-device-role")], tests="""\
+pm.test('refused', () => pm.response.to.have.status(401));
+""", description="Only the IR controller role counts, whatever else may invoke the API."),
+        learn_req("Signer is not a certificate  [expect 401]", body=LEARN,
+                  auth=hdr(("X-Local-Certificate", "console-user")),
+                  tests="pm.test('refused', () => pm.response.to.have.status(401));"),
+        learn_req("Unsigned request  [expect 403]", body=LEARN, auth=[],
+                  tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"),
+        learn_req("App user tries to learn  [expect 403]", body=LEARN, auth=LOCAL_USER,
+                  tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));",
+                  description="A Cognito token is not an AWS signature; the route refuses it."),
+        download_req("App user tries bulk download  [expect 403]", MODEL, auth=LOCAL_USER,
+                     tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"),
     ]},
-    {"name": "5. Errors and limits (REST)", "item": rest_errors_folder(LOCAL_USER, True)},
+    {"name": "5. Errors and limits", "item": rest_errors_folder(LOCAL_USER, True)},
 ]
 
 local_collection = {
@@ -359,11 +360,12 @@ local_collection = {
             "Exercises the IR service against `tools/local_api.py`.\n\n"
             "```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\n"
             "**Two callers, as in production:**\n"
-            "- *Controller* (folders 1-2): MQTT, simulated at "
-            "`/local/mqtt/controllers/{id}/ir/{learn|codes}/request`. The harness runs "
-            "the real device Lambda, including the certificate-to-controller check. "
-            "Replies are JWE-encrypted with `--encrypt`; the collection decrypts them.\n"
-            "- *App user* (folder 3): REST GETs with a signed-in user. No groups.\n\n"
+            "- *Controller* (folders 1-2): `POST /codes/learn` and `/codes/download`. "
+            "`X-Local-Certificate` names the controller whose certificate signed; the "
+            "harness passes the identity API Gateway would, and the real Lambda proves "
+            "the certificate maps to that controller. Replies are JWE-encrypted with "
+            "`--encrypt`; the collection decrypts them.\n"
+            "- *App user* (folder 3): GETs with a signed-in user. No groups.\n\n"
             "Run the folders in order: the learn requests create the data the reads use."
         ),
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
@@ -382,7 +384,6 @@ local_env = {
         {"key": "encryptionKeyB64", "value": "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
          "type": "secret", "enabled": True},
         {"key": "nextToken", "value": "", "type": "default", "enabled": True},
-        {"key": "nextCursor", "value": "", "type": "default", "enabled": True},
         {"key": "lastDecrypted", "value": "", "type": "default", "enabled": True},
     ],
     "_postman_variable_scope": "environment",
@@ -417,17 +418,54 @@ sign_in = {
     "event": [{"listen": "test", "script": {"type": "text/javascript",
                                             "exec": SIGN_IN_TESTS.strip().splitlines()}}],
 }
+CREDENTIALS_TESTS = """\
+pm.test('credentials issued for the certificate', () => pm.response.to.have.status(200));
+pm.test('stored for signing', () => {
+    const c = pm.response.json().credentials;
+    pm.expect(c && c.accessKeyId).to.be.a('string');
+    pm.environment.set('accessKeyId', c.accessKeyId);
+    pm.environment.set('secretAccessKey', c.secretAccessKey);
+    pm.environment.set('sessionToken', c.sessionToken);
+    pm.environment.set('credentialsExpire', c.expiration);
+});
+"""
+get_credentials = {
+    "name": "Get controller credentials (certificate)",
+    "request": {
+        "method": "GET",
+        "header": hdr(("x-amzn-iot-thingname", "{{controllerId}}")),
+        "url": {"raw": "https://{{credentialsEndpoint}}/role-aliases/{{roleAlias}}/credentials",
+                "protocol": "https", "host": ["{{credentialsEndpoint}}"],
+                "path": ["role-aliases", "{{roleAlias}}", "credentials"]},
+        "description": (
+            "Mutual TLS: Postman must present the controller's certificate. In Postman "
+            "Settings -> Certificates, add a client certificate for host "
+            "`c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` (CRT = device.crt, "
+            "KEY = device.key). Stores short-lived AWS credentials (1 hour) used by the "
+            "controller requests' AWS Signature auth."),
+    },
+    "event": [{"listen": "test", "script": {"type": "text/javascript",
+                                            "exec": CREDENTIALS_TESTS.strip().splitlines()}}],
+}
+dev_controller = controller_folders([], pm_auth=AWS_SIGV4)
+dev_controller[0]["name"] = "3. Controller: learn (needs a controller certificate)"
+dev_controller[1]["name"] = "4. Controller: download"
 dev_items = [
-    {"name": "0. Sign in", "item": [sign_in]},
+    {"name": "0. Sign in (app)", "item": [sign_in]},
+    {"name": "1. Controller credentials", "item": [get_credentials]},
     catalog_folder(DEV_USER, False),
-    {"name": "2. Security and errors", "item": [
+    *dev_controller,
+    {"name": "5. Security and errors", "item": [
         req("No token  [expect 401]", "GET", "/api/v1/ir/manufacturers", decrypt=False,
             tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(401));"),
-        req("REST learn route is gone  [expect 403/404]", "POST", "/api/v1/ir/codes/learn",
-            auth=DEV_USER, body=LEARN, decrypt=False,
-            tests="pm.test('no REST learn', () => pm.expect([403, 404]).to.include(pm.response.code));",
-            description="API Gateway answers 403 'Missing Authentication Token' for an "
-                        "undefined route."),
+        learn_req("App token on the learn route  [expect 403]", body=LEARN, auth=DEV_USER,
+                  decrypt=False,
+                  tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));",
+                  description="Learn needs an AWS signature; a Cognito token is refused "
+                              "by API Gateway before any code runs."),
+        download_req("App token on bulk download  [expect 403]", MODEL, auth=DEV_USER,
+                     decrypt=False,
+                     tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"),
         *rest_errors_folder(DEV_USER, False),
     ]},
 ]
@@ -436,12 +474,17 @@ dev_collection = {
         "_postman_id": uid(),
         "name": "Digilux IR (dev, deployed REST API)",
         "description": (
-            "Tests the deployed IR REST API in the dev account as a signed-in app user.\n\n"
-            "1. Fill `username` / `password` in the environment (any existing user of the "
-            "platform pool).\n2. Run **0. Sign in** — it stores the ID token.\n"
-            "3. Run the rest.\n\nThe repository starts empty: lists return [] and codes "
-            "return 404 until a controller has learned something over MQTT. Controller "
-            "operations (learn, bulk download) are MQTT-only and are not in this collection."
+            "Tests the deployed IR API in the dev account.\n\n"
+            "**App** (folders 0, 2): fill `username` / `password` (any existing user of "
+            "the platform pool), run *0. Sign in*, then the reads.\n\n"
+            "**Controller** (folders 1, 3, 4): needs a registered controller's "
+            "certificate. Add it in Postman Settings -> Certificates for the credentials "
+            "host, set `controllerId` to its thing name, run *1. Controller "
+            "credentials*, then learn/download (signed with Postman's AWS Signature "
+            "auth). Responses are encrypted to the controller's key; set "
+            "`encryptionKeyB64` to decrypt them.\n\n"
+            "The repository starts empty: lists return [] and codes return 404 until a "
+            "controller has learned something."
         ),
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
     },
@@ -461,6 +504,17 @@ dev_env = {
         {"key": "deviceType", "value": "TV", "type": "default", "enabled": True},
         {"key": "modelNumber", "value": "UA43AU7700", "type": "default", "enabled": True},
         {"key": "nextToken", "value": "", "type": "default", "enabled": True},
+        {"key": "credentialsEndpoint",
+         "value": "c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com",
+         "type": "default", "enabled": True},
+        {"key": "roleAlias", "value": "digilux-ir-controller", "type": "default", "enabled": True},
+        {"key": "controllerId", "value": "", "type": "default", "enabled": True},
+        {"key": "accessKeyId", "value": "", "type": "secret", "enabled": True},
+        {"key": "secretAccessKey", "value": "", "type": "secret", "enabled": True},
+        {"key": "sessionToken", "value": "", "type": "secret", "enabled": True},
+        {"key": "credentialsExpire", "value": "", "type": "default", "enabled": True},
+        {"key": "encryptionKeyB64", "value": "", "type": "secret", "enabled": True},
+        {"key": "lastDecrypted", "value": "", "type": "default", "enabled": True},
     ],
     "_postman_variable_scope": "environment",
 }

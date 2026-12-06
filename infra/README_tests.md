@@ -13,14 +13,14 @@
 | `test_shared_branches.py` | 49 | Logging levels/redaction, response sizing, validation edges |
 | `test_failure_paths.py` | 35 | Dependency outages: Secrets, IoT, DynamoDB, transaction errors |
 | `test_notifier_failures.py` | 17 | SNS retry classes, dedup store outage, lease reclaim, digest failure |
-| `test_device.py` | 46 | Controller MQTT entry: certificate-to-thing binding (spoofed/IAM/unknown senders dropped, no reply), registry refusals, learn insert/replay/conflict, forged payload identity ignored, chunked download plain **and encrypted** (each chunk decrypted), 413 guard |
+| `test_controller_auth.py` | 47 | Controller HTTPS routes end to end (moto IoT): only the IR role / this account / a certificate session attached to a thing is a controller (other role, account, IAM user, non-certificate, unknown or orphan certificate → 401), `X-Controller-Id` disambiguation, app token can't learn or bulk-download, learn insert/replay/conflict/attribution, forged body identity ignored, registry refusals, download plain **and encrypted** (decrypted), cursor, no-key controller gets no plaintext |
 | `test_bootstrap.py` | 32 | Dictionary custom resource: provider response contract (return/raise, never `ResponseURL`), downgrade/rebind refusal, deactivation, delete |
 
-**Total: 407 checks across 13 suites.** Line coverage **93%** (`coverage run` across all suites).
+**Total: 408 checks across 13 suites.** Line coverage **93%** (`coverage run` across all suites).
 
-Everything runs against **moto** for DynamoDB/SNS/IoT (including the IoT data plane for MQTT replies).
+Everything runs against **moto** for DynamoDB/SNS/IoT/Secrets Manager.
 
-`tests/_callers.py` routes a test event to the entry point production would use: events marked as a controller run through the middleware with a certificate-verified controller identity (as `device/handler.py` does); all others go through the REST handler as a signed-in user. Stub-based tests are
+`tests/_callers.py` routes a test event to the entry point production would use: events marked as a controller run through the middleware with a certificate-verified controller identity (production derives it from the AWS signature, covered in `test_controller_auth.py`); all others go through the handler as a signed-in user. Stub-based tests are
 deliberately avoided where a real service rejects invalid parameters — that is
 how the standard-topic FIFO failure and the key-material leak were found.
 

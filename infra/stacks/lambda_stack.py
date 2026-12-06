@@ -6,9 +6,8 @@ Asset layout — one shared root so `import ir_shared` resolves for every handle
       ir_shared/            config, errors, applog, metrics, audit, validators,
                             ratelimit, crypto, middleware, repository
       catalog/handler.py    GET  /manufacturers /device-types /models /buttons
-      codes/handler.py      POST /codes/download, GET /codes
-      learn/handler.py      learn logic (reached over MQTT via device/)
-      device/handler.py     MQTT entry for controllers: learn + bulk download
+      codes/handler.py      GET /codes (app), POST /codes/download (controller)
+      learn/handler.py      POST /codes/learn (controller)
       bootstrap_dictionary/handler.py   one-shot dictionary seed (custom resource)
       conflict_notifier/handler.py      Streams -> SNS RED ALERT
 
@@ -24,7 +23,6 @@ from aws_cdk import (
     aws_dynamodb as dynamodb,
     aws_ec2 as ec2,
     aws_iam as iam,
-    aws_iot as iot,
     aws_kms as kms,
     aws_lambda as lambda_,
     aws_lambda_event_sources as event_sources,
@@ -164,6 +162,10 @@ class LambdaStack(Stack):
             "CONTROLLER_THING_TYPES": ",".join(
                 config.get("controllerThingTypes", ["digilux-network-controller"])),
             "CERT_CACHE_SECONDS": str(config.get("certCacheSeconds", 30)),
+            # Controllers sign requests with credentials for this role (issued
+            # by the IoT credentials provider); any other signer is refused.
+            "CONTROLLER_ROLE_NAME": config["controllerRoleName"],
+            "AWS_ACCOUNT_ID": self.account,
             "IDEMPOTENCY_TTL_SECONDS": str(config.get("idempotencyTtlSeconds", 86400)),
             "API_VERSION": "1.0",
             "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
@@ -256,7 +258,7 @@ class LambdaStack(Stack):
             # is deliberately no global default in config.
             rate_limit_enabled = overrides.get(
                 "rateLimitEnabled",
-                name.lower() in ("learn", "catalog", "codes", "device"),
+                name.lower() in ("learn", "catalog", "codes"),
             )
             fn_env = {**common_env,
                       "RATE_LIMIT_ENABLED": str(rate_limit_enabled).lower(),
@@ -320,7 +322,13 @@ class LambdaStack(Stack):
 
         self.catalog_fn = make_fn("Catalog", "catalog.handler.handler",
                                   read_role("Catalog"))
-        self.codes_fn = make_fn("Codes", "codes.handler.handler", read_role("Codes"))
+        codes_role = read_role("Codes")
+        # POST /codes/download maps the signing certificate to its controller.
+        codes_role.add_to_policy(iam.PolicyStatement(
+            actions=["iot:ListPrincipalThings"],
+            resources=["*"],  # does not support resource-level scoping
+        ))
+        self.codes_fn = make_fn("Codes", "codes.handler.handler", codes_role)
 
         # ── write role: codes/conflicts write, audit, rate-limit, buttons read
         write_role = iam.Role(self, "IrWriteRole",
@@ -341,15 +349,6 @@ class LambdaStack(Stack):
         grant_kms(write_role)
         self.learn_fn = make_fn("Learn", "learn.handler.handler", write_role,
                                 timeout=10)
-        # DEPRECATED (MQTT migration, phase 1 of 2). Learning moved to the
-        # device function below and the REST learn route is gone. This
-        # function is kept for exactly one deploy so the API and alarms stacks
-        # can drop their imports of it; CloudFormation refuses to delete an
-        # export that another stack still imports. The pinned exports below
-        # keep the current values alive during that deploy.
-        # Phase 2: delete this function and both export_value calls.
-        self.export_value(self.learn_fn.function_arn)
-        self.export_value(self.learn_fn.version.lambda_.function_name)
 
         # Controller verification needs live reads from IoT Core and the
         # subscription table; both are read-only and scoped as tightly as the
@@ -363,69 +362,11 @@ class LambdaStack(Stack):
             resources=["*"],  # IoT read APIs do not support resource scoping
         ))
 
-        # ── controller entry over MQTT (learn + bulk download) ─────────────
-        # Controllers authenticate with their X.509 certificate and speak MQTT
-        # only. The rule forwards the payload base64-wrapped plus the topic's
-        # controller id and principal() — the id of the certificate that sent
-        # the message — which the handler checks against the thing registry.
+        # The learn path maps the signing certificate to its controller.
         write_role.add_to_policy(iam.PolicyStatement(
-            actions=["iot:ListPrincipalThings", "iot:DescribeEndpoint"],
-            resources=["*"],  # neither action supports resource-level scoping
+            actions=["iot:ListPrincipalThings"],
+            resources=["*"],  # does not support resource-level scoping
         ))
-        write_role.add_to_policy(iam.PolicyStatement(
-            actions=["iot:Publish"],
-            resources=[f"arn:aws:iot:{self.region}:{self.account}:topic/controllers/*/ir/*/response"],
-        ))
-        device_env = {
-            "AWS_ACCOUNT_ID": self.account,
-            "MQTT_MAX_RESPONSE_BYTES": str(config.get("mqttMaxResponseBytes", 120000)),
-        }
-        if config.get("iotDataEndpoint"):
-            device_env["IOT_DATA_ENDPOINT"] = config["iotDataEndpoint"]
-        self.device_fn = make_fn("Device", "device.handler.handler", write_role,
-                                 env=device_env)
-
-        rule_errors = sqs.Queue(
-            self, "DeviceRuleErrors",
-            queue_name=f"{prefix}-device-rule-errors",
-            retention_period=Duration.days(14),
-            encryption=sqs.QueueEncryption.SQS_MANAGED,
-            enforce_ssl=True,
-        )
-        rule_error_role = iam.Role(self, "DeviceRuleErrorRole",
-                                   assumed_by=iam.ServicePrincipal("iot.amazonaws.com"))
-        rule_errors.grant_send_messages(rule_error_role)
-
-        rule_name = prefix.replace("-", "_") + "_device_request"
-        self.device_rule = iot.CfnTopicRule(
-            self, "DeviceRequestRule",
-            rule_name=rule_name,
-            topic_rule_payload=iot.CfnTopicRule.TopicRulePayloadProperty(
-                sql=("SELECT encode(*, 'base64') AS payload_b64, "
-                     "topic(2) AS controller_id, topic(4) AS operation, "
-                     "principal() AS principal, clientid() AS client_id, "
-                     "timestamp() AS received_at "
-                     "FROM 'controllers/+/ir/+/request'"),
-                aws_iot_sql_version="2016-03-23",
-                rule_disabled=False,
-                description="IR controller requests (learn, codes) -> digilux-ir-device",
-                actions=[iot.CfnTopicRule.ActionProperty(
-                    lambda_=iot.CfnTopicRule.LambdaActionProperty(
-                        function_arn=self.device_fn.function_arn))],
-                error_action=iot.CfnTopicRule.ActionProperty(
-                    sqs=iot.CfnTopicRule.SqsActionProperty(
-                        queue_url=rule_errors.queue_url,
-                        role_arn=rule_error_role.role_arn,
-                        use_base64=False)),
-            ),
-        )
-        self.device_fn.add_permission(
-            "AllowIotRuleInvoke",
-            principal=iam.ServicePrincipal("iot.amazonaws.com"),
-            source_arn=self.device_rule.attr_arn,
-            source_account=self.account,
-        )
-        self.device_rule_errors = rule_errors
 
         # ── dictionary bootstrap (custom resource) ─────────────────────────
         bootstrap_role = iam.Role(self, "BootstrapRole",

@@ -25,8 +25,7 @@ class AlarmsStack(Stack):
         *,
         config: dict,
         rest_api: apigw.RestApi,
-        device_fn: lambda_.Function,
-        device_rule_errors=None,
+        learn_fn: lambda_.Function,
         codes_fn: lambda_.Function,
         catalog_fn: lambda_.Function,
         conflict_notifier_fn: lambda_.Function,
@@ -61,7 +60,7 @@ class AlarmsStack(Stack):
               rest_api.metric_server_error(period=Duration.minutes(5), statistic="Sum"),
               description="IR API returning 5xx responses")
 
-        for label, fn in (("Device", device_fn), ("Codes", codes_fn),
+        for label, fn in (("Learn", learn_fn), ("Codes", codes_fn),
                           ("Catalog", catalog_fn), ("ConflictNotifier", conflict_notifier_fn)):
             alarm(f"{label}ErrorsAlarm", f"{label.lower()}-errors",
                   fn.metric_errors(period=Duration.minutes(5), statistic="Sum"),
@@ -94,7 +93,7 @@ class AlarmsStack(Stack):
         # stream iterator age that reveals a stalled consumer. The platform has
         # a history of consumers left disabled, so iterator age is the alarm
         # that catches a silently dead notifier.
-        for label, fn in (("Device", device_fn), ("Codes", codes_fn), ("Catalog", catalog_fn)):
+        for label, fn in (("Learn", learn_fn), ("Codes", codes_fn), ("Catalog", catalog_fn)):
             alarm(f"{label}ThrottlesAlarm", f"{label.lower()}-throttles",
                   fn.metric_throttles(period=Duration.minutes(5), statistic="Sum"),
                   threshold=1, description=f"{label} Lambda throttled")
@@ -110,15 +109,6 @@ class AlarmsStack(Stack):
         alarm("ConflictIteratorAgeAlarm", "conflict-iterator-age", age,
               threshold=config.get("iteratorAgeAlarmMs", 300_000),
               description="Conflict notifier stream is falling behind")
-
-        # A controller request the IoT rule could not deliver to the device
-        # Lambda lands in this queue; any message there is a lost request.
-        if device_rule_errors is not None:
-            alarm("DeviceRuleErrorsAlarm", "device-rule-errors",
-                  device_rule_errors.metric_approximate_number_of_messages_visible(
-                      period=Duration.minutes(5), statistic="Maximum"),
-                  threshold=1,
-                  description="IoT rule failed to deliver controller IR requests")
 
         # Iterator age on the idempotency/rate tables is not modelled: those are
         # request-path writes, not consumed streams.

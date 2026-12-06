@@ -50,12 +50,6 @@
       "memory": 256,
       "timeout": 300,
       "reservedConcurrency": 1
-    },
-    "device": {
-      "memory": 256,
-      "timeout": 15,
-      "reservedConcurrency": 20,
-      "rateLimitEnabled": true
     }
   },
   "publishVersions": true,
@@ -70,5 +64,9 @@
   "rateLimitAggregate": 40,
   "rateLimitFailClosed": true,
   "rateLimitTtlSeconds": 3600,
-  "mqttMaxResponseBytes": 120000
+  "learnRateLimit": 10,
+  "learnBurstLimit": 20,
+  "controllerRoleName": "digilux-ir-controller-role",
+  "controllerRoleAlias": "digilux-ir-controller",
+  "controllerCredentialSeconds": 3600
 }
