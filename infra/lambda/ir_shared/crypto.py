@@ -235,6 +235,10 @@ def maybe_encrypt(envelope: dict, *, controller_id: str | None,
     observe  encrypt when a recipient identity is known
     enforce  encrypt whenever an identity is known; if there is none, the body
              must carry no sensitive detail and the caller is told via headers
+
+    Recipients are controllers only (keys are provisioned per controller).
+    App users on the REST API have no controller id, so their responses are
+    protected by TLS alone and marked `X-Encryption: unavailable`.
     """
     mode = config.RESPONSE_ENCRYPTION
     if mode == "off":

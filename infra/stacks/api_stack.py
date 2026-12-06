@@ -7,9 +7,13 @@ Why a dedicated API rather than new routes on ds6nxf8ac5:
     A dedicated API gives identical authentication at zero risk to the platform
     API, and is a single-file change if the team later decides to merge it.
 
-Auth: COGNITO_USER_POOLS on the same Cognito user pool the platform routes use.
-Application-level authorization (role -> permission) is enforced inside the
-handler middleware, not only at the gateway.
+Who calls it: the mobile app, on behalf of a signed-in person. Auth is
+COGNITO_USER_POOLS on the platform pool; any signed-in user may read. IR uses
+no Cognito groups.
+
+Controllers do NOT use this API. They authenticate with their X.509
+certificate and use MQTT (controllers/{id}/ir/{learn|codes}/request), handled
+by the device Lambda — see stacks/lambda_stack.py.
 
 Throttling: stage-level baseline plus per-method overrides for the write path
 (learn is deliberately tighter than read).
@@ -32,7 +36,6 @@ class ApiStack(Stack):
         config: dict,
         catalog_fn: lambda_.Function,
         codes_fn: lambda_.Function,
-        learn_fn: lambda_.Function,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -57,12 +60,6 @@ class ApiStack(Stack):
                 # per-stage and safe; detailed access logs are not.
                 metrics_enabled=True,
                 tracing_enabled=True,
-                method_options={
-                    "/api/v1/ir/codes/learn/POST": apigw.MethodDeploymentOptions(
-                        throttling_rate_limit=config.get("learnRateLimit", 10),
-                        throttling_burst_limit=config.get("learnBurstLimit", 20),
-                    ),
-                },
             ),
             # RestApi defaults cloudWatchRole to True, which synthesises an
             # account-wide AWS::ApiGateway::Account. It must be OFF.
@@ -96,20 +93,8 @@ class ApiStack(Stack):
                 "GET", catalog_integration, **auth_kwargs
             )
 
-        # ── codes: download (POST) and retrieval (GET) ────────────────────
+        # ── codes: retrieval for the app (GET) ────────────────────────────
+        # Bulk download and learning are controller operations over MQTT.
         codes = ir.add_resource("codes")
         codes_integration = apigw.LambdaIntegration(codes_fn, proxy=True)
         codes.add_method("GET", codes_integration, **auth_kwargs)
-
-        download = codes.add_resource("download")
-        download.add_method("POST", codes_integration, **auth_kwargs)
-
-        # ── learn (write, tighter throttle) ───────────────────────────────
-        learn = codes.add_resource("learn")
-        # Per-method throttling is only available on MethodOptions in newer
-        # CDK releases; stage-level throttling is applied in StageOptions above.
-        learn.add_method(
-            "POST",
-            apigw.LambdaIntegration(learn_fn, proxy=True),
-            **auth_kwargs,
-        )

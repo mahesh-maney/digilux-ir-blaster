@@ -19,6 +19,26 @@ correct under a hand-written stub but that the real service rejects
 (standard-topic FIFO parameters, transaction condition semantics, delete
 preconditions, table key shape). moto enforces those.
 
+Two kinds of caller, as in production
+-------------------------------------
+REST  (the mobile app, a signed-in person; read only)
+      GET /api/v1/ir/{manufacturers,device-types,models,buttons,codes}
+      Identity: X-Local-Sub (any value = a signed-in user). No groups.
+
+MQTT  (controllers; learn + bulk download)
+      POST /local/mqtt/controllers/{controllerId}/ir/{learn|codes}/request
+      The body is the MQTT message. The harness builds the event the IoT rule
+      would produce and runs the real device Lambda, including the check that
+      the sending certificate belongs to the controller in the topic.
+      X-Local-Certificate picks which registered controller's certificate
+      "sends" (default: the one in the path) — use it to see spoofing refused.
+      Response: HTTP status = the reply's status; body = the reply's envelope;
+      X-Mqtt-Topic = the response topic. HTTP 202 + {"published": false} means
+      the device Lambda dropped the message without replying.
+
+      Registered controllers: demo-controller (has an encryption key) and
+      other-controller (no key).
+
 What this is NOT
 ----------------
 - Not API Gateway: routing, throttling and the Cognito authorizer are
@@ -54,9 +74,10 @@ ROUTES = {
     ("GET", "/api/v1/ir/models"): "catalog",
     ("GET", "/api/v1/ir/buttons"): "catalog",
     ("GET", "/api/v1/ir/codes"): "codes",
-    ("POST", "/api/v1/ir/codes/download"): "codes",
-    ("POST", "/api/v1/ir/codes/learn"): "learn",
 }
+MQTT_PREFIX = "/local/mqtt/"
+CONTROLLERS = ("demo-controller", "other-controller")
+ACCOUNT_ID = "123456789012"  # moto's default account
 
 
 def configure(args):
@@ -64,6 +85,8 @@ def configure(args):
         "AWS_DEFAULT_REGION": args.region,
         "AWS_ACCESS_KEY_ID": "local",
         "AWS_SECRET_ACCESS_KEY": "local",
+        "AWS_ACCOUNT_ID": ACCOUNT_ID,
+        "CONTROLLER_THING_TYPES": "digilux-network-controller",
         "CODES_TABLE": "codes",
         "BUTTONS_TABLE": "buttons",
         "CONFLICTS_TABLE": "conflicts",
@@ -125,20 +148,24 @@ def seed(resource, client, *, encrypt, verify):
                 "CTRL-demo-controller": {
                     "key": base64.urlsafe_b64encode(b"k" * 32).decode()}}}))
 
-    if verify:
+    # Controllers are always registered: the device Lambda always proves the
+    # sending certificate. --verify additionally turns on the registry and
+    # subscription checks (VERIFY_CONTROLLER).
+    iot = boto3_client("iot")
+    iot.create_thing_type(thingTypeName="digilux-network-controller")
+    iot.create_policy(policyName="local-policy",
+                      policyDocument='{"Version":"2012-10-17","Statement":[]}')
+    certificates = {}
+    for name in CONTROLLERS:
         resource.Table("subs").put_item(Item={
-            "controllerId": "demo-controller", "status": "ACTIVE",
+            "controllerId": name, "status": "ACTIVE",
             "subscriptionExpiresAt": "2099-01-01T00:00:00Z"})
-        iot = boto3_client("iot")
-        iot.create_thing_type(thingTypeName="digilux-network-controller")
-        iot.create_thing(thingName="demo-controller",
-                         thingTypeName="digilux-network-controller")
+        iot.create_thing(thingName=name, thingTypeName="digilux-network-controller")
         cert = iot.create_keys_and_certificate(setAsActive=True)
-        iot.attach_thing_principal(thingName="demo-controller",
-                                   principal=cert["certificateArn"])
-        iot.create_policy(policyName="local-policy",
-                          policyDocument='{"Version":"2012-10-17","Statement":[]}')
+        iot.attach_thing_principal(thingName=name, principal=cert["certificateArn"])
         iot.attach_policy(policyName="local-policy", target=cert["certificateArn"])
+        certificates[name] = cert["certificateId"]
+    return certificates
 
 
 def boto3_client(service):
@@ -153,15 +180,61 @@ def client_secrets():
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     modules = {}
+    device = None
+    certificates = {}
 
     def log_message(self, fmt, *args):  # quieter default logging
         if os.environ.get("LOCAL_API_VERBOSE") == "1":
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
+    def _mqtt(self, path):
+        # /local/mqtt/controllers/{id}/ir/{op}/request
+        parts = path[len(MQTT_PREFIX):].split("/")
+        if len(parts) != 5 or parts[0] != "controllers" or parts[2] != "ir" \
+                or parts[4] != "request":
+            self._write(404, {"success": False, "code": "IR_RESOURCE_NOT_FOUND",
+                              "message": "Use /local/mqtt/controllers/{id}/ir/{op}/request"})
+            return
+        controller_id, operation = parts[1], parts[3]
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        sender = self.headers.get("X-Local-Certificate", controller_id)
+        principal = self.certificates.get(sender, sender)
+        event = {"payload_b64": base64.b64encode(raw).decode(),
+                 "controller_id": controller_id, "operation": operation,
+                 "principal": principal, "client_id": sender, "received_at": 0}
+
+        from moto.iotdata.models import iotdata_backends
+        sink = iotdata_backends[ACCOUNT_ID][os.environ["AWS_DEFAULT_REGION"]].published_payloads
+        before = len(sink)
+        try:
+            outcome = self.device.handler(event, None)
+        except Exception:  # noqa: BLE001 - surface the traceback locally
+            self._write(500, {"success": False, "code": "LOCAL_HARNESS_ERROR",
+                              "message": traceback.format_exc()})
+            return
+        if len(sink) == before:
+            self._write(202, {"published": False, **outcome})
+            return
+        topic, payload = sink[-1]
+        message = json.loads(payload)
+        self._write(message["status"], message["response"],
+                    extra_headers={"X-Mqtt-Topic": topic,
+                                   "X-Mqtt-Request-Id": message["request_id"],
+                                   "X-Mqtt-Bytes": str(len(payload))})
+
     def _dispatch(self, method):
         parsed = urlparse(self.path)
+        if method == "POST" and parsed.path.startswith(MQTT_PREFIX):
+            self._mqtt(parsed.path)
+            return
         module_name = ROUTES.get((method, parsed.path))
         if module_name is None:
+            # Drain the body first: on a keep-alive connection unread bytes
+            # would be parsed as the next request and corrupt the stream.
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
             self._write(404, {"success": False, "code": "IR_RESOURCE_NOT_FOUND",
                               "message": f"No route for {method} {parsed.path}"})
             return
@@ -170,13 +243,9 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length).decode("utf-8") if length else None
 
         headers = {k: v for k, v in self.headers.items()}
-        claims = {
-            "sub": self.headers.get("X-Local-Sub", "demo-controller"),
-            "cognito:username": self.headers.get("X-Local-Sub", "demo-controller"),
-            "cognito:groups": self.headers.get("X-Local-Groups", "controller:learn"),
-            "custom:controller_id": self.headers.get(
-                "X-Local-Controller", "demo-controller"),
-        }
+        # A signed-in app user. IR reads no groups or custom claims.
+        sub = self.headers.get("X-Local-Sub", "demo-user")
+        claims = {"sub": sub, "cognito:username": sub}
         event = {
             "httpMethod": method,
             "path": parsed.path,
@@ -243,18 +312,20 @@ def main():
 
     import boto3
     resource = boto3.resource("dynamodb", region_name=args.region)
-    seed(resource, boto3.client("dynamodb", region_name=args.region),
-         encrypt=args.encrypt, verify=args.verify)
+    certificates = seed(resource, boto3.client("dynamodb", region_name=args.region),
+                        encrypt=args.encrypt, verify=args.verify)
 
     # Import AFTER the environment and the mock are in place: handler modules
     # read configuration and build clients at import time.
     import catalog.handler as catalog_h
     import codes.handler as codes_h
-    import learn.handler as learn_h
+    import device.handler as device_h
 
-    Handler.modules = {"catalog": catalog_h.handler,
-                       "codes": codes_h.handler,
-                       "learn": learn_h.handler}
+    # moto serves the IoT data plane on its default endpoint only.
+    device_h._iot_data = boto3.client("iot-data", region_name=args.region)
+    Handler.modules = {"catalog": catalog_h.handler, "codes": codes_h.handler}
+    Handler.device = device_h
+    Handler.certificates = certificates
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     # flush=True: when redirected to a file stdout is block-buffered, and an
@@ -263,7 +334,9 @@ def main():
     print(f"  encryption : {'enforce' if args.encrypt else 'off'}", flush=True)
     print(f"  verify     : {args.verify}", flush=True)
     print(f"  rate limit : {args.rate_limit}", flush=True)
-    print("  identity   : X-Local-Sub / X-Local-Groups / X-Local-Controller", flush=True)
+    print("  REST       : GET /api/v1/ir/...   (X-Local-Sub = signed-in user)", flush=True)
+    print("  MQTT       : POST /local/mqtt/controllers/{id}/ir/{learn|codes}/request", flush=True)
+    print(f"  controllers: {', '.join(CONTROLLERS)}  (X-Local-Certificate to spoof)", flush=True)
     print("  Ctrl-C to stop\n", flush=True)
     try:
         server.serve_forever()

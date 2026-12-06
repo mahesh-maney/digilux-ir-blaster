@@ -147,18 +147,6 @@ def body(event: dict) -> dict:
     return parsed
 
 
-def is_controller(event: dict) -> bool:
-    """R3-20: only controllers may download codes.
-
-    A user or admin token can read the catalog, but bulk code download is a
-    controller operation: it is what a device does when it provisions. The
-    controller group is the platform's own marker for a device identity.
-    """
-    claims = (event.get("requestContext", {}).get("authorizer", {}) or {}).get("claims") or {}
-    groups = {g.strip() for g in (claims.get("cognito:groups") or "").split(",") if g.strip()}
-    return "controller:learn" in groups or "controller" in groups
-
-
 def query(event: dict) -> dict:
     return event.get("queryStringParameters") or {}
 

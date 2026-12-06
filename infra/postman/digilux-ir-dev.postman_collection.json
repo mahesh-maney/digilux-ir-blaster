@@ -1,0 +1,739 @@
+{
+  "info": {
+    "_postman_id": "3ec34b5e-5ed6-47e7-8a3d-ebf4f04a23f0",
+    "name": "Digilux IR (dev, deployed REST API)",
+    "description": "Tests the deployed IR REST API in the dev account as a signed-in app user.\n\n1. Fill `username` / `password` in the environment (any existing user of the platform pool).\n2. Run **0. Sign in** \u2014 it stores the ID token.\n3. Run the rest.\n\nThe repository starts empty: lists return [] and codes return 404 until a controller has learned something over MQTT. Controller operations (learn, bulk download) are MQTT-only and are not in this collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "0. Sign in",
+      "item": [
+        {
+          "name": "Sign in (Cognito) -> idToken",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-amz-json-1.1",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Target",
+                "value": "AWSCognitoIdentityProviderService.InitiateAuth",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "https://cognito-idp.{{region}}.amazonaws.com/",
+              "protocol": "https",
+              "host": [
+                "cognito-idp",
+                "{{region}}",
+                "amazonaws",
+                "com"
+              ],
+              "path": [
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"AuthFlow\": \"USER_PASSWORD_AUTH\",\n  \"ClientId\": \"{{cognitoClientId}}\",\n  \"AuthParameters\": {\n    \"USERNAME\": \"{{username}}\",\n    \"PASSWORD\": \"{{password}}\"\n  }\n}"
+            },
+            "description": "Uses the platform's `digilux` app client (password sign-in enabled, no client secret). Any existing app user works; IR needs no groups. Stores the ID token in {{idToken}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('signed in', () => pm.response.to.have.status(200));",
+                  "pm.test('ID token captured', () => {",
+                  "    const r = pm.response.json().AuthenticationResult;",
+                  "    pm.expect(r && r.IdToken).to.be.a('string');",
+                  "    pm.environment.set('idToken', r.IdToken);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "App: catalog (REST, signed-in user)",
+      "item": [
+        {
+          "name": "List manufacturers",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ]
+            },
+            "description": "Any signed-in user may read. No Cognito groups are needed."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));",
+                  "pm.test('user responses are TLS-only (not JWE)', () =>",
+                  "    pm.expect(pm.response.json().format).to.be.undefined);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List device types",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/device-types?manufacturer={{manufacturer}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "device-types"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('has device types', () => pm.expect(pm.response.json().data.device_types).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List models",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturer}}&device_type={{deviceType}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "models"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('has models', () => pm.expect(pm.response.json().data.models).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List buttons (dictionary)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type={{deviceType}}&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('has buttons', () => pm.expect(pm.response.json().data.buttons).to.be.an('array'));",
+                  "pm.test('versioned dictionary', () => pm.expect(pm.response.json().data.dictionary_version).to.be.a('number'));",
+                  "pm.test('captures a next token for paging', () => {",
+                  "    const t = pm.response.json().data.next_token;",
+                  "    if (t) { pm.environment.set('nextToken', t); }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Next page (token)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type={{deviceType}}&limit=10&next_token={{nextToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": null
+                },
+                {
+                  "key": "next_token",
+                  "value": "{{nextToken}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "Uses the next_token captured by the previous request."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,",
+                  "// so a body captured outside would still be the encrypted envelope.",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('paged response', () => pm.expect(pm.response.json().data.buttons).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get codes for a model",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturer}}&device_type={{deviceType}}&model_number={{modelNumber}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "model_number",
+                  "value": "{{modelNumber}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "The app reads codes with GET. Bulk download is controller-only (MQTT)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, or 404 when nothing has been learned yet', () =>",
+                  "    pm.expect([200, 404]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Security and errors",
+      "item": [
+        {
+          "name": "No token  [expect 401]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('API Gateway refuses', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "REST learn route is gone  [expect 403/404]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "API Gateway answers 403 'Missing Authentication Token' for an undefined route.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('no REST learn', () => pm.expect([403, 404]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing required field  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturer}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "models"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('missing device_type refused', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported device type  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=TOASTER",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "TOASTER",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('unsupported category refused', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bad pagination token  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?next_token=v1.k1.garbage.sig",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "next_token",
+                  "value": "v1.k1.garbage.sig",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('token rejected', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Limit above maximum  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type={{deviceType}}&limit=999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "limit",
+                  "value": "999",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('limit bounds enforced', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [],
+  "variable": []
+}

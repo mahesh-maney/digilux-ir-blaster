@@ -68,7 +68,6 @@ api = ApiStack(
     stack_name=f"{prefix}-api",
     catalog_fn=lambdas.catalog_fn,
     codes_fn=lambdas.codes_fn,
-    learn_fn=lambdas.learn_fn,
     **stack_kwargs,
 )
 
@@ -77,7 +76,8 @@ AlarmsStack(
     f"{prefix}-alarms",
     stack_name=f"{prefix}-alarms",
     rest_api=api.rest_api,
-    learn_fn=lambdas.learn_fn,
+    device_fn=lambdas.device_fn,
+    device_rule_errors=lambdas.device_rule_errors,
     codes_fn=lambdas.codes_fn,
     catalog_fn=lambdas.catalog_fn,
     conflict_notifier_fn=lambdas.conflict_notifier_fn,

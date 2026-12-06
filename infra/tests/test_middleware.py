@@ -115,15 +115,27 @@ learn = importlib.import_module("learn.handler")
 catalog = importlib.import_module("catalog.handler")
 
 
+from _callers import as_caller  # noqa: E402
+
+
 def invoke(mod, ev):
-    return mod.handler(ev, None)
+    return as_caller(mod)(ev, None)
 
 
 r = codes.handler(event(), None)
 check("read allowed with ir:read", r["statusCode"] != 403, r["statusCode"])
 
 r = invoke(codes, event(groups=""))
-check("read denied without role -> 403", r["statusCode"] == 403, r.get("statusCode"))
+check("read allowed for any signed-in user (no groups)", r["statusCode"] != 403,
+      r.get("statusCode"))
+
+# A real Cognito token carrying the old group name is still only a user: the
+# REST entry point never grants learn, whatever groups the token has.
+r = learn.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+                        body={"manufacturer": "Sony"}, groups="controller:learn",
+                        headers={"Idempotency-Key": "group-token-1"}), None)
+check("Cognito group cannot grant learn on the REST path", r["statusCode"] == 403,
+      r.get("statusCode"))
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn",
                         body={"manufacturer": "Sony"}, groups="ir:read",

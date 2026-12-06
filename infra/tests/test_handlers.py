@@ -86,6 +86,8 @@ with mock_aws():
     import ir_shared.ratelimit as rl
     import ir_shared.repository as repo
     import ir_shared.response as response
+    import ir_shared.validators as validators
+    from _callers import as_caller
 
     for mod in (audit, bdict, crypto, dictionary, idem, pagination, rl, repo, response):
         importlib.reload(mod)
@@ -194,10 +196,13 @@ with mock_aws():
     check("base64 body is decoded",
           response.body({"body": base64.b64encode(b'{"a":1}').decode(),
                          "isBase64Encoded": True}) == {"a": 1})
-    check("controller detection accepts the controller group",
-          response.is_controller(event(groups="controller:learn")))
-    check("controller detection rejects readers",
-          not response.is_controller(event(groups="ir:read")))
+    user = validators.identity(event(groups="controller:learn"))
+    check("Cognito user is a user, whatever its groups",
+          user["kind"] == "user" and user["roles"] == {"read"}, user)
+    check("Cognito user has no controller id", user["controller_id"] is None, user)
+    ctrl = validators.controller_identity("ctrl-1", "a" * 64)
+    check("controller identity may read and learn",
+          ctrl["kind"] == "controller" and ctrl["roles"] == {"read", "learn"}, ctrl)
 
     # ══ audit.py ══════════════════════════════════════════════════════════
     audit.record("SECURITY", "codes:download", "ACCESS_DENIED", actor="ctrl-1",
@@ -270,15 +275,15 @@ with mock_aws():
     import codes.handler as codes_h
 
     codes_h = importlib.reload(codes_h)
-    r = codes_h.handler(event(query={"manufacturer": "Sony", "device_type": "TV",
+    r = as_caller(codes_h)(event(query={"manufacturer": "Sony", "device_type": "TV",
                                      "model_number": "Bravia"}), None)
     check("codes 404 when no codes exist", r["statusCode"] == 404)
-    r = codes_h.handler(event(method="POST", resource="/api/v1/ir/codes/download",
+    r = as_caller(codes_h)(event(method="POST", resource="/api/v1/ir/codes/download",
                               groups="ir:read",
                               body={"manufacturer": "Sony", "device_type": "TV",
                                     "model_number": "Bravia"}), None)
     check("codes POST download requires a controller", r["statusCode"] == 403)
-    r = codes_h.handler(event(query={"manufacturer": "Sony"}), None)
+    r = as_caller(codes_h)(event(query={"manufacturer": "Sony"}), None)
     check("codes missing fields is 400", r["statusCode"] == 400)
 
     import learn.handler as learn_h
@@ -289,22 +294,22 @@ with mock_aws():
             "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                             "frequency_hz": 38000, "bit_length": 32,
                             "data": "e0e040bf"}}
-    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-1"},
                               body=good), None)
     check("learn inserts", r["statusCode"] == 201, r["statusCode"])
 
     # A retry must carry the identical payload; a different canonical form is
     # a legitimate 409 (payload fingerprint mismatch), covered in test_idempotency.
-    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-1"},
                               body=json.loads(json.dumps(good))), None)
     check("learn replays the stored outcome", r["statusCode"] == 201, r["statusCode"])
 
-    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               body=good), None)
     check("learn without an idempotency key is 400", r["statusCode"] == 400)
-    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               groups="ir:read", body=good,
                               headers={"Idempotency-Key": "learn-key-2"}), None)
     check("learn without the learn permission is 403", r["statusCode"] == 403)
@@ -328,7 +333,7 @@ with mock_aws():
              "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                              "frequency_hz": 38000, "bit_length": 32,
                              "data": "e0e0e01f"}}
-    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-9"},
                               body=body2), None)
     check("learn verifies and provisions before accepting", r["statusCode"] == 201,
@@ -339,7 +344,7 @@ with mock_aws():
         raise errors.AppError("CONTROLLER_NOT_AUTHORIZED")
     _reg.verify = _deny
     learn_h = importlib.reload(learn_h)
-    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-10"},
                               body=body2), None)
     check("unverified controller is refused",
@@ -360,7 +365,7 @@ with mock_aws():
     _repo_upsert = _repo.upsert_code
     _repo.upsert_code = _boom
     learn_h = importlib.reload(learn_h)
-    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-11"},
                               body=body2), None)
     check("failed mutation releases the claim", len(released) == 1, released)
@@ -370,7 +375,7 @@ with mock_aws():
         raise RuntimeError("boom")
     _repo.upsert_code = _explode
     learn_h = importlib.reload(learn_h)
-    r = learn_h.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-12"},
                               body=body2), None)
     check("unexpected mutation failure also releases the claim",

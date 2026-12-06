@@ -6,8 +6,6 @@
   "apiStageName": "dev",
   "lambdaRuntime": "python3.12",
   "logRetentionDays": 30,
-  "learnRateLimit": 10,
-  "learnBurstLimit": 20,
   "readRateLimit": 20,
   "readBurstLimit": 40,
   "subscriptionsTable": "digilux_controller_subscriptions",
@@ -52,6 +50,12 @@
       "memory": 256,
       "timeout": 300,
       "reservedConcurrency": 1
+    },
+    "device": {
+      "memory": 256,
+      "timeout": 15,
+      "reservedConcurrency": 20,
+      "rateLimitEnabled": true
     }
   },
   "publishVersions": true,
@@ -65,5 +69,6 @@
   "idempotencyLeaseSeconds": 15,
   "rateLimitAggregate": 40,
   "rateLimitFailClosed": true,
-  "rateLimitTtlSeconds": 3600
+  "rateLimitTtlSeconds": 3600,
+  "mqttMaxResponseBytes": 120000
 }

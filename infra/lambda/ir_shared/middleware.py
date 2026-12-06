@@ -4,6 +4,9 @@ Responsibilities, in order:
   1. correlation id and structured request log
   2. size / content-type guard
   3. identity extraction and permission check          (COM-02)
+     REST: any signed-in Cognito user (read only).
+     MQTT: a controller proven by its X.509 certificate (read + learn),
+           resolved by `device.py` and passed in as `identity_fn`.
   4. per-identity rate limiting                         (COM-03)
   5. handler invocation under a central exception mapper (COM-04)
   6. audit + business/security metrics                   (COM-08, COM-12)
@@ -111,6 +114,11 @@ class Request:
         return self.identity["controller_id"]
 
     @property
+    def is_controller(self) -> bool:
+        """True only for a certificate-proven device identity (MQTT path)."""
+        return self.identity.get("kind") == "controller"
+
+    @property
     def encryption_kid(self):
         return self.header("X-Encryption-Key-Id")
 
@@ -163,8 +171,15 @@ def _render(request_id: str, result, *, controller_id, started):
 
 
 def handle(handler_fn, permission: str, route_class: str, *,
-           limit: int = 20, burst: int = 40):
-    """Wrap a handler function as a Lambda entry point."""
+           limit: int = 20, burst: int = 40, identity_fn=None):
+    """Wrap a handler function as a Lambda entry point.
+
+    `identity_fn(event) -> identity dict` defaults to the Cognito resolver used
+    by the REST API. The MQTT adapter supplies a resolver bound to the
+    certificate-verified controller instead; nothing in the event body can
+    influence which identity is used.
+    """
+    resolve_identity = identity_fn or validators.identity
 
     def wrapper(event, context):
         started = time.time()
@@ -188,7 +203,7 @@ def handle(handler_fn, permission: str, route_class: str, *,
 
         try:
             _size_guard(event)
-            identity = validators.identity(event)
+            identity = resolve_identity(event)
             validators.require(identity, permission)
             # The switch is checked here, not inside ratelimit.check, so a
             # disabled limiter costs nothing at all and cannot hide behind an

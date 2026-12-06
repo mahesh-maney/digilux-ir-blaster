@@ -12,47 +12,55 @@ DynamoDB, SNS, Secrets Manager and IoT. No AWS account, no deploy, no Docker.
 ```
 
 The server binds `127.0.0.1` only and seeds itself on start: the full button
-dictionary, the pagination and encryption secrets, and — under `--verify` — a
-thing, an active certificate, a policy and an ACTIVE subscription for
-`demo-controller`.
+dictionary, the pagination and encryption secrets, and two registered
+controllers — `demo-controller` (has an encryption key) and `other-controller`
+(no key) — each with a thing, an active certificate, a policy and an ACTIVE
+subscription. `--verify` turns on the registry/subscription checks; the
+certificate-to-controller check always runs.
 
-## Identity
+## Two kinds of caller
 
-Cognito claims are simulated with headers:
+| Caller | Transport | Harness route | Identity |
+|---|---|---|---|
+| App user (a person) | REST, read only | `GET /api/v1/ir/...` | `X-Local-Sub` (any value = signed in). No groups. |
+| Controller (device) | MQTT | `POST /local/mqtt/controllers/{id}/ir/{learn\|codes}/request` | the certificate of `X-Local-Certificate` (default: the controller in the path) |
 
-| Header | Default | Meaning |
-|---|---|---|
-| `X-Local-Sub` | `demo-controller` | authenticated principal |
-| `X-Local-Groups` | `controller:learn` | `ir:read` for readers, `controller:learn` for devices |
-| `X-Local-Controller` | `demo-controller` | controller id used for verification and key selection |
+The MQTT route builds the event the IoT rule produces and runs the real device
+Lambda. The reply comes back as: HTTP status = reply `status`, body = reply
+envelope, headers `X-Mqtt-Topic`, `X-Mqtt-Request-Id`, `X-Mqtt-Bytes`.
+`202 {"published": false}` = dropped without a reply (sender not proven).
 
 ## Walkthrough
 
 ```bash
 B=http://127.0.0.1:8000
+M=$B/local/mqtt/controllers/demo-controller/ir
 
-# catalog
-curl -s "$B/api/v1/ir/buttons?device_type=TV"
+# controller learns a code (request_id is also the idempotency key)
+curl -s -X POST "$M/learn/request" -d '{"request_id":"demo-0001",
+  "manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700",
+  "button_id":"POWER_TOGGLE",
+  "button_code":{"format":"DECODED","protocol":"SAMSUNG32",
+                 "frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}'
+
+# same request again (MQTT redelivery) -> stored outcome, no second write
+# controller downloads the model, chunked; repeat with after_operation_id
+curl -s -X POST "$M/codes/request" -d '{"request_id":"dl-000001",
+  "manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700"}'
+
+# spoofing: topic says demo-controller, certificate is other-controller -> 202, dropped
+curl -s -X POST "$M/learn/request" -H 'X-Local-Certificate: other-controller' \
+  -d '{"request_id":"spoof-001","manufacturer":"Samsung"}'
+
+# the app reads
 curl -s "$B/api/v1/ir/manufacturers"
-
-# learn
-curl -s -X POST "$B/api/v1/ir/codes/learn" \
-  -H 'Content-Type: application/json' -H 'Idempotency-Key: demo-0001' \
-  -d '{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700",
-       "button_id":"POWER_TOGGLE",
-       "button_code":{"format":"DECODED","protocol":"SAMSUNG32",
-                      "frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}'
-
-# replay the same request (same Idempotency-Key) — returns the stored outcome
-# download (controllers only; 403 for X-Local-Groups: ir:read)
-curl -s -X POST "$B/api/v1/ir/codes/download" \
-  -H 'Content-Type: application/json' \
-  -d '{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700"}'
+curl -s "$B/api/v1/ir/codes?manufacturer=Samsung&device_type=TV&model_number=UA43AU7700"
 ```
 
 ## Reading encrypted responses
 
-With `--encrypt`, every body is a JWE envelope:
+With `--encrypt`, every **controller** reply is a JWE envelope (app-user
+REST responses stay plain JSON — keys are per controller):
 
 ```json
 {"version":"1","format":"JWE_COMPACT","payload":"<5-segment token>"}
@@ -62,8 +70,8 @@ Pipe any response through the helper instead of writing the decrypt snippet
 each time:
 
 ```bash
-curl -s "$B/api/v1/ir/buttons?device_type=TV" -H 'X-Local-Controller: demo-controller' \
-| ./.venv/bin/python tools/decrypt.py
+curl -s -X POST "$M/codes/request" -d '{"request_id":"dl-000002","manufacturer":"Samsung",
+  "device_type":"TV","model_number":"UA43AU7700"}' | ./.venv/bin/python tools/decrypt.py
 ```
 
 The seeded key for `demo-controller` is 32 bytes of `k`. If you need to do it
@@ -84,15 +92,15 @@ detection, catalog consistency, encryption round-trip, rate limiting, and the
 error envelopes — with DynamoDB enforcing real transaction and condition
 semantics.
 
-**Does not prove:** API Gateway routing and authorizer wiring, IAM permissions,
-Lambda packaging, cold starts, VPC, or the Cognito token flow. Those only
-surface on a deploy.
+**Does not prove:** API Gateway routing and authorizer wiring, the IoT rule's
+SQL and Lambda trigger, IAM permissions, Lambda packaging, cold starts, VPC, or
+the Cognito token flow. Those only surface on a deploy.
 
 **Shell gotcha (zsh):** variables are *not* word-split, so
 `H='-H A -H B'; curl $H ...` sends one malformed header. Put headers inline, or
 use an array: `H=(-H "A: b" -H "C: d"); curl "${H[@]}" ...`.
 
-**`Idempotency-Key` must be 8-128 characters** of `A-Z a-z 0-9 . _ : -`.
+**`request_id` (the idempotency key) must be 8-128 characters** of `A-Z a-z 0-9 . _ : -`.
 
 **Always restart after `--encrypt` changes:** handler modules read configuration
 at import time, so the flags only take effect on a fresh process.

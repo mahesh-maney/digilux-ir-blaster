@@ -19,12 +19,12 @@ _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/&()+,]{0,63}$")
 MAX_CODE_BYTES = 64 * 1024
 MAX_STRING_BYTES = 8 * 1024
 
-ROLES = {
-    # Read catalog and download codes.
-    "ir:read": {"read"},
-    # Controllers learn new codes.
-    "controller:learn": {"read", "learn"},
-}
+# Permissions by identity kind. IR defines no Cognito groups:
+#   user        any signed-in user of the platform pool (mobile app) -> read
+#   controller  a device proven by its IoT certificate (MQTT)         -> read+learn
+# A user token can never learn or bulk-download, whatever groups it carries.
+USER_PERMISSIONS = frozenset({"read"})
+CONTROLLER_PERMISSIONS = frozenset({"read", "learn"})
 
 REQUIRED_LEARN = ("manufacturer", "device_type", "model_number", "button_id", "button_code")
 REQUIRED_DOWNLOAD = ("manufacturer", "device_type", "model_number")
@@ -33,31 +33,42 @@ REQUIRED_DOWNLOAD = ("manufacturer", "device_type", "model_number")
 # ── identity and authorization ────────────────────────────────────────────────
 
 def identity(event) -> dict:
-    """Extract the authenticated principal from Cognito claims."""
+    """Extract the signed-in user from Cognito claims (REST API).
+
+    Any authenticated user of the pool may read. Group membership is ignored on
+    purpose: IR relies on no Cognito groups, and a user is never a controller.
+    """
     claims = (event.get("requestContext", {}).get("authorizer", {}) or {}).get("claims") or {}
     principal = claims.get("sub") or claims.get("cognito:username")
     if not principal:
         raise errors.AppError("AUTHENTICATION_FAILED")
-    groups = set((claims.get("cognito:groups") or "").split(","))
-    roles = set()
-    for group in groups:
-        roles |= ROLES.get(group.strip(), set())
     return {
+        "kind": "user",
         "principal": principal,
         "username": claims.get("cognito:username") or principal,
-        "groups": groups,
-        "roles": roles,
-        "controller_id": claims.get("custom:controller_id") or principal,
+        "roles": set(USER_PERMISSIONS),
+        "controller_id": None,
+    }
+
+
+def controller_identity(controller_id: str, certificate_id: str) -> dict:
+    """Identity for a controller whose certificate has already been verified."""
+    return {
+        "kind": "controller",
+        "principal": controller_id,
+        "username": controller_id,
+        "roles": set(CONTROLLER_PERMISSIONS),
+        "controller_id": controller_id,
+        "certificate_id": certificate_id,
     }
 
 
 def require(identity_ctx: dict, permission: str) -> None:
     """Deny unless the identity carries the permission."""
     if permission not in identity_ctx["roles"]:
-        groups = identity_ctx["groups"] or {"<none>"}
         raise errors.AppError(
             "CONTROLLER_NOT_AUTHORIZED" if permission == "learn" else "ACCESS_DENIED",
-            details={"required": permission, "groups": sorted(groups)},
+            details={"required": permission, "identity": identity_ctx.get("kind")},
         )
 
 
@@ -99,7 +110,26 @@ def validate_download(payload: dict) -> dict:
         "model_number": _string(payload, "model_number", pattern=_MODEL, max_len=64),
         "button_id": _string(payload, "button_id", pattern=_BUTTON, max_len=64,
                              required=False, upper=True),
+        "after_operation_id": _cursor(payload.get("after_operation_id")),
     }
+
+
+def _cursor(value):
+    """Optional download cursor: the last operation_id already received."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        raise errors.AppError("INVALID_REQUEST", "after_operation_id must be an integer",
+                              details={"field": "after_operation_id"})
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        raise errors.AppError("INVALID_REQUEST", "after_operation_id must be an integer",
+                              details={"field": "after_operation_id"})
+    if not 0 <= number <= 65535:
+        raise errors.AppError("INVALID_REQUEST", "after_operation_id must be 0-65535",
+                              details={"field": "after_operation_id"})
+    return number
 
 
 def validate_learn(payload: dict) -> dict:
