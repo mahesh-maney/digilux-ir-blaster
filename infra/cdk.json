@@ -1,0 +1,10 @@
+{
+  "app": "python3 app.py",
+  "context": {
+    "env": "dev"
+  },
+  "watch": {
+    "include": ["**"],
+    "exclude": ["README.md", "cdk*.json", "**/*.pyc", "**/__pycache__", ".venv", "cdk.out"]
+  }
+}

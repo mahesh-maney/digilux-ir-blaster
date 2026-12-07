@@ -1,0 +1,64 @@
+"""Custom operational and business metrics (COM-12).
+
+Publishes via CloudWatch Embedded Metric Format: the metric is written through
+the normal structured log stream, so there is no synchronous PutMetricData call
+on the request path and no added latency or IAM action.
+
+Dimensions are intentionally low-cardinality (Environment, Route). Business
+metrics (accepted inserts/updates, conflicts) and security metrics (auth
+denials, throttles) share the namespace `DigiluxIR`.
+"""
+import os
+
+from . import applog
+
+NAMESPACE = "DigiluxIR"
+ENVIRONMENT = os.environ.get("METRICS_ENVIRONMENT", "ir")
+
+METRIC_NAMES = {
+    "RequestsCount": "Count",
+    "CodeInserted": "Count",
+    "CodeUpdated": "Count",
+    "CodeConflict": "Count",
+    "AuthDenied": "Count",
+    "RateLimited": "Count",
+    "ValidationFailed": "Count",
+    "DependencyFailure": "Count",
+    "AuditWriteFailure": "Count",
+    "RateLimiterFailure": "Count",
+    "AlertPublishFailure": "Count",
+    "AlertStorm": "Count",
+    "AlertSuppressed": "Count",
+    "AlertClaimReclaimed": "Count",
+    "IdempotencyReclaimed": "Count",
+    "CatalogMarkerFailure": "Count",
+    "EncryptionFailure": "Count",
+    "IdempotencyInProgress": "Count",
+    "ConflictReplay": "Count",
+    "ResponseTooLarge": "Count",
+    "LatencyMs": "Milliseconds",
+}
+
+
+def emit(name: str, value: float = 1, *, unit: str | None = None, **dimensions) -> None:
+    """Emit one EMF metric line. Dimensions stay within Environment + Route."""
+    if name not in METRIC_NAMES:
+        raise ValueError(f"Unknown metric: {name}")
+    dims = {"Environment": ENVIRONMENT}
+    dims.update({k: str(v) for k, v in dimensions.items() if v is not None})
+    dim_names = list(dims.keys())
+    applog.info(
+        name,
+        _aws={
+            "CloudWatchMetrics": [
+                {
+                    "Namespace": NAMESPACE,
+                    "Dimensions": [dim_names],
+                    "Metrics": [{"Name": name, "Unit": unit or METRIC_NAMES[name]}],
+                }
+            ]
+        },
+        _metrics=None,
+        **dims,
+        **{name: value},
+    )

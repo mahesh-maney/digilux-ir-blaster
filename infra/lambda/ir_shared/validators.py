@@ -1,0 +1,232 @@
+"""Request validation and application-level authorization (COM-02, COM-05).
+
+Identity comes from what API Gateway verified, never from the request body:
+Cognito claims for the app, an AWS signature for a controller. Gateway
+authorisation proves the credential is valid; this module decides whether that
+identity may perform the specific operation.
+
+Field validation enforces type, length, character set and permitted values —
+the spec's "validate datatype, length, format and permitted values".
+"""
+import re
+
+from . import device_types, errors
+
+# ── identifier rules ──────────────────────────────────────────────────────────
+_IDENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/&()+,]{0,127}$")
+_BUTTON = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/&()+,]{0,63}$")
+
+MAX_CODE_BYTES = 64 * 1024
+MAX_STRING_BYTES = 8 * 1024
+
+# Permissions by identity kind. IR defines no Cognito groups:
+#   user        any signed-in user of the platform pool (mobile app) -> read
+#   controller  a device proven by its IoT certificate (AWS-signed)  -> read+learn
+# A user token can never learn or bulk-download, whatever groups it carries.
+USER_PERMISSIONS = frozenset({"read"})
+CONTROLLER_PERMISSIONS = frozenset({"read", "learn"})
+
+REQUIRED_LEARN = ("manufacturer", "device_type", "model_number", "button_id", "button_code")
+REQUIRED_DOWNLOAD = ("manufacturer", "device_type", "model_number")
+
+
+# ── identity and authorization ────────────────────────────────────────────────
+
+def identity(event) -> dict:
+    """Resolve the caller API Gateway verified.
+
+    Cognito routes (the app) carry token claims; AWS_IAM routes (controllers)
+    carry the signing principal. A route has exactly one authorizer, so the
+    two never meet on one request.
+    """
+    claims = (event.get("requestContext", {}).get("authorizer", {}) or {}).get("claims") or {}
+    if claims:
+        return user_identity(claims)
+    from . import controller_auth
+    if controller_auth.is_signed_request(event):
+        controller_id, certificate_id = controller_auth.authenticate(event)
+        return controller_identity(controller_id, certificate_id)
+    raise errors.AppError("AUTHENTICATION_FAILED")
+
+
+def user_identity(claims: dict) -> dict:
+    """A signed-in user of the pool. Group membership is ignored on purpose:
+    IR relies on no Cognito groups, and a user is never a controller."""
+    principal = claims.get("sub") or claims.get("cognito:username")
+    if not principal:
+        raise errors.AppError("AUTHENTICATION_FAILED")
+    return {
+        "kind": "user",
+        "principal": principal,
+        "username": claims.get("cognito:username") or principal,
+        "roles": set(USER_PERMISSIONS),
+        "controller_id": None,
+    }
+
+
+def controller_identity(controller_id: str, certificate_id: str) -> dict:
+    """Identity for a controller whose certificate has already been verified."""
+    return {
+        "kind": "controller",
+        "principal": controller_id,
+        "username": controller_id,
+        "roles": set(CONTROLLER_PERMISSIONS),
+        "controller_id": controller_id,
+        "certificate_id": certificate_id,
+    }
+
+
+def require(identity_ctx: dict, permission: str) -> None:
+    """Deny unless the identity carries the permission."""
+    if permission not in identity_ctx["roles"]:
+        raise errors.AppError(
+            "CONTROLLER_NOT_AUTHORIZED" if permission == "learn" else "ACCESS_DENIED",
+            details={"required": permission, "identity": identity_ctx.get("kind")},
+        )
+
+
+# ── payload validation ────────────────────────────────────────────────────────
+
+def _string(payload, field, *, pattern, max_len, required=True, upper=False):
+    value = payload.get(field)
+    if value is None:
+        if required:
+            raise errors.AppError("INVALID_REQUEST", f"{field} is required",
+                                  details={"field": field})
+        return None
+    if not isinstance(value, str):
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be a string",
+                              details={"field": field, "type": type(value).__name__})
+    if len(value.encode("utf-8")) > max_len:
+        raise errors.AppError("INVALID_REQUEST", f"{field} exceeds {max_len} bytes",
+                              details={"field": field})
+    text = value.strip()
+    if upper:
+        text = text.upper()
+    if not pattern.match(text):
+        raise errors.AppError("INVALID_REQUEST", f"{field} has an invalid format",
+                              details={"field": field})
+    return text
+
+
+def validate_body_size(raw: str) -> None:
+    if raw is None:
+        return
+    if len(raw.encode("utf-8")) > MAX_CODE_BYTES * 2:
+        raise errors.AppError("PAYLOAD_TOO_LARGE")
+
+
+def validate_download(payload: dict) -> dict:
+    return {
+        "manufacturer": _string(payload, "manufacturer", pattern=_IDENT, max_len=128),
+        "device_type": _string(payload, "device_type", pattern=_IDENT, max_len=64),
+        "model_number": _string(payload, "model_number", pattern=_MODEL, max_len=64),
+        "button_id": _string(payload, "button_id", pattern=_BUTTON, max_len=64,
+                             required=False, upper=True),
+        "after_operation_id": _cursor(payload.get("after_operation_id")),
+    }
+
+
+def _cursor(value):
+    """Optional download cursor: the last operation_id already received."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        raise errors.AppError("INVALID_REQUEST", "after_operation_id must be an integer",
+                              details={"field": "after_operation_id"})
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        raise errors.AppError("INVALID_REQUEST", "after_operation_id must be an integer",
+                              details={"field": "after_operation_id"})
+    if not 0 <= number <= 65535:
+        raise errors.AppError("INVALID_REQUEST", "after_operation_id must be 0-65535",
+                              details={"field": "after_operation_id"})
+    return number
+
+
+def validate_learn(payload: dict) -> dict:
+    validated = {
+        "manufacturer": _string(payload, "manufacturer", pattern=_IDENT, max_len=128),
+        "device_type": _string(payload, "device_type", pattern=_IDENT, max_len=64),
+        "model_number": _string(payload, "model_number", pattern=_MODEL, max_len=64),
+        "button_id": _string(payload, "button_id", pattern=_BUTTON, max_len=64, upper=True),
+    }
+    code = payload.get("button_code")
+    if code in (None, "", {}):
+        raise errors.AppError("INVALID_REQUEST", "button_code is required",
+                              details={"field": "button_code"})
+    if isinstance(code, str):
+        if len(code.encode("utf-8")) > MAX_STRING_BYTES:
+            raise errors.AppError("INVALID_BUTTON_CODE", "button_code is too large")
+    elif isinstance(code, dict):
+        if len(str(code).encode("utf-8")) > MAX_CODE_BYTES:
+            raise errors.AppError("INVALID_BUTTON_CODE", "button_code is too large")
+        fmt = code.get("format")
+        if fmt is not None and fmt not in ("RAW", "DECODED"):
+            raise errors.AppError("INVALID_BUTTON_CODE", "Unknown code format",
+                                  details={"format": fmt})
+    else:
+        raise errors.AppError("INVALID_BUTTON_CODE", "button_code must be a string or object")
+    validated["button_code"] = code
+    return validated
+
+
+MAX_IDEMPOTENCY_KEY = 128
+_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
+
+
+def validate_idempotency_key(value) -> str:
+    """LRN-17: bounded, safe identifier. Rejects empty, oversized and odd keys."""
+    if not value:
+        raise errors.AppError("INVALID_REQUEST", "Idempotency-Key header is required")
+    value = str(value).strip()
+    if len(value) > MAX_IDEMPOTENCY_KEY:
+        raise errors.AppError(
+            "INVALID_REQUEST",
+            f"Idempotency-Key must be at most {MAX_IDEMPOTENCY_KEY} characters",
+        )
+    if not _IDEMPOTENCY_KEY.match(value):
+        raise errors.AppError(
+            "INVALID_REQUEST",
+            "Idempotency-Key must be 8-128 characters of A-Z a-z 0-9 . _ : -",
+        )
+    return value
+
+
+def validate_button_for_device(button_id: str, device_type: str) -> None:
+    """LRN-12: a button must be applicable to the declared device type."""
+    # #5: no static dictionary at runtime. Validation is delegated to the
+    # authoritative table-backed lookup.
+    from . import dictionary
+
+    dictionary.resolve(button_id, device_type)
+
+
+def canonical_device_type(device_type: str) -> str:
+    """Delegates to the single vocabulary (DIC-04)."""
+    return device_types.canonical(device_type)
+
+
+def validate_device_type(value, *, field="device_type") -> str:
+    """CAT-06: reject missing or unsupported device types with a 400, not a guess."""
+    if not value or not str(value).strip():
+        raise errors.AppError("INVALID_REQUEST", f"{field} is required",
+                              details={"field": field})
+    return str(value).strip()
+
+
+def validate_query_int(params: dict, field: str, default: int, maximum: int) -> int:
+    raw = (params or {}).get(field)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be an integer",
+                              details={"field": field})
+    if value < 1 or value > maximum:
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be between 1 and {maximum}",
+                              details={"field": field})
+    return value

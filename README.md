@@ -46,6 +46,10 @@ ir-blaster/
 │   ├── 04_globalcache_api.py      — GlobalCaché API gap-filler → globalcache.csv
 │   ├── 05_build_master.py         — Merge + dedup + validate → master.csv
 │   ├── 06_dynamodb_ingest.py      — Load master.csv → DynamoDB digilux_ir_profiles
+│   ├── 07_convert_to_api_format.py — Convert IRDB + Flipper → IR API learn format (RAW)
+│   ├── ir_encoders.py             — Protocol → RAW timings (NEC, Samsung32, RC5, RC6, Sony, JVC, Panasonic)
+│   ├── mappings/                  — Reviewable tables: device types → our 7 categories, button names → button_id
+│   ├── tests/test_ir_encoders.py  — Encoders checked against IRremoteESP8266 reference vectors
 │   └── run_all.sh                 — One-shot pipeline runner (Steps 1–5)
 └── data/
     ├── raw/                       — Cloned repos (git-ignored)
@@ -174,6 +178,23 @@ python3 04_globalcache_api.py --email EMAIL --password PASSWORD --fill-gaps
 python3 05_build_master.py        # merge + dedup → master.csv
 python3 06_dynamodb_ingest.py --create-table  # load to DynamoDB
 ```
+
+### Convert to the IR API format (Step 7)
+
+Turns the public databases into records that `POST /api/v1/ir/codes/learn` accepts: every code
+becomes RAW timings and passes the API's own validator, button dictionary and name rules. Local
+only; nothing is loaded into AWS.
+
+```bash
+python3 scripts/tests/test_ir_encoders.py                     # encoders vs reference vectors
+python3 scripts/07_convert_to_api_format.py --init-mappings   # propose mapping tables (overwrites)
+python3 scripts/07_convert_to_api_format.py                   # → data/processed/api_codes.jsonl
+```
+
+Review `scripts/mappings/device_types.csv` (category per source device type; blank = skip) and
+`scripts/mappings/button_names.csv` (button_id per source name; blank = skip), then re-run. The
+result and what still blocks the rest are in `docs/ir-data-conversion-report.md`. Needs the
+`infra/` checkout (it imports the API's validators); standard library only, any Python 3.10+.
 
 ---
 

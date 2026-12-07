@@ -1,0 +1,73 @@
+{
+  "account": "986906626244",
+  "region": "ap-south-1",
+  "namePrefix": "digilux-ir",
+  "cognitoUserPoolId": "ap-south-1_h1o8s7257",
+  "apiStageName": "dev",
+  "lambdaRuntime": "python3.12",
+  "logRetentionDays": 30,
+  "readRateLimit": 20,
+  "readBurstLimit": 40,
+  "subscriptionsTable": "digilux_controller_subscriptions",
+  "controllerThingTypes": [
+    "digilux-network-controller",
+    "digilux-honeywell-network-controller"
+  ],
+  "verifyController": true,
+  "certCacheSeconds": 30,
+  "idempotencyTtlSeconds": 86400,
+  "paginationSecret": "digilux-ir-pagination",
+  "paginationKeyId": "k1",
+  "dictionaryVersion": 1,
+  "dictionaryCacheSeconds": 300,
+  "alertEmails": [
+    "mahesh.maney@digilux.co.in"
+  ],
+  "alertCapPerMinute": 30,
+  "logLevel": "INFO",
+  "metricsEnvironment": "ir",
+  "lambdaSettings": {
+    "learn": {
+      "memory": 256,
+      "timeout": 10,
+      "reservedConcurrency": 20,
+      "rateLimitEnabled": true
+    },
+    "catalog": {
+      "memory": 256,
+      "timeout": 15,
+      "rateLimitEnabled": true
+    },
+    "codes": {
+      "memory": 256,
+      "timeout": 15,
+      "rateLimitEnabled": true
+    },
+    "conflictnotifier": {
+      "memory": 256,
+      "timeout": 30
+    },
+    "dictionarybootstrap": {
+      "memory": 256,
+      "timeout": 300,
+      "reservedConcurrency": 1
+    }
+  },
+  "publishVersions": true,
+  "lambdaAliasName": "live",
+  "latencyAlarmMs": 3000,
+  "iteratorAgeAlarmMs": 300000,
+  "responseEncryption": "off",
+  "encryptionKeySecret": "digilux-ir-encryption",
+  "encryptionKeyCacheSeconds": 300,
+  "packageEncryptionDependency": true,
+  "idempotencyLeaseSeconds": 15,
+  "rateLimitAggregate": 40,
+  "rateLimitFailClosed": true,
+  "rateLimitTtlSeconds": 3600,
+  "learnRateLimit": 10,
+  "learnBurstLimit": 20,
+  "controllerRoleName": "digilux-ir-controller-role",
+  "controllerRoleAlias": "digilux-ir-controller",
+  "controllerCredentialSeconds": 3600
+}
