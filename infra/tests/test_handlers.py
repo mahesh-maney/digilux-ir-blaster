@@ -178,6 +178,31 @@ with mock_aws():
     check("missing pagination secret is a config fault",
           code_of(lambda: pagination.decode(
               tok, "models", q)) in ("CONFIGURATION_ERROR", "INVALID_REQUEST"))
+    # The real key loader against stored secrets. Dev stores the key as
+    # unpadded base64url; strict decoding of that was a 500 on every request
+    # that needed a next_token (GET /buttons in dev).
+    import secrets as _secrets_mod
+    sm = boto3.client("secretsmanager", region_name="ap-south-1")
+    raw_key = _secrets_mod.token_bytes(32)
+    padded_b64 = base64.urlsafe_b64encode(raw_key).decode()
+    sm.create_secret(Name="pag-unpadded", SecretString=json.dumps({"k1": padded_b64.rstrip("=")}))
+    sm.create_secret(Name="pag-padded", SecretString=json.dumps({"k1": padded_b64}))
+    sm.create_secret(Name="pag-bad", SecretString=json.dumps({"k1": "@@@@"}))
+    for name in ("pag-unpadded", "pag-padded"):
+        os.environ["PAGINATION_SECRET"] = name
+        importlib.reload(pagination)
+        check(f"pagination key loads from {name}", pagination._load_key("k1") == raw_key)
+    os.environ["PAGINATION_SECRET"] = "pag-unpadded"
+    importlib.reload(pagination)
+    bq = {"device_type": "TV", "limit": "10"}
+    btok = pagination.encode("buttons", bq, {"offset": 10})
+    check("token round-trips with an unpadded stored key",
+          pagination.decode(btok, "buttons", {**bq, "next_token": btok}) == {"offset": 10})
+    os.environ["PAGINATION_SECRET"] = "pag-bad"
+    importlib.reload(pagination)
+    check("unusable pagination key is a config fault",
+          code_of(lambda: pagination._load_key("k1")) == "CONFIGURATION_ERROR")
+
     os.environ["PAGINATION_SECRET"] = saved or "pag"
     importlib.reload(pagination)
     pagination._load_key = lambda kid: b"0" * 32

@@ -9,14 +9,14 @@
 | `test_acceptance.py` | 31 | The six verification items: identity/key binding, rotation, RAW tolerance, validation, token bucket, storm recovery |
 | `test_registry.py` | 13 | Genuine-controller verification across IoT + subscription states |
 | `test_idempotency.py` | 21 | Durable idempotency state machine incl. FAILED recovery and lease reclaim |
-| `test_handlers.py` | 65 | Catalog/codes/learn branches (incl. the manufacturers `device_type` filter), dictionary reads, pagination edges |
+| `test_handlers.py` | 69 | Catalog/codes/learn branches (incl. the manufacturers `device_type` filter), dictionary reads, pagination edges |
 | `test_shared_branches.py` | 54 | Logging levels/redaction, response sizing, validation edges, DECODED bit widths (RC5 13-bit, Sony 15-bit, zero padding) |
 | `test_failure_paths.py` | 35 | Dependency outages: Secrets, IoT, DynamoDB, transaction errors |
 | `test_notifier_failures.py` | 17 | SNS retry classes, dedup store outage, lease reclaim, digest failure |
 | `test_controller_auth.py` | 47 | Controller HTTPS routes end to end (moto IoT): only the IR role / this account / a certificate session attached to a thing is a controller (other role, account, IAM user, non-certificate, unknown or orphan certificate → 401), `X-Controller-Id` disambiguation, app token can't learn or bulk-download, learn insert/replay/conflict/attribution, forged body identity ignored, registry refusals, download plain **and encrypted** (decrypted), cursor, no-key controller gets no plaintext |
 | `test_bootstrap.py` | 32 | Dictionary custom resource: provider response contract (return/raise, never `ResponseURL`), downgrade/rebind refusal, deactivation, delete |
 
-**Total: 421 checks across 13 suites.** Line coverage **93%** (`coverage run` across all suites).
+**Total: 425 checks across 13 suites.** Line coverage **93%** (`coverage run` across all suites).
 
 Everything runs against **moto** for DynamoDB/SNS/IoT/Secrets Manager.
 

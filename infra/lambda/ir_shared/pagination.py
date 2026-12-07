@@ -58,7 +58,13 @@ def _load_key(kid: str) -> bytes:
         raise errors.AppError("SERVICE_UNAVAILABLE", "Pagination is unavailable") from exc
     if kid not in payload:
         raise errors.AppError("INVALID_REQUEST", "Pagination token is not recognized")
-    key = base64.urlsafe_b64decode(payload[kid])
+    # Keys are base64url, padded or not (the dev secret is unpadded, like the
+    # encryption keys). Strict decoding of an unpadded key raised
+    # binascii.Error, a 500 on every request that needed a next_token.
+    try:
+        key = _b64d(str(payload[kid]).strip())
+    except (ValueError, TypeError) as exc:
+        raise errors.AppError("CONFIGURATION_ERROR", "Pagination key is not base64") from exc
     if len(key) < 32:
         raise errors.AppError("CONFIGURATION_ERROR", "Pagination key is too short")
     _key_cache[kid] = key
