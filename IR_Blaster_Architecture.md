@@ -191,6 +191,28 @@ Exact byte comparison is deterministic but RAW captures of the same command may 
 {"button_id":"STATE_COOL_24_AUTO","state":{"power":true,"temperature_c":24,"mode":"COOL","fan_speed":"AUTO","swing":"OFF"},"button_code":{"format":"DECODED","protocol":"AC_VENDOR_SPECIFIC","frequency_hz":38000,"bit_length":128,"data":"00112233445566778899AABBCCDDEEFF"}}
 ```
 
+### 6.3 What each stored field is for
+Every field in a stored code exists so that a different controller, in another customer's home, can rebuild the exact infrared signal the original remote sent. The appliance never sees the JSON; it only sees flashes of light. A download returns each code like this:
+
+```json
+"button_code": {"bit_length":32,"data":"e0e040bf","format":"DECODED","frequency_hz":38000,"protocol":"SAMSUNG32","repeat_count":0},
+"code_hash": "55f23a83f794f16bc6695e4a02994a24d6140f79190333eb0a38379f5f59cd57"
+```
+
+| Field | Used by | Purpose | Without it |
+|---|---|---|---|
+| `format` | controller + IR | says how to read `data`: a protocol message (DECODED) or raw mark/space timings (RAW). Optional on learn: IR infers DECODED for a hex string, RAW for a list | the controller cannot tell whether `data` is hex to encode or timings to replay |
+| `protocol` | controller | the encoding recipe: header, how a 1 and a 0 are timed, trailing gap. The controller's encoder for that protocol turns `data` into light. Optional on learn; stored as `UNKNOWN` if absent | `data` is numbers with no recipe; the code cannot be transmitted |
+| `data` | controller | the message itself; `e0e040bf` is Samsung address `E0` sent twice, command `40` (power), and `BF` (`40` inverted, an error check) | there is no code |
+| `bit_length` | controller + IR | how many bits to send. Any width from 1 to 2048; for widths that are not whole hex digits the value sits in the low bits (Philips RC5 13-bit: `1a0c`). IR stores exactly ceil(bit_length / 4) hex digits, so `0a90` and `a90` at 12 bits are one code | the controller sends extra leading zero bits and the appliance ignores the signal |
+| `frequency_hz` | controller | the carrier rate the LED must flicker at; the appliance's receiver listens only at its own rate. 20,000–60,000 Hz; 38,000 if omitted | the controller guesses 38 kHz, wrong for Philips (36 kHz) and some AC brands |
+| `repeat_count` | controller | repeat frames to send after the first; some appliances react only to a held button (volume on some TVs, many set-top boxes). 0–100; 0 if omitted | one frame only, so hold-to-repeat buttons may not respond |
+| `code_hash` | IR + controller | SHA-256 of the canonical code (all fields above, key-sorted). IR compares it on every learn to decide same code (200) or conflict (409). A controller can compare it with its stored copy to skip re-downloading or re-writing an unchanged code | conflict detection needs a full comparison, and controllers re-download everything |
+
+To transmit a DECODED code a controller needs `protocol`, `data`, `bit_length`, `frequency_hz` and `repeat_count`; `format` selects the path; `code_hash` is for change detection only.
+
+**Open issue: false conflicts on DECODED codes.** `code_hash` covers every field, including `repeat_count` and `frequency_hz`. If controller A learns POWER with a short press (`repeat_count: 0`) and controller B learns the same button with a longer press (`repeat_count: 2`), the hashes differ: B gets a 409 and a RED alert for what is the same button. A reported carrier of 37,900 Hz against a stored 38,000 Hz does the same. RAW codes are not affected, because they are also compared by a coarse signature that ignores repeats and small timing differences. Proposed fix: compare DECODED codes on the fields that identify the button (`protocol`, `bit_length`, `data`) and treat `repeat_count` and `frequency_hz` as updatable attributes, keeping stored hashes compatible. Agree with firmware how these two fields are filled before changing it.
+
 ## 7. API contract (proposed)
 Base path `/v1/ir`. Examples below are decrypted logical JSON; actual application responses are encrypted. Authenticate all endpoints.
 
@@ -273,7 +295,7 @@ Never reuse a nonce with the same key; verify tag before processing. Bind respon
 **Message for Nitin:** Please review the revised DynamoDB repository, dictionary and conflict tables, seven proposed API contracts and encryption flow. Our existing AWS serverless stack is the reason for selecting DynamoDB. Align with firmware on encoding, button IDs, maximum payload, flash capacity and key provisioning before freezing the interface. Confirm identifier mapping, conflict alerts, duplicate retention, verification policy and expected peak load. No email has been sent.
 
 ## 10. Open decisions and references
-Agreed: DynamoDB, one authoritative code per model/operation, button ID and button code, shared dictionary, insert/match-update/conflict-reject with RED ALERT. Proposed: readable string button ID, numeric operation ID, three tables, exact ID assignments and seventh API. Pending: catalog keys, AC state identifiers, code encoding and normalization, admin correction, verification, alert recipients and retention. AC state example above is provisional and requires dictionary mapping before use.
+Agreed: DynamoDB, one authoritative code per model/operation, button ID and button code, shared dictionary, insert/match-update/conflict-reject with RED ALERT. Proposed: readable string button ID, numeric operation ID, three tables, exact ID assignments and seventh API. Pending: catalog keys, AC state identifiers, code encoding and normalization, DECODED comparison fields (section 6.3: `repeat_count` and `frequency_hz` currently cause false conflicts), admin correction, verification, alert recipients and retention. AC state example above is provisional and requires dictionary mapping before use.
 
 The 80:20 and 95:5 ratios, appliance counts, traffic peaks, payload sizes and retention are assumptions. Controller chipset/IR library, exact firmware format, verification criteria, actual throughput and AWS cost are not yet validated. The document is a consolidated summary rather than a verbatim transcript; diagrams are embedded Mermaid/text illustrations (Mermaid-compatible viewers render them visually). No external photos are required to explain the design.
 
