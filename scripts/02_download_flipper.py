@@ -151,7 +151,21 @@ def run():
                     raw_idx = i
                     break
 
-            if raw_idx is not None and len(parts) > raw_idx + 2:
+            rel = parts[raw_idx + 1:] if raw_idx is not None else []
+            if rel and rel[0] == "_Converted_":
+                # _Converted_/<Pronto|IR_Plus|CSV>/<letter>/<Brand>/... and
+                # _Converted_/Other/<Brand>/...: these folders carry no device
+                # type. Previously the format name was read as the brand and
+                # "_Converted_" as the device type (60% of master.csv).
+                kind = rel[1] if len(rel) > 1 else ""
+                device_type = "UNKNOWN"
+                if kind in ("Pronto", "IR_Plus", "CSV") and len(rel) > 4:
+                    brand = rel[3]
+                elif len(rel) > 3:
+                    brand = rel[2]
+                else:
+                    brand = "Unknown"
+            elif raw_idx is not None and len(parts) > raw_idx + 2:
                 device_type = parts[raw_idx + 1]
                 brand = parts[raw_idx + 2]
             else:
