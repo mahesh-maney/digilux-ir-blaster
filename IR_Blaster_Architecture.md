@@ -55,6 +55,31 @@ flowchart LR
   - A lost or cloned device can be switched off by deactivating its certificate.
   - Every write and conflict names the exact controller.
 
+### 3.1 What a signed learn request looks like
+- The SigV4 signer adds three headers: the AWS SDK on the controller, or Postman's "AWS Signature" auth. Nobody types them by hand.
+  ```
+  POST /dev/api/v1/ir/codes/learn
+  Host: mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com
+  Content-Type: application/json
+  Idempotency-Key: learn-0001
+  X-Amz-Date: 20261207T051500Z
+  X-Amz-Security-Token: IQoJb3JpZ2luX2VjE...(about 1,000 characters)
+  Authorization: AWS4-HMAC-SHA256 Credential=ASIA5EXAMPLE/20261207/ap-south-1/execute-api/aws4_request,
+                 SignedHeaders=content-type;host;x-amz-date;x-amz-security-token, Signature=3f9a1c...e7b2
+  ```
+- **`X-Amz-Security-Token`:** the session token for the 1-hour credentials AWS IoT issued. It carries the certificate-ID label that ties the request to the device.
+- **`Authorization`:** contains:
+  - the temporary access key ID (it starts with `ASIA`);
+  - the list of headers that were signed;
+  - the `Signature`.
+- **`X-Amz-Date`:** when the request was signed. AWS refuses a signature more than 5 minutes off from AWS's clock.
+- **Never sent:** the secret access key. It stays on the device and is used only to compute the `Signature`, a fingerprint of this exact request (method, path, body and signed headers). So:
+  - copying the headers onto another body fails;
+  - editing the request fails;
+  - replaying it more than 5 minutes later fails.
+- **How often they change:** the token and access key change every hour, when new credentials are fetched; the `Signature` changes on every request.
+- **Postman note:** Postman sometimes drops the session token, so the collection sets `X-Amz-Security-Token` explicitly. Without it AWS answers "The security token included in the request is invalid."
+
 ## 4. How codes are stored
 - **Code item:**
   - PK `catalog_key` = `MANUFACTURER#DEVICE_TYPE#MODEL`, normalised to uppercase.
