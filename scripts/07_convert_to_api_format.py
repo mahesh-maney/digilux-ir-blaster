@@ -383,7 +383,7 @@ def write_report(funnel, by_source, kept, skipped_dt, skipped_btn, unsupported, 
           f"- **Second codes for the same button:** {conflicts:,} source rows gave a different code "
           "for a button already converted for that model; the first was kept.",
           "- **Air conditioners:** per-button codes only replay the state captured "
-          "(see `IR_Blaster_Architecture.md` section 6.2).",
+          "(see `IR_Blaster_Architecture.md` section 6).",
           "- **IRDB licence:** before shipping IRDB-derived codes, open an issue on "
           "github.com/probonopd/irdb describing the product, include its attribution notice, and "
           "provide up to three units on request. Flipper-IRDB is CC0.", ""]
