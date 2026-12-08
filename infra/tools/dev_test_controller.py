@@ -61,7 +61,7 @@ KEY_FILE = os.path.join(LOCAL, "device.key")
 STATE_FILE = os.path.join(LOCAL, "state.json")
 ENC_KEY_FILE = os.path.join(LOCAL, "encryption-key.b64")
 POSTMAN_OUT = os.path.join(ROOT, ".local", "postman")
-DEV_ENV_TEMPLATE = os.path.join(ROOT, "postman", "digilux-ir-dev.postman_environment.json")
+DEV_COLLECTION = os.path.join(ROOT, "postman", "digilux-ir-dev.postman_collection.json")
 
 iot = boto3.client("iot", region_name=REGION)
 ddb = boto3.resource("dynamodb", region_name=REGION)
@@ -214,7 +214,10 @@ def postman_env(args):
     endpoint, creds = _credentials()
     enc_key = open(ENC_KEY_FILE).read().strip() if os.path.exists(ENC_KEY_FILE) else ""
 
-    env = json.load(open(DEV_ENV_TEMPLATE))
+    # The environment starts from the collection's own variables (its defaults).
+    env = {"values": [{"key": v["key"], "value": v.get("value", ""), "enabled": True}
+                      for v in json.load(open(DEV_COLLECTION))["variable"]],
+           "_postman_variable_scope": "environment"}
     username = args.username or input("App username (Cognito, blank to skip app requests): ").strip()
     password = getpass.getpass("App password (not shown): ") if username else ""
     values = {

@@ -18,8 +18,10 @@ The three callers:
 
 ## Before importing: remove older copies
 
-In Postman, delete every Digilux IR collection and environment first, then import
-only the files below. The files carry no fixed IDs, so re-importing creates a
+There is one file per target; each collection carries its own defaults, so no
+environment file is needed. In Postman, delete every Digilux IR collection and
+environment first (including the old "Digilux IR dev" / "Digilux IR local"
+environments), then import only the files below. The files carry no fixed IDs, so re-importing creates a
 second copy rather than replacing the first.
 
 ## Dev (deployed): `digilux-ir-dev`

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Regenerate the Postman collection and environment.
+"""Regenerate the Postman collections.
 
     ./.venv/bin/python tools/build_postman.py
 
-Writes two collections + environments under postman/:
+Writes two collections under postman/ (each carries its own defaults, so no
+environment file is needed):
   digilux-ir-local  everything, against tools/local_api.py (app user,
                     reviewer and controller, simulated by headers)
   digilux-ir-dev    the deployed API: app user and reviewer (Cognito) and a
@@ -492,7 +493,7 @@ local_collection = {
     },
     "item": local_items, "event": [], "variable": [],
 }
-local_env = {
+local_defaults = {
     "name": "Digilux IR local",
     "values": [
         {"key": "baseUrl", "value": "http://127.0.0.1:8000", "type": "default", "enabled": True},
@@ -680,23 +681,16 @@ dev_collection = {
                "script": {"type": "text/javascript", "exec": AUTO_AUTH.strip().splitlines()}}],
     "variable": [{"key": k, "value": v, "type": "string"} for k, v, _ in DEV_DEFAULTS],
 }
-dev_env = {
-    "name": "Digilux IR dev",
-    "values": [{"key": k, "value": v, "type": t, "enabled": True} for k, v, t in DEV_DEFAULTS],
-    "_postman_variable_scope": "environment",
-}
 
 # The local collection also carries its defaults, so it runs with no environment.
 local_collection["variable"] = [{"key": e["key"], "value": e["value"], "type": "string"}
-                                for e in local_env["values"]]
+                                for e in local_defaults["values"]]
 
 out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "postman")
 os.makedirs(out, exist_ok=True)
-for stem, coll, env in (("digilux-ir-local", local_collection, local_env),
-                        ("digilux-ir-dev", dev_collection, dev_env)):
+for stem, coll in (("digilux-ir-local", local_collection),
+                   ("digilux-ir-dev", dev_collection)):
     with open(os.path.join(out, f"{stem}.postman_collection.json"), "w") as f:
         json.dump(coll, f, indent=2)
-    with open(os.path.join(out, f"{stem}.postman_environment.json"), "w") as f:
-        json.dump(env, f, indent=2)
     count = sum(len(folder["item"]) for folder in coll["item"])
     print(f"wrote {stem}: {count} requests")
