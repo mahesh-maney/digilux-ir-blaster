@@ -33,6 +33,14 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+# One processor architecture for the functions AND for the packaged native
+# libraries (cryptography, cffi). CDK bundles inside Docker, which otherwise
+# uses the build machine's architecture: a deploy from an Apple Silicon Mac
+# packaged aarch64 wheels into x86_64 functions, `cryptography` could not
+# load, and every encrypted response failed (SERVICE_UNAVAILABLE).
+ARCHITECTURE = lambda_.Architecture.X86_64
+_PIP_PLATFORM = {"x86_64": "manylinux2014_x86_64", "arm64": "manylinux2014_aarch64"}
+
 LAMBDA_ROOT = os.path.join(os.path.dirname(os.path.dirname(__file__)), "lambda")
 
 
@@ -128,9 +136,13 @@ class LambdaStack(Stack):
                 exclude=["**/__pycache__", "**/*.pyc", "**/.cache"],
                 bundling=cdk.BundlingOptions(
                     image=lambda_.Runtime.PYTHON_3_12.bundling_image,
+                    platform=ARCHITECTURE.docker_platform,
                     command=[
                         "bash", "-c",
                         "pip install --no-cache-dir --target /asset-output "
+                        f"--platform {_PIP_PLATFORM[ARCHITECTURE.name]} "
+                        "--implementation cp --python-version 3.12 "
+                        "--only-binary=:all: "
                         "-r /asset-input/requirements.txt && "
                         "cp -au /asset-input/. /asset-output/ && "
                         "rm -rf /asset-output/requirements.txt",
@@ -281,6 +293,7 @@ class LambdaStack(Stack):
                 f"{name}Fn",
                 function_name=f"{prefix}-{name.lower()}",
                 runtime=runtime,
+                architecture=ARCHITECTURE,
                 handler=handler_path,
                 code=code,
                 role=role,
