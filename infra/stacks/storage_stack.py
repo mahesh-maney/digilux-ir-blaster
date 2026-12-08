@@ -11,6 +11,12 @@ Tables
     Catalog items PK "~CATALOG~#..." (markers written on first insert)
     One key space, no GSI, no Scans: every access pattern is a Query.
 
+{dp}-submissions
+    Learned codes awaiting review. PK submission_id; GSI status-index
+    (review_status, queued_at) lists a status without a Scan. Learn writes
+    only here; an approval copies the code into {dp}-codes. TTL per final
+    status from config `submissionRetentionDays`.
+
 {dp}-conflicts
     Durable audit of rejected conflicting uploads; streams feed the RED ALERT.
 
@@ -82,6 +88,27 @@ class StorageStack(Stack):
             point_in_time_recovery_specification=_retained_pitr(),
             **enc_kwargs,
             removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        # Review queue. Learn writes here and never to the codes table; only
+        # an approval moves a code into the master. PITR on: these rows are the
+        # history of who submitted and who approved each master code.
+        self.submissions = dynamodb.Table(
+            self,
+            "IrSubmissions",
+            table_name=f"{prefix}-submissions",
+            partition_key=dynamodb.Attribute(name="submission_id", type=dynamodb.AttributeType.STRING),
+            time_to_live_attribute="expires_at",
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            point_in_time_recovery_specification=_retained_pitr(),
+            **enc_kwargs,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+        self.submissions.add_global_secondary_index(
+            index_name="status-index",
+            partition_key=dynamodb.Attribute(name="review_status", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="queued_at", type=dynamodb.AttributeType.STRING),
+            projection_type=dynamodb.ProjectionType.ALL,
         )
 
         self.conflicts = dynamodb.Table(

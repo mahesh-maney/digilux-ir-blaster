@@ -22,7 +22,8 @@ certificate-to-controller check always runs.
 
 | Caller | Routes | Identity in the harness |
 |---|---|---|
-| App user (a person) | `GET /api/v1/ir/...` | `X-Local-Sub` (any value = signed in). No groups. |
+| App user (a person) | `GET /api/v1/ir/...` | `X-Local-Sub` (any value = signed in). |
+| Reviewer (a person in group `admin`) | `GET /api/v1/ir/submissions[/{id}]`, `POST .../{id}/approve`, `POST .../{id}/reject` | `X-Local-Sub` plus `X-Local-Groups: admin` (the token's `cognito:groups`) |
 | Controller (device) | `POST /api/v1/ir/codes/learn`, `POST /api/v1/ir/codes/download` | `X-Local-Certificate: <controller>` = that controller's certificate signed the request |
 
 For a controller route the harness builds the `requestContext.identity` API
@@ -35,19 +36,28 @@ answers as API Gateway would: `403 Missing Authentication Token`.
 
 ## Walkthrough
 
+Start the harness without `--encrypt` so the learn response can be read
+directly.
+
 ```bash
 B=http://127.0.0.1:8000
 C=(-H 'Content-Type: application/json' -H 'X-Local-Certificate: demo-controller')
+R=(-H 'Content-Type: application/json' -H 'X-Local-Sub: demo-reviewer' -H 'X-Local-Groups: admin')
 
-# controller learns a code (Idempotency-Key required)
-curl -s -X POST "$B/api/v1/ir/codes/learn" "${C[@]}" -H 'Idempotency-Key: learn-0001' -d '{
+# controller learns a code (Idempotency-Key required) -> 202, waiting for review
+SID=$(curl -s -X POST "$B/api/v1/ir/codes/learn" "${C[@]}" -H 'Idempotency-Key: learn-0001' -d '{
   "manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700",
   "button_id":"POWER_TOGGLE",
   "button_code":{"format":"DECODED","protocol":"SAMSUNG32",
-                 "frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}'
+                 "frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}' \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["submission_id"])')
 
-# same key again (a retry) -> stored outcome, no second write
-# controller downloads the model
+# not approved yet -> download is 404
+# the reviewer lists pending codes and approves this one
+curl -s "$B/api/v1/ir/submissions" "${R[@]}"
+curl -s -X POST "$B/api/v1/ir/submissions/$SID/approve" "${R[@]}" -d '{"note":"checked"}'
+
+# controller downloads the model (now has the approved code)
 curl -s -X POST "$B/api/v1/ir/codes/download" "${C[@]}" -d '{
   "manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700"}'
 
@@ -90,8 +100,8 @@ json.loads(AESGCM(b"k"*32).decrypt(D(iv), D(ct) + D(tag), p.encode()))
 
 ## What this proves and what it does not
 
-**Proves:** request parsing, validation, authorization, idempotency, conflict
-detection, catalog consistency, encryption round-trip, rate limiting, and the
+**Proves:** request parsing, validation, authorization (including the reviewer
+group), idempotency, the learn → review → download flow, catalog consistency, encryption round-trip, rate limiting, and the
 error envelopes — with DynamoDB enforcing real transaction and condition
 semantics.
 

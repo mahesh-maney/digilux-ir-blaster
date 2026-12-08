@@ -1,0 +1,677 @@
+"""Review of learned codes: submissions, reviewer authorization, approve/reject.
+
+Run: ./.venv/bin/python tests/test_review.py
+DynamoDB is moto. Learned codes are recorded through submissions.record — the
+function learn calls — and reviewed through the deployed review handler.
+"""
+import contextlib
+import importlib
+import io
+import json
+import os
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lambda"))
+os.environ.update(
+    AWS_DEFAULT_REGION="ap-south-1", AWS_REGION="ap-south-1",
+    AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
+    CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
+    SUBMISSIONS_TABLE="submissions", AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem",
+    RATE_LIMIT_TABLE="rate", LOG_LEVEL="ERROR", RESPONSE_ENCRYPTION="off",
+    RATE_LIMIT_ENABLED="false", AUDIT_ENABLED="true", VERIFY_CONTROLLER="false",
+    PAGINATION_SECRET="pag", PAGINATION_KEY_ID="k1", REVIEWER_GROUP="admin",
+    SUBMISSION_RETENTION_DAYS=json.dumps({"APPROVED": None, "REJECTED": 90,
+                                          "SUPERSEDED": 30}),
+)
+
+import boto3  # noqa: E402
+from botocore.exceptions import ClientError  # noqa: E402
+from moto import mock_aws  # noqa: E402
+
+PASS, FAIL = 0, []
+
+
+def check(name, condition, extra=""):
+    global PASS
+    if condition:
+        PASS += 1
+    else:
+        FAIL.append(f"{name} {str(extra)[:400]}")
+
+
+def code(data, fmt="DECODED"):
+    return {"format": fmt, "protocol": "NEC", "frequency_hz": 38000,
+            "bit_length": 32, "data": data}
+
+
+def event(method, path, *, groups="admin", sub="reviewer-1", body=None, query=None,
+          sid=None, email="reviewer@example.com"):
+    claims = {"sub": sub, "cognito:username": sub, "email": email}
+    if groups is not None:
+        claims["cognito:groups"] = groups
+    return {
+        "httpMethod": method, "path": path,
+        "resource": path.replace(sid, "{submission_id}") if sid else path,
+        "pathParameters": {"submission_id": sid} if sid else None,
+        "headers": {"Content-Type": "application/json"},
+        "queryStringParameters": query,
+        "body": json.dumps(body) if body is not None else None,
+        "requestContext": {"requestId": f"req-{time.time_ns()}",
+                           "authorizer": {"claims": claims}},
+    }
+
+
+with mock_aws():
+    client = boto3.client("dynamodb", region_name="ap-south-1")
+    for name, keys in (
+        ("codes", [("catalog_key", "HASH"), ("sk", "RANGE")]),
+        ("audit", [("record_type", "HASH"), ("sk", "RANGE")]),
+        ("idem", [("pk", "HASH"), ("sk", "RANGE")]),
+        ("rate", [("pk", "HASH"), ("sk", "RANGE")]),
+    ):
+        client.create_table(
+            TableName=name,
+            KeySchema=[{"AttributeName": a, "KeyType": k} for a, k in keys],
+            AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"} for a, _ in keys],
+            BillingMode="PAY_PER_REQUEST")
+    client.create_table(
+        TableName="submissions",
+        KeySchema=[{"AttributeName": "submission_id", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
+                              for a in ("submission_id", "review_status", "queued_at")],
+        GlobalSecondaryIndexes=[{"IndexName": "status-index", "KeySchema": [
+            {"AttributeName": "review_status", "KeyType": "HASH"},
+            {"AttributeName": "queued_at", "KeyType": "RANGE"}],
+            "Projection": {"ProjectionType": "ALL"}}],
+        BillingMode="PAY_PER_REQUEST")
+    res = boto3.resource("dynamodb", region_name="ap-south-1")
+
+    import ir_shared.audit as audit
+    import ir_shared.pagination as pagination
+    import ir_shared.repository as repo
+    import ir_shared.submissions as subs
+    import ir_shared.validators as validators
+
+    for mod in (audit, pagination, repo, subs):
+        importlib.reload(mod)
+    pagination._load_key = lambda kid: b"0" * 32
+    import ir_shared.applog as applog
+    applog._MIN = 20  # INFO: the review log lines are under test
+    import review.handler as review_h
+
+    review_h = importlib.reload(review_h)
+    review = review_h.handler
+    import catalog.handler as catalog_h
+    import codes.handler as codes_h
+
+    catalog_h = importlib.reload(catalog_h)
+    codes_h = importlib.reload(codes_h)
+
+    def app_get(module, path, query):
+        """A plain signed-in app user (no groups), as the mobile app calls."""
+        out = module.handler(event("GET", path, groups=None, sub="app-user",
+                                   query=query), None)
+        return out["statusCode"], json.loads(out["body"])
+
+    def served_codes(model="RM-1"):
+        status, body = app_get(codes_h, "/api/v1/ir/codes",
+                               {"manufacturer": "Acme", "device_type": "TV",
+                                "model_number": model})
+        if status != 200:
+            return status, []
+        return status, sorted(c["button_code"]["data"] for c in body["data"]["codes"])
+
+    def served_models():
+        status, body = app_get(catalog_h, "/api/v1/ir/models",
+                               {"manufacturer": "Acme", "device_type": "TV"})
+        return body["data"]["models"] if status == 200 else None
+
+    LOG = []
+
+    def call(method, path, **kw):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            out = review(event(method, path, **kw), None)
+        LOG.extend(json.loads(line) for line in buf.getvalue().splitlines()
+                   if line.startswith("{"))
+        return out["statusCode"], json.loads(out["body"])
+
+    def logged(message):
+        return [line for line in LOG if line.get("message") == message]
+
+    def metric_count(name):
+        return sum(1 for line in LOG if name in line and "_aws" in line)
+
+    def audits(outcome):
+        return [a for a in res.Table("audit").scan()["Items"]
+                if a["action"] == "codes:review" and a["outcome"] == outcome]
+
+    def learn(controller, data, button="POWER_ON", model="RM-1", fmt_code=None):
+        return subs.record(controller_id=controller, manufacturer="Acme",
+                           device_type="TV", model_number=model, button_id=button,
+                           button_code=fmt_code or code(data), operation_id=1)
+
+    def row(sid):
+        return res.Table("submissions").get_item(Key={"submission_id": sid}).get("Item")
+
+    def master(button="POWER_ON", model="RM-1"):
+        return repo.get_code("Acme", "TV", model, button)
+
+    def approve(sid, **body):
+        return call("POST", f"/api/v1/ir/submissions/{sid}/approve", body=body, sid=sid)
+
+    def reject(sid, reason="wrong code"):
+        body = {} if reason is None else {"reason": reason}
+        return call("POST", f"/api/v1/ir/submissions/{sid}/reject", body=body, sid=sid)
+
+    # ══ who may review ═════════════════════════════════════════════════════
+    for label, groups in (("no groups", None), ("sub-user only", "sub-user"),
+                          ("a look-alike group", "admins")):
+        status, body = call("GET", "/api/v1/ir/submissions", groups=groups, sub="u-1")
+        check(f"{label}: list -> 403", status == 403, (status, body))
+        check(f"{label}: REVIEWER_NOT_AUTHORIZED with a message",
+              body["error"]["error_code"] == "REVIEWER_NOT_AUTHORIZED"
+              and body["error"]["message"] == "Your account is not permitted to review IR codes"
+              and body["error"]["details"]["required_group"] == "admin", body)
+    denials = [a for a in res.Table("audit").scan()["Items"]
+               if a["record_type"] == "SECURITY" and a["outcome"] == "REVIEWER_NOT_AUTHORIZED"]
+    check("denied review attempts are audited as SECURITY", len(denials) == 3, len(denials))
+
+    for groups in ("admin", "sub-user,admin", "[sub-user admin]", ["admin"]):
+        ident = validators.user_identity({"sub": "x", "cognito:groups": groups})
+        check(f"group claim {groups!r} grants review", "review" in ident["roles"], ident)
+    ident = validators.user_identity({"sub": "x", "cognito:groups": "sub-user"})
+    check("a plain user can still read", ident["roles"] == {"read"}, ident)
+    os.environ["REVIEWER_GROUP"] = "ir-reviewers"
+    ident = validators.user_identity({"sub": "x", "cognito:groups": "admin"})
+    check("the reviewer group comes from configuration", "review" not in ident["roles"])
+    os.environ["REVIEWER_GROUP"] = "admin"
+
+    a = learn("ctrl-a", "00ff00ff")
+    sid_a = a["submission_id"]
+    for method, path, body in (
+            ("GET", f"/api/v1/ir/submissions/{sid_a}", None),
+            ("POST", f"/api/v1/ir/submissions/{sid_a}/approve", {}),
+            ("POST", f"/api/v1/ir/submissions/{sid_a}/reject", {"reason": "x"})):
+        status, _ = call(method, path, groups="sub-user", sub="u-1", body=body, sid=sid_a)
+        check(f"non-reviewer {method} {path.rsplit('/', 1)[-1]} -> 403", status == 403, status)
+    check("a refused approval changed nothing",
+          row(sid_a)["review_status"] == "PENDING" and master() is None)
+
+    # ══ learning records submissions only ══════════════════════════════════
+    check("first learn is PENDING", a["review_status"] == "PENDING"
+          and a["submission_count"] == 1 and not a["reopened"], a)
+    again = learn("ctrl-b", "00ff00ff")
+    check("same code again joins the submission",
+          again["submission_id"] == sid_a and again["submission_count"] == 2
+          and row(sid_a)["controllers_sample"] == {"ctrl-a", "ctrl-b"}
+          and row(sid_a)["controller_count"] == 2, again)
+    again = learn("ctrl-a", "00ff00ff")
+    check("the same controller again counts a submission, not a controller",
+          row(sid_a)["submission_count"] == 3 and row(sid_a)["controller_count"] == 2,
+          row(sid_a))
+    check("a DECODED code stores no raw_signature at all",
+          "raw_signature" not in row(sid_a), row(sid_a))
+    check("markers stay out of the review list",
+          all("review_status" not in i for i in res.Table("submissions").scan()["Items"]
+              if "#CTRL#" in i["submission_id"]))
+    raw1 = {"format": "RAW", "frequency_hz": 38000, "starts_with": "MARK",
+            "data": [9000, 4500, 560, 1690]}
+    raw2 = {**raw1, "data": [9010, 4490, 562, 1688]}
+    r1 = learn("ctrl-a", None, button="VOLUME_UP", fmt_code=raw1)
+    r2 = learn("ctrl-b", None, button="VOLUME_UP", fmt_code=raw2)
+    check("near-identical RAW captures share one submission",
+          r1["submission_id"] == r2["submission_id"], (r1, r2))
+    check("a RAW code keeps its raw_signature",
+          len(row(r1["submission_id"]).get("raw_signature", "")) == 64)
+    b = learn("ctrl-c", "11ee11ee")
+    sid_b = b["submission_id"]
+    check("a different code is a separate submission", sid_b != sid_a)
+    check("pending codes are not served by GET /codes", served_codes() == (404, []),
+          served_codes())
+    check("pending codes are not in the catalog", served_models() == [], served_models())
+    status, _ = app_get(catalog_h, "/api/v1/ir/manufacturers", {})
+    check("the manufacturer list is empty while everything is pending",
+          app_get(catalog_h, "/api/v1/ir/manufacturers", {})[1]["data"]["manufacturers"] == [])
+    check("learning wrote nothing to the master table",
+          res.Table("codes").scan()["Count"] == 0)
+    check("PENDING rows do not expire", "expires_at" not in row(sid_a))
+
+    # ══ list and detail ════════════════════════════════════════════════════
+    status, body = call("GET", "/api/v1/ir/submissions")
+    rows = body["data"]["submissions"]
+    check("list defaults to PENDING, oldest first",
+          status == 200 and [r["submission_id"] for r in rows][0] == sid_a
+          and all(r["review_status"] == "PENDING" for r in rows) and len(rows) == 3, body)
+    check("list shows counts and NO_MASTER",
+          rows[0]["submission_count"] == 3 and rows[0]["controller_count"] == 2
+          and rows[0]["master_comparison"] == "NO_MASTER", rows[0])
+    check("list never returns the code itself", "button_code" not in rows[0], rows[0])
+
+    status, body = call("GET", "/api/v1/ir/submissions", query={"limit": "2"})
+    token = body["data"]["next_token"]
+    status2, body2 = call("GET", "/api/v1/ir/submissions",
+                          query={"limit": "2", "next_token": token})
+    check("pages through with next_token",
+          status == 200 and token and status2 == 200
+          and len(body["data"]["submissions"]) + len(body2["data"]["submissions"]) == 3,
+          (body, body2))
+    status, _ = call("GET", "/api/v1/ir/submissions",
+                     query={"status": "APPROVED", "next_token": token})
+    check("a token for other filters is refused", status == 400, status)
+    status, _ = call("GET", "/api/v1/ir/submissions", query={"status": "LOST"})
+    check("unknown status -> 400", status == 400, status)
+    status, body = call("GET", "/api/v1/ir/submissions", query={"manufacturer": "Nobody"})
+    check("manufacturer filter", status == 200 and body["data"]["submissions"] == [], body)
+    status, body = call("GET", "/api/v1/ir/submissions",
+                        query={"manufacturer": "acme", "device_type": "Television"})
+    check("filters are normalised", len(body["data"]["submissions"]) == 3, body)
+
+    status, body = call("GET", f"/api/v1/ir/submissions/{sid_a}", sid=sid_a)
+    check("detail includes the code and the controllers",
+          status == 200 and body["data"]["button_code"]["data"] == "00ff00ff"
+          and body["data"]["controllers_sample"] == ["ctrl-a", "ctrl-b"]
+          and body["data"]["controller_count"] == 2
+          and body["data"]["master"] is None, body)
+    status, body = call("GET", "/api/v1/ir/submissions/" + "0" * 32, sid="0" * 32)
+    check("unknown submission -> 404 SUBMISSION_NOT_FOUND",
+          status == 404 and body["error"]["error_code"] == "SUBMISSION_NOT_FOUND", body)
+    status, _ = call("GET", "/api/v1/ir/submissions/not-an-id", sid="not-an-id")
+    check("malformed submission id -> 400", status == 400, status)
+
+    # ══ approve ════════════════════════════════════════════════════════════
+    status, _ = approve(sid_a, replace_master="yes")
+    check("replace_master must be a boolean", status == 400, status)
+    status, _ = approve(sid_a, note="x" * 501)
+    check("an over-long note -> 400", status == 400, status)
+
+    status, body = approve(sid_a, note="verified on the bench")
+    check("approve -> 200 IR_SUBMISSION_APPROVED INSERTED",
+          status == 200 and body["code"] == "IR_SUBMISSION_APPROVED"
+          and body["data"]["master_action"] == "INSERTED"
+          and body["data"]["review_status"] == "APPROVED", body)
+    m = master()
+    check("the master now holds the approved code",
+          m and m["button_code"]["data"] == "00ff00ff"
+          and m["approved_submission_id"] == sid_a and m["approved_by"] == "reviewer-1"
+          and m["first_learned_by"] == "ctrl-a" and "raw_signature" not in m, m)
+    check("the approved row records master_action INSERTED",
+          row(sid_a)["master_action"] == "INSERTED", row(sid_a))
+    check("the submission keeps the review",
+          row(sid_a)["reviewed_by"] == "reviewer-1"
+          and row(sid_a)["reviewed_by_name"] == "reviewer@example.com"
+          and row(sid_a)["review_note"] == "verified on the bench"
+          and "expires_at" not in row(sid_a), row(sid_a))
+    check("after approval GET /codes serves exactly the approved code",
+          served_codes() == (200, ["00ff00ff"]), served_codes())
+    check("after approval the catalog lists the model", served_models() == ["RM-1"])
+    check("the model is now in the catalog",
+          repo.list_models("Acme", "TV")[0] == ["RM-1"])
+
+    status, body = approve(sid_a)
+    check("approving twice -> 409 SUBMISSION_ALREADY_REVIEWED",
+          status == 409 and body["error"]["error_code"] == "SUBMISSION_ALREADY_REVIEWED"
+          and body["error"]["details"]["review_status"] == "APPROVED", body)
+    status, _ = reject(sid_a)
+    check("rejecting an approved submission -> 409", status == 409, status)
+
+    status, body = call("GET", f"/api/v1/ir/submissions/{sid_b}", sid=sid_b)
+    check("detail shows the different master",
+          body["data"]["master_comparison"] == "DIFFERS_FROM_MASTER"
+          and body["data"]["master"]["approved_submission_id"] == sid_a, body)
+
+    status, body = approve(sid_b)
+    check("approving over a different master -> 409 MASTER_CODE_EXISTS",
+          status == 409 and body["error"]["error_code"] == "MASTER_CODE_EXISTS"
+          and body["error"]["details"]["master_code"]["data"] == "00ff00ff"
+          and body["error"]["details"]["submitted_code"]["data"] == "11ee11ee", body)
+    check("the refused approval left both rows as they were",
+          row(sid_b)["review_status"] == "PENDING"
+          and master()["button_code"]["data"] == "00ff00ff")
+
+    status, body = approve(sid_b, replace_master=True, note="old code was wrong")
+    check("replace_master=true -> 200 REPLACED",
+          status == 200 and body["data"]["master_action"] == "REPLACED"
+          and row(sid_b)["master_action"] == "REPLACED", body)
+    m = master()
+    check("the master holds the replacement",
+          m["button_code"]["data"] == "11ee11ee" and m["approved_submission_id"] == sid_b
+          and m["replaced_code_hash"] == row(sid_a)["code_hash"], m)
+    old = row(sid_a)
+    check("the old master's submission is SUPERSEDED with retention",
+          old["review_status"] == "SUPERSEDED" and old["superseded_by"] == sid_b
+          and 29 * 86400 < int(old["expires_at"]) - time.time() <= 30 * 86400, old)
+    approvals = [x for x in res.Table("audit").scan()["Items"]
+                 if x["action"] == "codes:review" and x["outcome"] == "APPROVED"]
+    replaced = [x for x in approvals if x["details"].get("master_action") == "REPLACED"]
+    check("the replaced code is kept in the audit trail",
+          replaced and replaced[0]["details"]["previous_button_code"]["data"] == "00ff00ff"
+          and replaced[0]["details"]["previous_submission_id"] == sid_a, replaced)
+
+    # A seeded master (no submission) that equals a learned code.
+    repo.upsert_code(controller_id="SEED", request_id="seed-1", manufacturer="Acme",
+                     device_type="TV", model_number="RM-2", button_id="POWER_ON",
+                     button_code=code("22dd22dd"), operation_id=1)
+    seeded = learn("ctrl-a", "22dd22dd", model="RM-2")
+    status, body = call("GET", "/api/v1/ir/submissions")
+    listed = {r["submission_id"]: r for r in body["data"]["submissions"]}
+    check("list shows SAME_AS_MASTER for a seeded code",
+          listed[seeded["submission_id"]]["master_comparison"] == "SAME_AS_MASTER", listed)
+    status, body = approve(seeded["submission_id"])
+    check("approving the same code -> ALREADY_MASTER",
+          status == 200 and body["data"]["master_action"] == "ALREADY_MASTER"
+          and master(model="RM-2")["approved_submission_id"] == seeded["submission_id"], body)
+
+    # ══ reject ═════════════════════════════════════════════════════════════
+    c = learn("ctrl-d", "33cc33cc")
+    sid_c = c["submission_id"]
+    status, _ = reject(sid_c, reason=None)
+    check("reject without a reason -> 400", status == 400, status)
+    status, _ = reject(sid_c, reason="   ")
+    check("reject with a blank reason -> 400", status == 400, status)
+    status, body = reject(sid_c, reason="captured the wrong remote")
+    check("reject -> 200 IR_SUBMISSION_REJECTED",
+          status == 200 and body["code"] == "IR_SUBMISSION_REJECTED"
+          and body["data"]["review_status"] == "REJECTED", body)
+    check("rejected rows expire after the configured 90 days",
+          89 * 86400 < int(row(sid_c)["expires_at"]) - time.time() <= 90 * 86400, row(sid_c))
+    check("a rejected code is never served", served_codes() == (200, ["11ee11ee"]),
+          served_codes())
+    check("reject did not touch the master",
+          master()["button_code"]["data"] == "11ee11ee")
+    status, body = reject(sid_c)
+    check("rejecting twice -> 409", status == 409
+          and body["error"]["details"]["review_status"] == "REJECTED", body)
+    status, _ = approve(sid_c)
+    check("approving a rejected submission -> 409", status == 409, status)
+    status, _ = reject("f" * 32)
+    check("rejecting an unknown submission -> 404", status == 404, status)
+
+    # ══ learning again after a decision ════════════════════════════════════
+    again = learn("ctrl-e", "33cc33cc")
+    r = row(sid_c)
+    check("a rejected code learned again is PENDING again",
+          again["review_status"] == "PENDING" and again["reopened"]
+          and r["review_status"] == "PENDING" and "expires_at" not in r
+          and "reviewed_by" not in r, r)
+    check("the earlier rejection stays visible",
+          r["last_rejection"]["reason"] == "captured the wrong remote", r)
+    again = learn("ctrl-f", "11ee11ee")
+    check("the approved code learned again stays APPROVED and counts",
+          again["review_status"] == "APPROVED" and row(sid_b)["submission_count"] == 2,
+          again)
+    again = learn("ctrl-f", "00ff00ff")
+    check("a superseded code learned again is PENDING again",
+          again["review_status"] == "PENDING" and row(sid_a)["review_status"] == "PENDING"
+          and "superseded_by" not in row(sid_a), row(sid_a))
+    status, body = call("GET", "/api/v1/ir/submissions", query={"status": "APPROVED"})
+    check("list by APPROVED", status == 200 and {r["submission_id"]
+          for r in body["data"]["submissions"]} == {sid_b, seeded["submission_id"]}, body)
+
+    # ══ controller sample is bounded, count stays exact ═══════════════════
+    many = None
+    for i in range(subs.CONTROLLER_SAMPLE + 10):
+        many = learn(f"bulk-{i:03d}", "77887788", button="BACK")
+    r = row(many["submission_id"])
+    check("the sample stops at CONTROLLER_SAMPLE",
+          len(r["controllers_sample"]) == subs.CONTROLLER_SAMPLE, len(r["controllers_sample"]))
+    check("controller_count stays exact past the sample",
+          r["controller_count"] == subs.CONTROLLER_SAMPLE + 10
+          and many["controller_count"] == subs.CONTROLLER_SAMPLE + 10, r["controller_count"])
+    learn("bulk-059", "77887788", button="BACK")
+    check("a controller beyond the sample is not counted twice",
+          row(many["submission_id"])["controller_count"] == subs.CONTROLLER_SAMPLE + 10)
+
+    # A row removed by TTL leaves its markers behind; learning again works.
+    gone = learn("ctrl-x", "88778877", button="HOME")
+    res.Table("submissions").delete_item(Key={"submission_id": gone["submission_id"]})
+    back = learn("ctrl-x", "88778877", button="HOME")
+    check("learning again after the row expired starts a fresh row",
+          back["review_status"] == "PENDING" and back["controller_count"] == 1
+          and row(gone["submission_id"])["controller_count"] == 1, back)
+
+    # ══ logs, metrics and audit of review actions ══════════════════════════
+    refused = audits("REFUSED")
+    reasons = sorted(r["details"]["reason"] for r in refused)
+    check("refused approvals and rejections are audited",
+          reasons.count("MASTER_CODE_EXISTS") == 1
+          and reasons.count("SUBMISSION_ALREADY_REVIEWED") >= 3
+          and "SUBMISSION_NOT_FOUND" in reasons, reasons)
+    mce = [r for r in refused if r["details"]["reason"] == "MASTER_CODE_EXISTS"][0]
+    check("a refusal names the reviewer, submission and attempt",
+          mce["actor"] == "reviewer-1" and mce["details"]["submission_id"] == sid_b
+          and mce["details"]["attempted"] == "APPROVE"
+          and mce["details"]["replace_master"] is False, mce)
+    twice = [r for r in refused if r["details"]["reason"] == "SUBMISSION_ALREADY_REVIEWED"][0]
+    check("an already-reviewed refusal says who reviewed it",
+          twice["details"]["review_status"] and twice["details"]["reviewed_by"], twice)
+    check("a malformed request is not audited as a refusal",
+          all(r["details"]["reason"] != "INVALID_REQUEST" for r in refused))
+    approved_logs = logged("submission approved")
+    check("approvals are logged with submission and master_action",
+          {(line["submission_id"], line["master_action"]) for line in approved_logs}
+          >= {(sid_a, "INSERTED"), (sid_b, "REPLACED")}, approved_logs)
+    check("log lines carry no code content",
+          all("button_code" not in line and "00ff00ff" not in json.dumps(line)
+              for line in LOG), [line for line in LOG if "00ff00ff" in json.dumps(line)][:1])
+    check("rejections are logged", any(line["submission_id"] == sid_c
+                                       for line in logged("submission rejected")))
+    check("refusals are logged", len(logged("review refused")) == len(refused))
+    check("review metrics are emitted",
+          metric_count("SubmissionApproved") == 3 and metric_count("MasterReplaced") == 1
+          and metric_count("SubmissionRejected") == 1
+          and metric_count("ReviewRefused") == len(refused),
+          {n: metric_count(n) for n in ("SubmissionApproved", "MasterReplaced",
+                                        "SubmissionRejected", "ReviewRefused")})
+    check("audit rows expire after the configured audit retention",
+          all(85 * 86400 < int(a["expires_at"]) - time.time() <= 90 * 86400
+              for a in audits("APPROVED")))
+
+    # ══ more review edges ══════════════════════════════════════════════════
+    # Replacing a seeded master: there is no submission to supersede, and the
+    # seeded code survives in the audit row.
+    seed_two = learn("ctrl-a", "12341234", model="RM-2")
+    status, body = approve(seed_two["submission_id"], replace_master=True)
+    check("replacing a seeded master -> REPLACED",
+          status == 200 and body["data"]["master_action"] == "REPLACED", body)
+    replaced_seed = [a for a in audits("APPROVED")
+                     if a["details"]["submission_id"] == seed_two["submission_id"]][0]
+    check("the replaced seed code is kept in the audit row",
+          replaced_seed["details"]["previous_button_code"]["data"] == "22dd22dd"
+          and replaced_seed["details"]["previous_submission_id"] == seeded["submission_id"],
+          replaced_seed["details"])
+    check("the seed's approval row is now SUPERSEDED",
+          row(seeded["submission_id"])["review_status"] == "SUPERSEDED")
+    repo.upsert_code(controller_id="SEED", request_id="seed-2", manufacturer="Acme",
+                     device_type="TV", model_number="RM-5", button_id="POWER_ON",
+                     button_code=code("abababab"), operation_id=1)
+    over_seed = learn("ctrl-a", "cdcdcdcd", model="RM-5")
+    status, body = approve(over_seed["submission_id"], replace_master=True)
+    check("replacing a master that has no submission works",
+          status == 200 and body["data"]["master_action"] == "REPLACED"
+          and master(model="RM-5")["button_code"]["data"] == "cdcdcdcd", body)
+
+    # Approved-row retention is honoured when configured.
+    os.environ["SUBMISSION_RETENTION_DAYS"] = json.dumps(
+        {"APPROVED": 365, "REJECTED": 90, "SUPERSEDED": 30})
+    kept = learn("ctrl-a", "13131313", model="RM-6")
+    approve(kept["submission_id"])
+    check("APPROVED retention sets expires_at when configured",
+          364 * 86400 < int(row(kept["submission_id"])["expires_at"]) - time.time()
+          <= 365 * 86400, row(kept["submission_id"]))
+    os.environ["SUBMISSION_RETENTION_DAYS"] = json.dumps(
+        {"APPROVED": None, "REJECTED": 90, "SUPERSEDED": 30})
+
+    # Input handling.
+    upper = learn("ctrl-a", "14141414", model="RM-7")
+    sid_up = upper["submission_id"].upper()
+    status, body = call("GET", f"/api/v1/ir/submissions/{sid_up}", sid=sid_up)
+    check("an upper-case submission id is accepted",
+          status == 200 and body["data"]["submission_id"] == upper["submission_id"], body)
+    status, _ = approve(upper["submission_id"], note=42)
+    check("a non-string note -> 400", status == 400, status)
+    status, _ = reject(upper["submission_id"], reason="x" * 501)
+    check("an over-long reason -> 400", status == 400, status)
+    check("400s change nothing", row(upper["submission_id"])["review_status"] == "PENDING")
+    for limit in ("0", "101", "abc"):
+        status, _ = call("GET", "/api/v1/ir/submissions", query={"limit": limit})
+        check(f"list limit {limit} -> 400", status == 400, status)
+    status, _ = call("POST", "/api/v1/ir/submissions", body={})
+    check("POST on the list route -> 400", status == 400, status)
+    status, _ = call("POST", f"/api/v1/ir/submissions/{upper['submission_id']}",
+                     body={}, sid=upper["submission_id"])
+    check("POST on the detail route -> 400", status == 400, status)
+    sid = upper["submission_id"]
+    out = review(event("GET", f"/api/v1/ir/submissions/{sid}/approve", sid=sid), None)
+    check("GET on the approve route -> not an approval",
+          out["statusCode"] == 200 and row(sid)["review_status"] == "PENDING",
+          out["statusCode"])
+
+    # Learning a PENDING code again keeps its place; a reopened code goes to
+    # the back of the queue.
+    before = row(sid_c)["queued_at"]
+    learn("ctrl-y", "33cc33cc")
+    check("learning a pending code again keeps its queue position",
+          row(sid_c)["queued_at"] == before)
+    reject(sid_c, reason="still wrong")
+    time.sleep(0.01)
+    learn("ctrl-z", "33cc33cc")
+    status, body = call("GET", "/api/v1/ir/submissions")
+    ids = [r["submission_id"] for r in body["data"]["submissions"]]
+    check("a reopened submission goes to the back of the queue",
+          status == 200 and ids[-1] == sid_c, ids)
+
+    # More than 100 rows on one page: master lookups are batched.
+    for i in range(105):
+        learn("ctrl-a", f"{i:08x}", model=f"BULK-{i:03d}")
+    status, body = call("GET", "/api/v1/ir/submissions", query={"limit": "100"})
+    check("a 100-row page resolves every master comparison",
+          status == 200 and len(body["data"]["submissions"]) == 100
+          and all(r["master_comparison"] for r in body["data"]["submissions"]), status)
+    keys = [{"catalog_key": f"K{i}", "sk": "BUTTON#X", "manufacturer": "m",
+             "device_type": "TV", "model_number": "m", "button_id": "X"} for i in range(150)]
+    calls_made, real_batch = [0], repo._ddb.batch_get_item
+
+    def _batch(**kw):
+        calls_made[0] += 1
+        out = real_batch(**kw)
+        if calls_made[0] == 1:  # pretend DynamoDB deferred some keys
+            first = kw["RequestItems"][repo.CODES_TABLE]
+            out["UnprocessedKeys"] = {repo.CODES_TABLE: {
+                "Keys": first["Keys"][:3], "ConsistentRead": True}}
+        return out
+    repo._ddb.batch_get_item = _batch
+    subs.masters_for(keys)
+    repo._ddb.batch_get_item = real_batch
+    check("master lookups chunk at 100 and retry unprocessed keys",
+          calls_made[0] == 3, calls_made[0])
+
+    # Configuration and dependency failures are 500s that change nothing.
+    os.environ.pop("SUBMISSIONS_TABLE")
+    status, body = call("GET", "/api/v1/ir/submissions")
+    os.environ["SUBMISSIONS_TABLE"] = "submissions"
+    check("missing SUBMISSIONS_TABLE -> 500 CONFIGURATION_ERROR",
+          status == 500 and body["error"]["error_code"] == "CONFIGURATION_ERROR", body)
+    broken = learn("ctrl-a", "15151515", model="RM-8")
+    approvals_before = len(audits("APPROVED"))
+
+    def _throttled(**kw):
+        raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException",
+                                     "Message": "x"}}, "TransactWriteItems")
+    saved_tx = subs._ddb.meta.client.transact_write_items
+    subs._ddb.meta.client.transact_write_items = _throttled
+    status, _ = approve(broken["submission_id"])
+    subs._ddb.meta.client.transact_write_items = saved_tx
+    check("a DynamoDB failure during approve -> 500, nothing approved",
+          status == 500 and row(broken["submission_id"])["review_status"] == "PENDING"
+          and len(audits("APPROVED")) == approvals_before, status)
+
+    real_table = subs._table
+
+    class _ThrottledTable:
+        def __init__(self, table):
+            self._t = table
+
+        def __getattr__(self, name):
+            return getattr(self._t, name)
+
+        def update_item(self, **kw):
+            _throttled()
+    subs._table = lambda: _ThrottledTable(real_table())
+    status, _ = reject(broken["submission_id"])
+    subs._table = real_table
+    check("a DynamoDB failure during reject -> 500, nothing rejected",
+          status == 500 and row(broken["submission_id"])["review_status"] == "PENDING",
+          status)
+    check("dependency failures are not audited as refusals",
+          all(r["details"]["submission_id"] != broken["submission_id"]
+              for r in audits("REFUSED")))
+
+    # ══ races ══════════════════════════════════════════════════════════════
+    d = learn("ctrl-a", "44bb44bb", button="MUTE")
+    real_get = subs.get
+    # Another reviewer approves between our read and our write.
+    subs.get = lambda sid: {**real_get(sid), "review_status": "PENDING"}
+    res.Table("submissions").update_item(
+        Key={"submission_id": d["submission_id"]},
+        UpdateExpression="SET review_status = :r",
+        ExpressionAttributeValues={":r": "REJECTED"})
+    calls = [0]
+
+    def _get_then_truth(sid):
+        calls[0] += 1
+        return {**real_get(sid), "review_status": "PENDING"} if calls[0] == 1 else real_get(sid)
+    subs.get = _get_then_truth
+    status, body = approve(d["submission_id"])
+    check("losing the race to another reviewer -> 409",
+          status == 409 and body["error"]["error_code"] == "SUBMISSION_ALREADY_REVIEWED", body)
+    subs.get = real_get
+
+    e = learn("ctrl-a", "55aa55aa", button="MUTE", model="RM-3")
+    real_codes_table = repo.codes_table
+
+    class _StaleRead:
+        """Reports no master, while one is written before our transaction."""
+        def get_item(self, **kw):
+            real_codes_table().put_item(Item={**kw["Key"], "code_hash": "other",
+                                              "button_code": code("99999999")})
+            return {}
+    repo.codes_table = lambda: _StaleRead()
+    status, body = approve(e["submission_id"])
+    repo.codes_table = real_codes_table
+    check("a master written mid-approval -> 503, nothing half-written",
+          status == 503 and row(e["submission_id"])["review_status"] == "PENDING"
+          and master(button="MUTE", model="RM-3")["code_hash"] == "other", body)
+
+    # Learn retries a status change that raced a review, then gives up cleanly.
+    real_tx = subs._ddb.meta.client.transact_write_items
+
+    def _always_cancel(**kw):
+        raise ClientError({"Error": {"Code": "TransactionCanceledException",
+                                     "Message": "x"}}, "TransactWriteItems")
+    subs._ddb.meta.client.transact_write_items = _always_cancel
+    try:
+        learn("ctrl-a", "66996699", button="MUTE", model="RM-4")
+        outcome = None
+    except Exception as exc:  # noqa: BLE001
+        outcome = getattr(exc, "code", type(exc).__name__)
+    subs._ddb.meta.client.transact_write_items = real_tx
+    check("learn gives up with 503 after repeated races",
+          outcome == "SERVICE_UNAVAILABLE", outcome)
+
+    # ══ retention configuration ════════════════════════════════════════════
+    check("APPROVED null keeps forever", subs.retention_days("APPROVED") is None)
+    check("PENDING never expires", subs.retention_days("PENDING") is None)
+    os.environ["SUBMISSION_RETENTION_DAYS"] = "not json"
+    check("bad retention config keeps rows", subs.retention_days("REJECTED") is None)
+    os.environ["SUBMISSION_RETENTION_DAYS"] = json.dumps({"APPROVED": 365})
+    check("APPROVED retention is configurable", subs.retention_days("APPROVED") == 365)
+    os.environ["SUBMISSION_RETENTION_DAYS"] = ""
+    check("no retention config keeps rows", subs.retention_days("REJECTED") is None)
+
+print(f"\n{PASS} passed, {len(FAIL)} failed")
+for f in FAIL:
+    print("  FAIL:", f)
+sys.exit(1 if FAIL else 0)

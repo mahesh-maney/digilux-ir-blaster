@@ -37,6 +37,12 @@ METRIC_NAMES = {
     "ConflictReplay": "Count",
     "ResponseTooLarge": "Count",
     "LatencyMs": "Milliseconds",
+    # Learned-code review
+    "CodeSubmitted": "Count",
+    "SubmissionApproved": "Count",
+    "SubmissionRejected": "Count",
+    "MasterReplaced": "Count",
+    "ReviewRefused": "Count",
 }
 
 
@@ -47,13 +53,17 @@ def emit(name: str, value: float = 1, *, unit: str | None = None, **dimensions) 
     dims = {"Environment": ENVIRONMENT}
     dims.update({k: str(v) for k, v in dimensions.items() if v is not None})
     dim_names = list(dims.keys())
+    # Publish under {Environment} as well as {Environment, Route}. CloudWatch
+    # treats each dimension set as a separate metric, and the alarms watch
+    # {Environment} alone: with only the full set they never saw a datapoint.
+    dim_sets = [["Environment"], dim_names] if dim_names != ["Environment"] else [dim_names]
     applog.info(
         name,
         _aws={
             "CloudWatchMetrics": [
                 {
                     "Namespace": NAMESPACE,
-                    "Dimensions": [dim_names],
+                    "Dimensions": dim_sets,
                     "Metrics": [{"Name": name, "Unit": unit or METRIC_NAMES[name]}],
                 }
             ]

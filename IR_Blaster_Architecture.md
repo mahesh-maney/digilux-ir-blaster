@@ -1,15 +1,17 @@
 # IR Blaster — Cloud Architecture
 
-**Status (7 Dec 2026):** built, deployed to dev (account `986906626244`, `ap-south-1`) and passing end to end in Postman.
+**Status (8 Dec 2026):** built, deployed to dev (account `986906626244`, `ap-south-1`) and passing end to end in Postman.
+**Review of learned codes (sections 5 and 8.1): built and tested locally, not yet deployed to dev.**
 - Infrastructure code: `infra/` (AWS CDK).
 - Controller integration guide: `docs/controller-https-api.md`.
 - Postman collections: `infra/postman/`.
 
 ## 1. What it does
 - A controller learns an IR code from a physical remote and uploads it, one button at a time.
-- The cloud keeps **one shared library**: one authoritative code per manufacturer + device type + model + button.
+- The upload does **not** go into the library directly. It waits in a review queue until a reviewer approves it.
+- The cloud keeps **one shared library** (the master table): one approved code per manufacturer + device type + model + button.
 - Any other controller downloads a model's codes once, stores them in flash and replays them offline.
-- The mobile app only **reads** (catalog, button list, codes). Only controllers **write**.
+- The mobile app only **reads** (catalog, button list, codes). Controllers **submit** codes; only a reviewer (Cognito group `admin`) puts a code into the master table.
 
 ```mermaid
 flowchart LR
@@ -18,27 +20,31 @@ flowchart LR
  P -->|1-hour AWS credentials| C
  C -->|SigV4: learn, download| G[API Gateway]
  A[Mobile app] -->|Cognito token: GET routes| G
- G --> L[Lambdas] --> D[(DynamoDB)]
- D -->|conflict stream| N[Notifier] --> S[SNS email: RED alert]
+ V[Reviewer, group admin] -->|Cognito token: submissions| G
+ G -->|learn| Q[(submissions)]
+ G -->|approve| M[(master: codes)]
+ G -->|download, catalog| M
 ```
 
 ## 2. What is deployed
 - **Stacks:** `digilux-ir-storage`, `digilux-ir-lambda`, `digilux-ir-api`, `digilux-ir-alarms`.
 - **API:** API Gateway REST, stage `dev`; throttled at 20 req/s (burst 40), learn at 10 req/s (burst 20).
-- **Lambdas (Python 3.12):** `catalog`, `codes`, `learn`, `conflict-notifier`, `dictionary-bootstrap`.
+- **Lambdas (Python 3.12):** `catalog`, `codes`, `learn`, `review`, `conflict-notifier`, `dictionary-bootstrap`.
 - **DynamoDB** (on-demand, customer-managed KMS key, point-in-time recovery):
-  - `digilux-ir-codes`: codes and catalog entries (single table).
+  - `digilux-ir-codes`: the **master table**: approved codes and catalog entries (single table).
+  - `digilux-ir-submissions`: learned codes waiting for, or after, review. See section 5.
   - `digilux-ir-buttons`: the button dictionary.
-  - `digilux-ir-conflicts`: rejected conflicting uploads; its stream drives the RED alert.
+  - `digilux-ir-conflicts`: conflicts from the earlier direct-write learn; its stream drives the RED alert. Learn no longer creates conflicts, so this table only holds history.
   - `digilux-ir-audit`, `digilux-ir-idempotency`, `digilux-ir-ratelimit`.
-- **Alerts:** SNS topic `digilux-ir-alerts` emails RED conflicts (at most 30 a minute); CloudWatch alarms watch 5xx, latency and stream lag.
+- **Alerts:** SNS topic `digilux-ir-alerts` emails the alert list. 22 CloudWatch alarms notify it: every master replacement, API 5xx, Lambda errors, throttles and latency, auth denials, rate limiting, and audit or limiter failures.
 - **Secrets:**
   - `digilux-ir-pagination` signs `next_token`.
   - `digilux-ir-encryption` holds the per-controller response keys.
-- **Why DynamoDB:** the rest of the Digilux IoT suite is already AWS serverless on DynamoDB; every access pattern is a key lookup; and a conditional write enforces the one-code rule atomically.
+- **Why DynamoDB:** the rest of the Digilux IoT suite is already AWS serverless on DynamoDB; every access pattern is a key lookup; and one transaction marks a submission approved and writes the master code together.
 
 ## 3. Who can call what
 - **App user:** a Cognito ID token from the existing pool (`ap-south-1_h1o8s7257`) and existing groups. Read-only: the five GET routes.
+- **Reviewer:** an app user in the existing Cognito group **`admin`** ("Application administrators"; the group name is `reviewerGroup` in `infra/config/<env>.json`). Only reviewers may list, approve or reject submissions. Anyone else gets **403 `REVIEWER_NOT_AUTHORIZED`**.
 - **Controller:** its IoT device certificate, the same one it uses for MQTT. No Cognito, no new secret.
   1. It calls the IoT credentials provider with mutual TLS, role alias `digilux-ir-controller`.
   2. It receives 1-hour AWS credentials for `digilux-ir-controller-role`. That role may call only learn and download.
@@ -50,10 +56,10 @@ flowchart LR
   - The controller's subscription in `digilux_controller_subscriptions` is ACTIVE and not expired.
 - **Then, per request:** the rate limit, the `Idempotency-Key` header (learn only), and field validation.
 - **Controller ID** always comes from the certificate. A controller ID sent in the body is ignored.
-- **Why this matters:** every customer downloads the first code stored, so one bad write affects everyone.
+- **Why this matters:** every customer downloads the approved code, so one bad code affects everyone.
   - A stolen app login can't write.
   - A lost or cloned device can be switched off by deactivating its certificate.
-  - Every write and conflict names the exact controller.
+  - Every submission names the exact controllers, and every approval names the reviewer.
 
 ### 3.1 What a signed learn request looks like
 - The SigV4 signer adds three headers: the AWS SDK on the controller, or Postman's "AWS Signature" auth. Nobody types them by hand.
@@ -81,27 +87,37 @@ flowchart LR
 - **Postman note:** Postman sometimes drops the session token, so the collection sets `X-Amz-Security-Token` explicitly. Without it AWS answers "The security token included in the request is invalid."
 
 ## 4. How codes are stored
-- **Code item:**
+- **Master code item** (`digilux-ir-codes`):
   - PK `catalog_key` = `MANUFACTURER#DEVICE_TYPE#MODEL`, normalised to uppercase.
   - SK `BUTTON#<BUTTON_ID>`.
-  - Holds `button_code`, `code_hash`, `operation_id`, `submission_count`, first and last controller, and timestamps.
-- **Catalog entries** are written idempotently on a button's first insert:
+  - Holds `button_code`, `code_hash`, `operation_id`, first and last controller, `submission_count`, timestamps, and the approval: `approved_submission_id`, `approved_by`, `approved_at`.
+- **Catalog entries** are written in the same transaction as a model's first approved code:
   - `~CATALOG~#MANUFACTURERS` / `M#<MANUFACTURER>`
   - `~CATALOG~#<MANUFACTURER>` / `D#<DEVICE_TYPE>`
   - `~CATALOG~#<MANUFACTURER>#<DEVICE_TYPE>` / `M#<MODEL>`
   - `~CATALOG~#~TYPE~#<DEVICE_TYPE>` / `M#<MANUFACTURER>` (manufacturers by device type)
+- **Submission item** (`digilux-ir-submissions`, PK `submission_id`): the code and its master-table key, `review_status`, `queued_at`, `submission_count`, `controller_count`, `controllers_sample`, first and last controller, and after review `reviewed_by`, `reviewed_at`, `review_note`, `master_action`. Index `status-index` (`review_status`, `queued_at`) lists a status oldest first.
 - No scans. Every read is a Query or GetItem; lists page with an HMAC-signed `next_token`.
 
-## 5. The learn rule: one authoritative code
-- A single conditional `UpdateItem`: `attribute_not_exists(catalog_key) OR code_hash = :incoming`.
-- **No code yet** → stored, **201 `IR_CODE_INSERTED`**.
-- **Same code** → count and last controller updated, **200 `IR_CODE_UPDATED`**.
-- **Different code:**
-  - The stored code is untouched, and the API returns **409 `IR_CODE_CONFLICT`**.
-  - A conflict row is written, and the conflicts stream triggers the RED email.
-- **Same code on another model** → a separate item; no conflict.
+## 5. Learn and review: one approved code
+- **Learn never writes the master table**, under any condition. The learn Lambda's IAM role has no access to it at all; only the review Lambda can write it.
+- **Learn** records the code in `digilux-ir-submissions` and returns **202 `IR_CODE_SUBMITTED`** with a `submission_id` and `review_status`.
+  - One row per model + button + code: the same code from several controllers is one row with `submission_count` (every learn), `controller_count` (distinct controllers, exact) and `controllers_sample` (the first 50 controller IDs, so the row stays small).
+  - A different code for the same button is a separate row, so the reviewer sees the alternatives side by side.
+  - RAW captures that differ only by timing jitter count as the same code.
+- **Submission states:** `PENDING` → `APPROVED` or `REJECTED`. An approved row becomes `SUPERSEDED` when a later approval replaces its master code.
+- **Approve** (reviewer): marks the row APPROVED and writes the master in one transaction.
+  - No master yet → the code is inserted and the model appears in the catalog.
+  - Same code already the master → nothing changes but the approval details.
+  - **A different master exists** → refused with **409 `MASTER_CODE_EXISTS`**, showing both codes. The reviewer either rejects the submission or approves again with `"replace_master": true`. The replaced code is kept in the audit table and on its own (now SUPERSEDED) submission row.
+- **Reject** (reviewer, reason required): marks the row REJECTED. The master is untouched.
+- **Learning the same code again:**
+  - PENDING or APPROVED → only the count and last controller change.
+  - REJECTED or SUPERSEDED → back to PENDING for review; the earlier rejection stays visible.
+- **Every step is logged and audited:** learn, approve, reject, refused attempts (e.g. approving over a different master) and denied callers each write an app log line (IDs and outcome, no code content), an audit row naming the controller or reviewer, and a CloudWatch metric. A master replacement also emails the alert list. Audit rows are kept 90 days (`auditRetentionDays`).
+- **Rows are kept** after review as the history of who sent and who approved each code. Retention per status is set in `infra/config/<env>.json` (`submissionRetentionDays`): APPROVED kept forever, REJECTED and SUPERSEDED 90 days, PENDING never expires.
+- **Until approval** a learned code is not in download, `GET /codes` or the catalog, for any controller including the one that learned it. That controller still has the code locally.
 - **Retries:** the same `Idempotency-Key` replays the original response, for 24 hours. The same key with a different body → 409 `IDEMPOTENCY_KEY_CONFLICT`.
-- The first code accepted is not necessarily correct. Admin correction and verification are open (section 11).
 
 ## 6. The IR code (`button_code`)
 - **DECODED** (protocol recognised):
@@ -115,8 +131,8 @@ flowchart LR
   - `bit_length`: 1–2048 bits. For widths that aren't whole hex digits, the value sits in the low bits (RC5 13-bit: `1A0C`).
   - `frequency_hz`: the carrier, 20–60 kHz; 38 kHz if omitted.
   - `repeat_count`: extra frames for hold-to-repeat buttons, 0–100; 0 if omitted.
-  - `code_hash`: SHA-256 of the canonical code. Used for same-or-conflict on learn, and lets a controller skip unchanged codes.
-- **Canonical form:** DECODED hex is lowercased and padded to `bit_length`. RAW is stored as protocol `RAW` with `frequency_khz`, and is also compared by a tolerant timing signature, so small capture jitter is not a conflict.
+  - `code_hash`: SHA-256 of the canonical code. Decides whether a submission is the same code as another or as the master, and lets a controller skip unchanged codes.
+- **Canonical form:** DECODED hex is lowercased and padded to `bit_length`. RAW is stored as protocol `RAW` with `frequency_khz`, plus a `raw_signature` (timings rounded to 100 µs) so captures that differ only by jitter count as the same code. DECODED codes have no `raw_signature`.
 - **Air conditioners:** a learned AC button replays the full state that was captured (mode, temperature, fan). A state-based design is still pending.
 
 ## 7. Button dictionary
@@ -149,6 +165,10 @@ flowchart LR
 | GET | `/codes` | app | `manufacturer`, `device_type`, `model_number`, optional `button_id` |
 | POST | `/codes/download` | controller | body: same as `/codes`, optional `after_operation_id` |
 | POST | `/codes/learn` | controller | body below + header `Idempotency-Key` |
+| GET | `/submissions` | reviewer | optional `status` (default `PENDING`), `manufacturer`, `device_type`, `limit` (max 100), `next_token` |
+| GET | `/submissions/{submission_id}` | reviewer | — |
+| POST | `/submissions/{submission_id}/approve` | reviewer | body: optional `note`, optional `replace_master` (true/false) |
+| POST | `/submissions/{submission_id}/reject` | reviewer | body: `reason` (required, up to 500 characters) |
 
 ### Learn — `POST /codes/learn`
 - Request:
@@ -156,16 +176,38 @@ flowchart LR
   {"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_id":"POWER_TOGGLE",
    "button_code":{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}
   ```
-- 201 (200 is identical, with `IR_CODE_UPDATED` and `"action":"UPDATED"`):
+- 202 (every accepted learn; `review_status` is `APPROVED` if this exact code is already approved):
   ```json
-  {"success":true,"code":"IR_CODE_INSERTED","message":"IR code accepted",
-   "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_id":"POWER_TOGGLE","operation_id":3,"action":"INSERTED"}}
+  {"success":true,"code":"IR_CODE_SUBMITTED","message":"IR code received and awaiting review",
+   "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_id":"POWER_TOGGLE","operation_id":3,
+           "action":"SUBMITTED","submission_id":"9c1f0e6a2b7d4c3e8f5a6b7c8d9e0f1a","review_status":"PENDING"}}
   ```
-- 409 conflict:
+
+### 8.1 Review — `/submissions` (reviewer only)
+- **List** `GET /submissions?status=PENDING` → oldest first:
   ```json
-  {"success":false,"code":"IR_CODE_CONFLICT","data":null,
-   "error":{"error_code":"IR_CODE_CONFLICT","retryable":false,
-            "details":{"button_id":"POWER_TOGGLE","operation_id":3,"action":"REJECTED","severity":"RED","conflict_id":"4b2cfb3d7d1183fa01b625509954efb9"}}}
+  {"status":"PENDING","count":1,"next_token":null,
+   "submissions":[{"submission_id":"9c1f0e6a…","review_status":"PENDING","manufacturer":"Samsung","device_type":"TV",
+                   "model_number":"UA43AU7700","button_id":"POWER_TOGGLE","operation_id":3,
+                   "master_comparison":"DIFFERS_FROM_MASTER","submission_count":3,"controller_count":2,
+                   "first_submitted_at":"…","last_submitted_at":"…","queued_at":"…","reviewed_by":null,"reviewed_at":null}]}
+  ```
+  `master_comparison` is `NO_MASTER`, `SAME_AS_MASTER` or `DIFFERS_FROM_MASTER`, worked out when the list is read.
+- **Detail** `GET /submissions/{id}` adds `button_code`, `controllers_sample`, `review_note`, `master_action` (after approval: `INSERTED`, `ALREADY_MASTER` or `REPLACED`), `last_rejection` and the current `master` code.
+- **Approve** `POST /submissions/{id}/approve` `{"note":"checked on the TV"}` → 200 `IR_SUBMISSION_APPROVED`, `data.master_action` = `INSERTED`, `ALREADY_MASTER` or `REPLACED`.
+- **Approve over a different master** without `replace_master` → 409:
+  ```json
+  {"success":false,"code":"MASTER_CODE_EXISTS",
+   "error":{"error_code":"MASTER_CODE_EXISTS","details":{"submission_id":"9c1f0e6a…",
+            "submitted_code":{…},"master_code":{…},"master_approved_by":"…","master_approved_at":"…",
+            "hint":"Approve again with replace_master=true to replace it, or reject this submission"}}}
+  ```
+- **Reject** `POST /submissions/{id}/reject` `{"reason":"wrong button captured"}` → 200 `IR_SUBMISSION_REJECTED`.
+- **Not a reviewer** → 403:
+  ```json
+  {"success":false,"code":"REVIEWER_NOT_AUTHORIZED",
+   "error":{"error_code":"REVIEWER_NOT_AUTHORIZED","message":"Your account is not permitted to review IR codes",
+            "details":{"required":"review","identity":"user","required_group":"admin"}}}
   ```
 
 ### Download — `POST /codes/download` (same response as `GET /codes`)
@@ -181,7 +223,7 @@ flowchart LR
                      "button_code":{"format":"RAW","protocol":"RAW","frequency_khz":38,"timing_unit":"us","starts_with":"MARK","data":[9000,4500,561,1683,561],"repeat_count":0}}]}}
   ```
 - Codes come in `operation_id` order. If a response is cut short, resume with `after_operation_id`.
-- No codes for the model → 404 `IR_RESOURCE_NOT_FOUND`. The controller can then start learning.
+- Only approved codes are returned. No approved codes for the model → 404 `IR_RESOURCE_NOT_FOUND`; the controller can then start learning.
 
 ### Catalog — GET routes (`data` shown)
 - `/manufacturers?device_type=TV` → `{"manufacturers":["SAMSUNG"],"device_type":"TV","next_token":null}`
@@ -191,16 +233,19 @@ flowchart LR
 - **Paging:** pass `next_token` back unchanged with the same query to get the next page; `null` means the last page.
 
 ### Status codes
-- **200 / 201:** success.
+- **200 / 202:** success. 202 = learn accepted and waiting for review.
 - **400 `INVALID_REQUEST`:** a bad or missing field, an unsupported `device_type`, or a bad `next_token`.
 - **401 `AUTHENTICATION_FAILED`:** the signature isn't from a registered controller certificate.
 - **403 `CONTROLLER_NOT_AUTHORIZED`:**
   - The device is unregistered, its certificate is inactive, or its subscription has lapsed.
   - Also returned when an app user calls learn.
-- **404 `IR_RESOURCE_NOT_FOUND`:** no codes for the model.
+- **403 `REVIEWER_NOT_AUTHORIZED`:** a signed-in user outside the reviewer group called a `/submissions` route.
+- **404 `IR_RESOURCE_NOT_FOUND`:** no approved codes for the model.
+- **404 `SUBMISSION_NOT_FOUND`:** no submission with that id.
 - **409:**
-  - `IR_CODE_CONFLICT`: don't retry.
   - `IDEMPOTENCY_KEY_CONFLICT`: send a new key.
+  - `SUBMISSION_ALREADY_REVIEWED`: another reviewer decided first; the details say how.
+  - `MASTER_CODE_EXISTS`: a different master code exists; reject, or approve with `replace_master`.
 - **422:**
   - `INVALID_BUTTON_ID`: unknown, or not valid for the device type.
   - `INVALID_BUTTON_CODE`: a malformed code.
@@ -215,17 +260,15 @@ flowchart LR
 ## 10. Seeding from public IR databases
 - `scripts/07_convert_to_api_format.py` converts IRDB and Flipper-IRDB into learn-ready RAW records: **23,672 codes for 1,918 models**.
 - Results and gaps: `docs/ir-data-conversion-report.md`.
-- **Not loaded.** Loading first needs:
-  - a "seed" marker, so that a verified learned code can replace a seeded one instead of raising a conflict;
-  - a review of the mapping tables;
-  - the IRDB licence steps (notify the project, add its attribution).
+- **Dev sample loaded (7 Dec 2026):** 4,026 codes for 240 models (top 15 manufacturers) were written straight into the dev master table by `infra/tools/seed_public_codes.py`, attributed to `SEED-PUBLIC-IRDB`. The seed tool is a trusted admin path and does not go through review. A reviewer can replace any seeded code with `replace_master`. `seed_public_codes.py remove --yes` takes the sample out again.
+- **Before a full load:** a review of the mapping tables, and the IRDB licence steps (notify the project, add its attribution).
 
 ## 11. Open items
-- **False conflicts on DECODED codes:** `repeat_count` and `frequency_hz` are in `code_hash`, so a longer press gives a 409. Proposed fix: compare only `protocol`, `bit_length` and `data`.
+- **Duplicate submissions on DECODED codes:** `repeat_count` and `frequency_hz` are in `code_hash`, so a longer press of the same button becomes a separate submission that differs from the master. Proposed fix: compare only `protocol`, `bit_length` and `data`.
 - **Code format with firmware:** whether RAW should be required, and a fixed protocol list. Needs the SA's decision.
 - **Response encryption:** agree it with firmware, then switch it on.
 - **AC state model:** state-based button IDs or protocol state generation.
-- **Admin correction:** how to verify, publish or replace a bad first code; who receives alerts; how long conflicts are kept.
+- **Review:** built (section 5). Still open: whether reviewers get notified of new submissions, and a review screen in the app. The conflicts table and its RED alert no longer receive new rows and can be removed later.
 - **Catalog names:** lists return normalised UPPERCASE (`SAMSUNG`), not display names.
 - **Logging gap:** the catalog Lambda's log group shows no log streams in dev.
 - **Sizing:** load and cost not yet measured. The original planning assumptions were ~120M uploads at 100k controllers, peak ~460/s; on-demand DynamoDB covers that.

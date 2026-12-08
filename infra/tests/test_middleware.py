@@ -46,6 +46,7 @@ def _resolve(button_id, device_type):
 dict_.resolve = _resolve
 import ir_shared.ratelimit as ratelimit  # noqa: E402
 import ir_shared.repository as repo      # noqa: E402
+import ir_shared.submissions as subs     # noqa: E402
 import ir_shared.applog as applog        # noqa: E402
 import ir_shared.errors as errors        # noqa: E402
 
@@ -185,22 +186,33 @@ check("limit over max -> 400", r["statusCode"] == 400, r.get("statusCode"))
 r = invoke(catalog, event(resource="/api/v1/ir/buttons", query={}))
 check("buttons without device_type -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
-# ── conflict path ────────────────────────────────────────────────────────────
-repo.upsert_code = lambda **k: {"action": "CONFLICT", "conflict_id": "C-1"}
-r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
-                        headers={"Idempotency-Key": "conflict-key-01"}, body=learn_body()))
-check("conflict -> 409", r["statusCode"] == 409, r.get("statusCode"))
-check("conflict body has RED severity", "RED" in r["body"])
+# ── learn records a submission, never the master ─────────────────────────────
+_SUB = {"submission_id": "a" * 32, "review_status": "PENDING", "reopened": False,
+        "submission_count": 1, "controller_count": 1, "completion_recorded": True}
+subs.record = lambda **k: dict(_SUB)
 
-repo.upsert_code = lambda **k: {"action": "INSERTED", "operation_id": 1, "catalog_maintained": True}
+
+def _no_master_write(**k):
+    raise AssertionError("learn must not write the master table")
+
+
+repo.upsert_code = _no_master_write
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0001"}, body=learn_body()))
-check("insert -> 201", r["statusCode"] == 201, r.get("statusCode"))
+check("learn -> 202", r["statusCode"] == 202, r.get("statusCode"))
+body = json.loads(r["body"])
+check("learn returns the submission id and PENDING",
+      body["data"]["submission_id"] == "a" * 32
+      and body["data"]["review_status"] == "PENDING"
+      and body["code"] == "IR_CODE_SUBMITTED", body)
 
-repo.upsert_code = lambda **k: {"action": "UPDATED", "operation_id": 1, "catalog_maintained": False}
+subs.record = lambda **k: {**_SUB, "review_status": "APPROVED", "submission_count": 4}
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0002"}, body=learn_body()))
-check("update -> 200", r["statusCode"] == 200, r.get("statusCode"))
+check("learn of an approved code -> 202 APPROVED",
+      r["statusCode"] == 202 and json.loads(r["body"])["data"]["review_status"] == "APPROVED",
+      r.get("body"))
+subs.record = lambda **k: dict(_SUB)
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         body=learn_body()))
@@ -222,12 +234,11 @@ r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups
                                                      "frequency_hz": 38000})))
 check("LRN-10 non-hex decoded data -> 422", r["statusCode"] == 422, r.get("statusCode"))
 
-repo.upsert_code = lambda **k: {"action": "INSERTED", "operation_id": 1, "catalog_maintained": True}
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0005"},
                         body=learn_body(button_code={"format": "RAW", "data": [9000, 4500, 560],
                                                      "frequency_hz": 38000})))
-check("valid RAW code accepted", r["statusCode"] == 201, r.get("statusCode"))
+check("valid RAW code accepted", r["statusCode"] == 202, r.get("statusCode"))
 
 # LRN-12: button applicability
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
@@ -235,11 +246,10 @@ r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups
                         body=learn_body(device_type="TV", button_id="TURBO")))
 check("LRN-12 AC button on a TV -> 422", r["statusCode"] == 422, r.get("statusCode"))
 
-repo.upsert_code = lambda **k: {"action": "INSERTED", "operation_id": 4, "catalog_maintained": True}
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0007"},
                         body=learn_body(button_id="VOLUME_UP")))
-check("LRN-12 common button on a TV -> 201", r["statusCode"] == 201, r.get("statusCode"))
+check("LRN-12 common button on a TV -> 202", r["statusCode"] == 202, r.get("statusCode"))
 
 # LRN-05/06: replay and key reuse
 idem.claim = lambda *a, **k: {"state": "REPLAY",
@@ -248,6 +258,18 @@ idem.claim = lambda *a, **k: {"state": "REPLAY",
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0008"}, body=learn_body()))
 check("LRN-05 replay returns original 201", r["statusCode"] == 201, r.get("statusCode"))
+
+# A 409 stored by the earlier direct-write learn (kept 24 h) must still replay
+# as a 409 after the switch to review, not as a success.
+idem.claim = lambda *a, **k: {"state": "REPLAY",
+                              "outcome": {"status": 409, "code": "IR_CODE_CONFLICT",
+                                          "data": {"action": "REJECTED"}, "target": "t"}}
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-0010"}, body=learn_body()))
+check("a stored pre-review 409 still replays as 409",
+      r["statusCode"] == 409 and json.loads(r["body"])["error"]["error_code"] == "IR_CODE_CONFLICT",
+      r.get("body"))
+
 
 def _conflict(*a, **k):
     raise errors.AppError("IDEMPOTENCY_KEY_CONFLICT")

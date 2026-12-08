@@ -74,6 +74,13 @@ applog._MIN = 10
 # EMF keys survive redaction
 out = capture(lambda: metrics.emit("RequestsCount", 1, Route="learn"))
 check("metrics emit a directive", '"_aws"' in out, out[:120])
+emf = json.loads(out.strip().splitlines()[-1])["_aws"]["CloudWatchMetrics"][0]
+check("metrics publish the {Environment} rollup the alarms watch",
+      emf["Dimensions"] == [["Environment"], ["Environment", "Route"]], emf)
+out = capture(lambda: metrics.emit("RequestsCount", 1))
+emf = json.loads(out.strip().splitlines()[-1])["_aws"]["CloudWatchMetrics"][0]
+check("a metric without a route has one dimension set",
+      emf["Dimensions"] == [["Environment"]], emf)
 check("unknown metric is rejected",
       code_of(lambda: metrics.emit("Nope")) == "ValueError")
 

@@ -4,9 +4,10 @@
     ./.venv/bin/python tools/build_postman.py
 
 Writes two collections + environments under postman/:
-  digilux-ir-local  everything, against tools/local_api.py (app + controller)
-  digilux-ir-dev    the deployed API: the app (Cognito) and a controller
-                    (AWS signature from certificate-issued credentials)
+  digilux-ir-local  everything, against tools/local_api.py (app user,
+                    reviewer and controller, simulated by headers)
+  digilux-ir-dev    the deployed API: app user and reviewer (Cognito) and a
+                    controller (AWS signature from certificate-issued credentials)
 Kept as a generator rather than hand-edited JSON so the collections stay
 consistent with the API surface. Edit this file, not the JSON.
 """
@@ -224,7 +225,8 @@ def catalog_folder(auth, decrypt):
 pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));
 pm.test('user responses are TLS-only (not JWE)', () =>
     pm.expect(pm.response.json().format).to.be.undefined);
-""", description="Any signed-in user may read. No Cognito groups are needed."),
+""", description="Any signed-in user may read; only approved codes are listed. "
+                        "No Cognito group is needed to read (reviewing needs admin)."),
         req("List manufacturers for a device type", "GET", "/api/v1/ir/manufacturers",
             auth=auth, decrypt=decrypt, query={"device_type": "{{deviceType}}"},
             tests=OK + """\
@@ -287,9 +289,23 @@ def rest_errors_folder(auth, decrypt):
 
 # ── controller folders (shared by local and dev) ──────────────────────────────
 LEARN_OK = """\
-pm.test('accepted', () => pm.expect([201, 200]).to.include(pm.response.code));
-pm.test('action is reported', () =>
-    pm.expect(pm.response.json().data.action).to.be.oneOf(['INSERTED', 'UPDATED']));
+pm.test('accepted for review (202)', () => pm.response.to.have.status(202));
+pm.test('recorded as a submission', () => {
+    const d = pm.response.json().data;
+    pm.expect(d.action).to.eql('SUBMITTED');
+    pm.expect(d.review_status).to.be.oneOf(['PENDING', 'APPROVED']);
+    pm.collectionVariables.set('submissionId', d.submission_id);
+});
+"""
+
+LEARN_OTHER_OK = """\
+pm.test('accepted for review (202)', () => pm.response.to.have.status(202));
+pm.test('a separate submission, waiting for review', () => {
+    const d = pm.response.json().data;
+    pm.expect(d.review_status).to.eql('PENDING');
+    pm.expect(d.submission_id).to.not.eql(pm.collectionVariables.get('submissionId'));
+    pm.collectionVariables.set('otherSubmissionId', d.submission_id);
+});
 """
 
 
@@ -301,15 +317,14 @@ def controller_folders(auth, pm_auth=None):
                               "The pre-request script mints a fresh Idempotency-Key."),
         learn_req("Replay same Idempotency-Key  [idempotent]", body=LEARN, pre=REPLAY_PRE,
                   tests="""\
-pm.test('replay returns the stored outcome', () =>
-    pm.expect([200, 201]).to.include(pm.response.code));
+pm.test('replay returns the stored outcome', () => pm.response.to.have.status(202));
 pm.test('message mentions replay', () =>
     pm.expect(pm.response.json().message.toLowerCase()).to.include('replay'));
 """, description="A retry after a timeout must never write twice.", **kw),
-        learn_req("Conflict  [different code, expect 409]", body=CONFLICT, tests="""\
-pm.test('rejected with 409', () => pm.response.to.have.status(409));
-pm.test('RED severity', () => pm.expect(pm.response.json().error.details.severity).to.eql('RED'));
-""", **kw),
+        learn_req("Different code for the same button  [202, own submission]", body=CONFLICT,
+                  tests=LEARN_OTHER_OK, **kw,
+                  description="Nothing is rejected at learn time: the different code "
+                              "waits for a reviewer next to the first one."),
         learn_req("Key reuse, different payload  [expect 409]",
                   body=dict(LEARN, button_id="POWER_ON"), pre=REPLAY_PRE, tests="""\
 pm.test('reuse refused', () => pm.response.to.have.status(409));
@@ -325,7 +340,7 @@ pm.test('idempotency conflict code', () =>
         learn_req("Missing Idempotency-Key  [expect 400]", body=LEARN, pre=None, headers=None,
                   tests="pm.test('key required', () => pm.response.to.have.status(400));", **kw),
     ]}
-    download = {"name": "2. Controller: download", "item": [
+    download = {"name": "3. Controller: download", "item": [
         download_req("Download a model", MODEL, tests="""\
 pm.test('status is 200', () => pm.response.to.have.status(200));
 pm.test('codes returned', () => pm.expect(pm.response.json().data.codes).to.be.an('array'));
@@ -342,11 +357,99 @@ pm.test('cursor accepted', () => pm.response.to.have.status(200));
     return [learn, download]
 
 
+# ── reviewer folder (shared by local and dev) ─────────────────────────────────
+def sub_req(name, method, suffix, auth, body=None, tests="", description=""):
+    return req(name, method, "/api/v1/ir/submissions" + suffix, body=body, auth=auth,
+               tests=tests, description=description, decrypt=False)
+
+
+def review_folder(auth):
+    return {"name": "2. Reviewer: approve or reject", "description": (
+        "Learned codes wait here until a reviewer decides. Only users in the "
+        "Cognito group `admin` may call these routes; anyone else gets 403 "
+        "REVIEWER_NOT_AUTHORIZED. Approve writes the code to the master table; "
+        "until then download and the catalog do not show it."), "item": [
+        sub_req("List pending submissions", "GET", "?status=PENDING", auth, tests="""\
+pm.test('status is 200', () => pm.response.to.have.status(200));
+pm.test('the different code is waiting', () => {
+    const ids = pm.response.json().data.submissions.map(s => s.submission_id);
+    pm.expect(ids).to.include(pm.collectionVariables.get('otherSubmissionId'));
+});
+"""),
+        sub_req("Submission detail", "GET", "/{{otherSubmissionId}}", auth, tests="""\
+pm.test('status is 200', () => pm.response.to.have.status(200));
+pm.test('shows the code and how it compares to the master', () => {
+    const d = pm.response.json().data;
+    pm.expect(d.button_code).to.be.an('object');
+    pm.expect(d.master_comparison).to.be.oneOf(
+        ['NO_MASTER', 'SAME_AS_MASTER', 'DIFFERS_FROM_MASTER']);
+});
+"""),
+        sub_req("Approve the learned code", "POST", "/{{submissionId}}/approve", auth,
+                body={"note": "verified with the remote"}, tests="""\
+// 409 on a re-run: the same code was approved by an earlier run.
+pm.test('approved, or already approved earlier', () =>
+    pm.expect([200, 409]).to.include(pm.response.code));
+pm.test('written to the master table', () => {
+    const b = pm.response.json();
+    if (pm.response.code === 200) {
+        pm.expect(b.data.review_status).to.eql('APPROVED');
+        pm.expect(b.data.master_action).to.be.oneOf(['INSERTED', 'ALREADY_MASTER']);
+    } else {
+        pm.expect(b.error.error_code).to.eql('SUBMISSION_ALREADY_REVIEWED');
+    }
+});
+""", description="Approve copies the code into the master table and the catalog."),
+        sub_req("Approve a different code over the master  [expect 409]", "POST",
+                "/{{otherSubmissionId}}/approve", auth, body={}, tests="""\
+pm.test('refused with 409', () => pm.response.to.have.status(409));
+pm.test('MASTER_CODE_EXISTS, with both codes', () => {
+    const e = pm.response.json().error;
+    pm.expect(e.error_code).to.eql('MASTER_CODE_EXISTS');
+    pm.expect(e.details.master_code).to.be.an('object');
+    pm.expect(e.details.submitted_code).to.be.an('object');
+});
+""", description="Replacing a master needs \"replace_master\": true. Without it the "
+                 "reviewer sees both codes and decides."),
+        sub_req("Reject without a reason  [expect 400]", "POST",
+                "/{{otherSubmissionId}}/reject", auth, body={}, tests="""\
+pm.test('reason required', () => pm.response.to.have.status(400));
+"""),
+        sub_req("Reject the different code", "POST", "/{{otherSubmissionId}}/reject", auth,
+                body={"reason": "wrong button captured"}, tests="""\
+pm.test('status is 200', () => pm.response.to.have.status(200));
+pm.test('rejected', () =>
+    pm.expect(pm.response.json().data.review_status).to.eql('REJECTED'));
+""", description="The master is untouched. Learning the same code again puts it back "
+                 "in the queue."),
+        sub_req("Unknown submission  [expect 404]", "GET", "/" + "0" * 32, auth, tests="""\
+pm.test('not found', () => pm.response.to.have.status(404));
+pm.test('SUBMISSION_NOT_FOUND', () =>
+    pm.expect(pm.response.json().error.error_code).to.eql('SUBMISSION_NOT_FOUND'));
+"""),
+    ]}
+
+
+NOT_REVIEWER = """\
+pm.test('refused with 403', () => pm.response.to.have.status(403));
+pm.test('REVIEWER_NOT_AUTHORIZED', () =>
+    pm.expect(pm.response.json().error.error_code).to.eql('REVIEWER_NOT_AUTHORIZED'));
+"""
+
+
 # ── local collection ──────────────────────────────────────────────────────────
+LOCAL_REVIEWER = hdr(("X-Local-Sub", "{{reviewerUser}}"), ("X-Local-Groups", "admin"))
+_local_learn, _local_download = controller_folders(LOCAL_CONTROLLER)
+_local_catalog = catalog_folder(LOCAL_USER, True)
+_local_catalog["name"] = "4. App: catalog (REST, signed-in user)"
 local_items = [
-    *controller_folders(LOCAL_CONTROLLER),
-    catalog_folder(LOCAL_USER, True),
-    {"name": "4. Security", "item": [
+    _local_learn,
+    review_folder(LOCAL_REVIEWER),
+    _local_download,
+    _local_catalog,
+    {"name": "5. Security", "item": [
+        sub_req("App user (not a reviewer) lists submissions  [expect 403]", "GET", "",
+                LOCAL_USER, tests=NOT_REVIEWER),
         learn_req("Signed with another IAM role  [expect 401]", body=LEARN,
                   headers=IDEM + [("X-Local-Role", "digilux-iot-device-role")], tests="""\
 pm.test('refused', () => pm.response.to.have.status(401));
@@ -362,7 +465,7 @@ pm.test('refused', () => pm.response.to.have.status(401));
         download_req("App user tries bulk download  [expect 403]", MODEL, auth=LOCAL_USER,
                      tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"),
     ]},
-    {"name": "5. Errors and limits", "item": rest_errors_folder(LOCAL_USER, True)},
+    {"name": "6. Errors and limits", "item": rest_errors_folder(LOCAL_USER, True)},
 ]
 
 local_collection = {
@@ -371,14 +474,19 @@ local_collection = {
         "description": (
             "Exercises the IR service against `tools/local_api.py`.\n\n"
             "```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\n"
-            "**Two callers, as in production:**\n"
-            "- *Controller* (folders 1-2): `POST /codes/learn` and `/codes/download`. "
+            "**Three callers, as in production:**\n"
+            "- *Controller* (folders 1, 3): `POST /codes/learn` (202, waits for review) "
+            "and `/codes/download` (approved codes only). "
             "`X-Local-Certificate` names the controller whose certificate signed; the "
             "harness passes the identity API Gateway would, and the real Lambda proves "
             "the certificate maps to that controller. Replies are JWE-encrypted with "
-            "`--encrypt`; the collection decrypts them.\n"
-            "- *App user* (folder 3): GETs with a signed-in user. No groups.\n\n"
-            "Run the folders in order: the learn requests create the data the reads use."
+            "`--encrypt`; the collection decrypts them in the Postman app (newman has "
+            "no WebCrypto, so run newman without `--encrypt`).\n"
+            "- *Reviewer* (folder 2): approves or rejects learned codes. "
+            "`X-Local-Groups: admin` stands for the token's group claim.\n"
+            "- *App user* (folder 4): GETs with a signed-in user.\n\n"
+            "Run the folders in order: learn creates submissions, folder 2 approves "
+            "one, and only then do download and the catalog return it."
         ),
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
     },
@@ -389,6 +497,7 @@ local_env = {
     "values": [
         {"key": "baseUrl", "value": "http://127.0.0.1:8000", "type": "default", "enabled": True},
         {"key": "appUser", "value": "demo-user", "type": "default", "enabled": True},
+        {"key": "reviewerUser", "value": "demo-reviewer", "type": "default", "enabled": True},
         {"key": "controllerId", "value": "demo-controller", "type": "default", "enabled": True},
         {"key": "manufacturer", "value": "Samsung", "type": "default", "enabled": True},
         {"key": "deviceType", "value": "TV", "type": "default", "enabled": True},
@@ -431,14 +540,20 @@ function jwtExpiryMs(token) {
 
 const isController = !!(pm.request.auth && pm.request.auth.type === 'awsv4');
 const authHeader = pm.request.headers.get('Authorization') || '';
-const isApp = !isController && authHeader.indexOf('idToken') >= 0;
+// Reviewer requests carry {{reviewerIdToken}} (a login in the "admin" group);
+// other app requests carry {{idToken}}.
+const login = isController ? null
+    : authHeader.indexOf('reviewerIdToken') >= 0
+        ? { token: 'reviewerIdToken', user: 'reviewerUsername', pass: 'reviewerPassword' }
+    : authHeader.indexOf('idToken') >= 0
+        ? { token: 'idToken', user: 'username', pass: 'password' } : null;
 
-if (isApp) {
-    const token = get('idToken');
+if (login) {
+    const token = get(login.token);
     if (!token || jwtExpiryMs(token) - Date.now() < SKEW_MS) {
-        if (!get('username') || !get('password')) {
-            throw new Error('App requests need a login: set username and password '
-                + '(collection Variables tab, or the environment).');
+        if (!get(login.user) || !get(login.pass)) {
+            throw new Error('This request needs a login: set ' + login.user + ' and '
+                + login.pass + ' (collection Variables tab, or the environment).');
         }
         pm.sendRequest({
             url: 'https://cognito-idp.' + get('region') + '.amazonaws.com/',
@@ -447,10 +562,10 @@ if (isApp) {
                       'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth' },
             body: { mode: 'raw', raw: JSON.stringify({
                 AuthFlow: 'USER_PASSWORD_AUTH', ClientId: get('cognitoClientId'),
-                AuthParameters: { USERNAME: get('username'), PASSWORD: get('password') } }) }
+                AuthParameters: { USERNAME: get(login.user), PASSWORD: get(login.pass) } }) }
         }, (err, res) => {
             const r = !err && res.code === 200 && res.json().AuthenticationResult;
-            if (r && r.IdToken) { store('idToken', r.IdToken); console.log('signed in as', get('username')); }
+            if (r && r.IdToken) { store(login.token, r.IdToken); console.log('signed in as', get(login.user)); }
             else { console.error('Cognito sign-in failed', err || res.code, res && res.text()); }
         });
     }
@@ -489,6 +604,10 @@ DEV_DEFAULTS = [
     ("username", "", "default"),
     ("password", "", "secret"),
     ("idToken", "", "secret"),
+    # A login in the Cognito group "admin" (the reviewer group), for folder 2.
+    ("reviewerUsername", "", "default"),
+    ("reviewerPassword", "", "secret"),
+    ("reviewerIdToken", "", "secret"),
     ("credentialsEndpoint", "c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com", "default"),
     ("roleAlias", "digilux-ir-controller", "default"),
     ("controllerId", "ir-test-controller", "default"),
@@ -503,17 +622,20 @@ DEV_DEFAULTS = [
     ("modelNumber", "IR-POSTMAN-1", "default"),
 ]
 
+DEV_REVIEWER = hdr(("Authorization", "{{reviewerIdToken}}"))
 learn_folder, download_folder = controller_folders([], pm_auth=AWS_SIGV4)
-conflict = [i for i in learn_folder["item"] if i["name"].startswith("Conflict")]
-learn_folder["item"] = [i for i in learn_folder["item"] if not i["name"].startswith("Conflict")]
 app_folder = catalog_folder(DEV_USER, False)
-app_folder["name"] = "3. App: catalog (Cognito, signed-in user)"
+app_folder["name"] = "4. App: catalog (Cognito, signed-in user)"
 
 dev_items = [
     learn_folder,
+    review_folder(DEV_REVIEWER),
     download_folder,
     app_folder,
-    {"name": "4. Security and errors", "item": [
+    {"name": "5. Security and errors", "item": [
+        sub_req("App user (not a reviewer) lists submissions  [expect 403]", "GET", "",
+                DEV_USER, tests=NOT_REVIEWER,
+                description="The `username` login must NOT be in the admin group."),
         req("No token  [expect 401]", "GET", "/api/v1/ir/manufacturers", decrypt=False,
             tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(401));"),
         learn_req("App token on the learn route  [expect 403]", body=LEARN, auth=DEV_USER,
@@ -526,9 +648,6 @@ dev_items = [
                      tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"),
         *rest_errors_folder(DEV_USER, False),
     ]},
-    {"name": "5. Optional: conflict (sends a RED alert email)", "item": conflict,
-     "description": "Learns a different code for the same button, which IR treats as a "
-                    "conflict: 409, an audit row and a RED alert email to the alert list."},
 ]
 dev_collection = {
     "info": {
@@ -536,19 +655,23 @@ dev_collection = {
         "description": (
             "The deployed IR API in the dev account. **Import and run**: "
             "authentication is automatic.\n\n"
-            "- **App requests** (folder 3, and 4): set `username` / `password` once "
-            "(any existing app user) in the collection's Variables tab. The collection "
-            "signs in and renews the token itself.\n"
-            "- **Controller requests** (folders 1, 2): signed with AWS credentials "
+            "- **App requests** (folders 4, 5): set `username` / `password` once "
+            "(an app user who is NOT in the `admin` group) in the collection's "
+            "Variables tab. The collection signs in and renews the token itself.\n"
+            "- **Reviewer requests** (folder 2): set `reviewerUsername` / "
+            "`reviewerPassword` to a user in the Cognito group `admin`.\n"
+            "- **Controller requests** (folders 1, 3): signed with AWS credentials "
             "issued for the controller certificate. Easiest: run "
             "`tools/dev_test_controller.py postman-env` and import the environment it "
             "writes (it also fills the app login and the decryption key). Or add the "
             "controller certificate in Postman Settings -> Certificates for host "
             "`c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the "
             "collection fetches credentials itself.\n\n"
-            "Controller responses are encrypted to the controller's key; with "
-            "`encryptionKeyB64` set they are decrypted before the tests run.\n\n"
-            "Run order: folders 1 -> 4. Folder 5 sends a real RED alert email."
+            "Response encryption is off in dev, so responses are plain JSON. If it is "
+            "switched on, controller responses are encrypted to the controller's key "
+            "and, with `encryptionKeyB64` set, decrypted before the tests run.\n\n"
+            "Run order: folders 1 -> 5. A learned code reaches download only after "
+            "folder 2 approves it."
         ),
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
     },

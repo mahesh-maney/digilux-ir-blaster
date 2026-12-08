@@ -7,13 +7,15 @@ Asset layout — one shared root so `import ir_shared` resolves for every handle
                             ratelimit, crypto, middleware, repository
       catalog/handler.py    GET  /manufacturers /device-types /models /buttons
       codes/handler.py      GET /codes (app), POST /codes/download (controller)
-      learn/handler.py      POST /codes/learn (controller)
+      learn/handler.py      POST /codes/learn (controller) -> submissions only
+      review/handler.py     GET/POST /submissions… (reviewer group)
       bootstrap_dictionary/handler.py   one-shot dictionary seed (custom resource)
       conflict_notifier/handler.py      Streams -> SNS RED ALERT
 
 One Lambda per API route group, so per-identity rate limits are configurable
 per route class rather than shared across the API.
 """
+import json
 import os
 
 import aws_cdk as cdk
@@ -88,6 +90,7 @@ class LambdaStack(Stack):
         codes_table: dynamodb.Table,
         buttons_table: dynamodb.Table,
         conflicts_table: dynamodb.Table,
+        submissions_table: dynamodb.Table,
         audit_table: dynamodb.Table,
         rate_limit_table: dynamodb.Table,
         idempotency_table: dynamodb.Table,
@@ -166,6 +169,11 @@ class LambdaStack(Stack):
             "CODES_TABLE": codes_table.table_name,
             "BUTTONS_TABLE": buttons_table.table_name,
             "CONFLICTS_TABLE": conflicts_table.table_name,
+            "SUBMISSIONS_TABLE": submissions_table.table_name,
+            "REVIEWER_GROUP": config.get("reviewerGroup", "admin"),
+            "SUBMISSION_RETENTION_DAYS": json.dumps(
+                config.get("submissionRetentionDays")
+                or {"APPROVED": None, "REJECTED": 90, "SUPERSEDED": 90}),
             "AUDIT_TABLE": audit_table.table_name,
             "RATE_LIMIT_TABLE": rate_limit_table.table_name,
             "IDEMPOTENCY_TABLE": idempotency_table.table_name,
@@ -187,6 +195,7 @@ class LambdaStack(Stack):
             "ENCRYPTION_KEY_CACHE_SECONDS": str(config.get("encryptionKeyCacheSeconds", 300)),
             "IDEMPOTENCY_LEASE_SECONDS": str(config.get("idempotencyLeaseSeconds", 15)),
             "AUDIT_ENABLED": str(config.get("auditEnabled", True)).lower(),
+            "AUDIT_RETENTION_DAYS": str(config.get("auditRetentionDays", 90)),
             "IR_PAGE_DEFAULT": str(config.get("pageDefault", 50)),
             "IR_PAGE_MAX": str(config.get("pageMax", 200)),
             "DICTIONARY_VERSION": str(config.get("dictionaryVersion", 1)),
@@ -270,7 +279,7 @@ class LambdaStack(Stack):
             # is deliberately no global default in config.
             rate_limit_enabled = overrides.get(
                 "rateLimitEnabled",
-                name.lower() in ("learn", "catalog", "codes"),
+                name.lower() in ("learn", "catalog", "codes", "review"),
             )
             fn_env = {**common_env,
                       "RATE_LIMIT_ENABLED": str(rate_limit_enabled).lower(),
@@ -343,15 +352,12 @@ class LambdaStack(Stack):
         ))
         self.codes_fn = make_fn("Codes", "codes.handler.handler", codes_role)
 
-        # ── write role: codes/conflicts write, audit, rate-limit, buttons read
+        # ── learn role: submissions write. NO access to the codes (master)
+        # table at all — learn can never write a master code, even by a bug;
+        # only the review role below can.
         write_role = iam.Role(self, "IrWriteRole",
                               assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
-        codes_table.grant_read_write_data(write_role)
-        write_role.add_to_policy(iam.PolicyStatement(
-            actions=["dynamodb:TransactWriteItems"],
-            resources=[codes_table.table_arn],
-        ))
-        conflicts_table.grant_read_write_data(write_role)
+        submissions_table.grant_read_write_data(write_role)
         buttons_table.grant_read_data(write_role)
         audit_table.grant_read_write_data(write_role)
         rate_limit_table.grant_read_write_data(write_role)
@@ -380,6 +386,18 @@ class LambdaStack(Stack):
             actions=["iot:ListPrincipalThings"],
             resources=["*"],  # does not support resource-level scoping
         ))
+
+        # ── review role: the only writer of the master table ──────────────
+        review_role = iam.Role(self, "ReviewRole",
+                               assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
+        codes_table.grant_read_write_data(review_role)
+        submissions_table.grant_read_write_data(review_role)
+        audit_table.grant_read_write_data(review_role)
+        rate_limit_table.grant_read_write_data(review_role)
+        secret_arn_action(review_role)
+        grant_logging(review_role)
+        grant_kms(review_role)
+        self.review_fn = make_fn("Review", "review.handler.handler", review_role)
 
         # ── dictionary bootstrap (custom resource) ─────────────────────────
         bootstrap_role = iam.Role(self, "BootstrapRole",

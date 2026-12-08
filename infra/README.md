@@ -1,419 +1,221 @@
 # IR Blaster — Infrastructure (AWS CDK)
 
-Infrastructure for the Digilux IR code repository and controller-learn API, per
-`../IR_Blaster_Architecture.md` and `../IR_API_Development_Spec.md`.
+The IR code repository: controllers submit learned IR codes, a reviewer approves
+them into the master table, and controllers and the app read approved codes.
+Design and API reference: `../IR_Blaster_Architecture.md`. Firmware guide:
+`../docs/controller-https-api.md`.
 
-**Region:** `ap-south-1` · **Account:** `986906626244` (digilux dev/POC)
+**Account** `986906626244` (Digilux dev/POC) · **Region** `ap-south-1`
 
-> **No auto-deploy.** This project is always deployed manually, after review.
-> `cdk synth` and `cdk diff` are safe local/read-only operations.
+> **No auto-deploy.** Deploys are manual, after `cdk diff` has been reviewed and
+> approved. `cdk synth` and `cdk diff` change nothing in AWS.
+
+```bash
+cd infra
+source .venv/bin/activate              # cdk.json runs `python3 app.py`
+npx aws-cdk@2 diff -c env=dev          # compare with what is deployed
+npx aws-cdk@2 deploy --all -c env=dev  # only after approval
+python tests/run_all.py                # every test suite, no AWS needed
+```
 
 ## Stacks
 
 | Stack | Contents |
 |---|---|
-| `digilux-ir-storage` | 5 DynamoDB tables: `-buttons`, `-codes`, `-conflicts` (stream on), `-audit`, `-ratelimit` |
-| `digilux-ir-lambda` | Lambdas, roles, log groups, SNS `-alerts` topic, stream consumer |
-| `digilux-ir-api` | REST API `/api/v1/ir/...`: app routes (Cognito) and controller routes (AWS signature), dev stage; **controller role `digilux-ir-controller-role`** + IoT **role alias `digilux-ir-controller`** |
-| `digilux-ir-alarms` | 9 alarms: API 5xx, Lambda errors, auth denials, throttling, limiter/audit failures, conflicts |
+| `digilux-ir-storage` | KMS key `alias/digilux-ir-data` and 7 DynamoDB tables (below) |
+| `digilux-ir-lambda` | 6 Lambdas with their own roles and log groups, SNS topic `digilux-ir-alerts`, the conflict stream consumer and its failure queue |
+| `digilux-ir-api` | REST API `/api/v1/ir/...` (stage `dev`), the Cognito authorizer, controller role `digilux-ir-controller-role` and IoT role alias `digilux-ir-controller` |
+| `digilux-ir-alarms` | 22 CloudWatch alarms, all notifying `digilux-ir-alerts` |
 
-## Shared middleware (COM-01…COM-12)
+### Tables
 
-Every handler goes through `ir_shared/middleware.handle(...)`. Handlers only
-receive a `Request` and return `(data, code, message, status)`, or raise
-`AppError`. Everything else is uniform:
+All on-demand, encrypted with the IR KMS key, retained if the stack is deleted.
 
-| ID | Concern | Module | Status |
-|---|---|---|---|
-| COM-01 | JWE response encryption | `crypto.py` | **Built, switchable, default OFF** |
-| COM-02 | Application authorization | `validators.py` (`identity`, `require`) | Built |
-| COM-03 | Per-identity rate limiting | `ratelimit.py` (DynamoDB fixed window) | Built |
-| COM-04 | Central exception mapping | `middleware.py`, `errors.py` | Built |
-| COM-05 | Request validation | `validators.py` | Built |
-| COM-06 | Structured JSON logging | `applog.py` | Built |
-| COM-07 | Configurable log levels | `applog.py` + `LOG_LEVEL` | Built |
-| COM-08 | Audit trail | `audit.py` → `-audit` table | Built |
-| COM-09 | Error-code dictionary | `errors.py` | Built |
-| COM-10 | Retry guidance | `errors.py` (`retry_after`) + `429` | Built |
-| COM-11 | Redaction | `applog.redact` | Built |
-| COM-12 | Custom metrics | `metrics.py` (EMF) + alarms | Built |
-
-### Round 3 remediation (P0/P1)
-
-| # | Fix |
-|---|---|
-| 1/2/3/24/25 | JWE is now a true **five-segment** compact token (empty `encrypted_key` segment for `alg=dir`, separate `tag`). Keys are bound to the authenticated controller identity (`kid = CTRL-<id>`), a foreign or absent identity is refused, the key cache has a TTL so rotation is visible, and `cryptography` is bundled into the asset. Encryption defaults to `enforce` and **synth fails** if the key secret or packaging is missing. |
-| 4 | Error responses are encrypted through the same render path and the status code is never re-derived — a 403 stays a 403. An encryption fault degrades to a plaintext body plus `X-Encryption: failed`, never a 500. |
-| 5 | Idempotency claims carry a **lease** (`IDEMPOTENCY_LEASE_SECONDS`, default 15s). A crashed invocation no longer blocks its key forever; an expired lease is reclaimed atomically. |
-| 7 | A stored conflict replays as **409**, not as a success with a conflict body. |
-| 9/10 | Dedup id is the conflict id; partial batch failures report the **DynamoDB sequence number**. |
-| 12 | Storm budget is consumed from the shared rate-limit table, so concurrent invocations share one per-minute cap. |
-| 13 | Request headers and body are logged as parsed structures, so nested `button_code` is redacted. Unparseable bodies are not logged at all. |
-| 14 | The transaction is skipped when all three markers already exist — one conditional `PutItem` instead of a 4-unit transaction on the common path. |
-| 18 | `capacity = burst`, and the increment carries a `count < burst` condition so the check is atomic. `limit` is reported as the sustained allowance. |
-| 19/20/21 | Download is controller-only and audited; oversized payloads fail with `PAYLOAD_TOO_LARGE` and guidance instead of being gateway-truncated. |
-| 22 | Floats are converted to `Decimal` at the repository boundary. |
-| 23 | Every publish attempt is its own audit row — history is append-only. |
-| 26 | Dictionary migration validates the ID mapping before writing anything; index-safety documented in the handler. |
-
-### Round 3 follow-up (commit pending)
-
-| # | Fix |
-|---|---|
-| 1/19 | Key id is `CTRL-<controllerId>[-V<n>]` derived only from the verified identity; versioned entries resolve to the highest version, so rotation adds an entry instead of overwriting one. `invalidate_key_cache()` drops cached material. |
-| 2 | **No plaintext fallback.** In `enforce` mode an encryption failure returns a 503 with a non-sensitive body, never the original payload. |
-| 3 | Lease reclamation is conditional on `status = IN_PROGRESS AND lease_expires_at <= now AND fingerprint = :f`, so two different payloads cannot both reclaim a key. |
-| 5 | **Real crash found:** the migration iterated a dict as if it were a list, so it worked on first deploy and failed on **every redeploy**, blocking all stack updates. |
-| 6 | **Real P0 found:** `MessageDeduplicationId`/`MessageGroupId` are FIFO-only and a standard topic rejects them — *every* alert publish was failing. Removed; deduplication is now an `ALERT` marker row keyed by conflict id. |
-| 7 | Request payloads are no longer logged; body **key names**, byte count and header names only. |
-| 8/14/18 | Shared storm budget, aggregate per-identity limit (`RATE_LIMIT_AGGREGATE`), and an `ATTEMPT` audit row per publish try. |
-| 10 | Marker completeness is cached per process, so three consistent reads per learn become a lookup. |
-| 11 | RAW codes carry a coarse `raw_signature`; equivalence compares it, so capture jitter no longer creates false conflicts. |
-| 12 | A declared `bit_length` that disagrees with the payload is rejected. |
-| 15 | Only `POST /codes/download` is controller-only; `GET /codes` remains open to authorized readers. |
-| 16 | Response size includes envelope and encryption expansion (~1.4×) before the limit check. |
-| 17 | A `Decimal`-aware JSON encoder is used for every response body. |
-
-### Round 4 remediation (final outstanding list)
-
-| # | Fix |
-|---|---|
-| 1 | `crypto.assert_provisioned()` runs at request admission, so a controller without a key is rejected before any state change. |
-| 2 | Idempotency completion is composed **per outcome** inside the repository. INSERT, UPDATE and CONFLICT each write it in their own transaction — verified against moto: three calls, three stored outcomes (201/200/409). |
-| 3 | Response size uses the same Decimal-safe encoder as the response path; a `Decimal` payload no longer raises or mis-measures. |
-| 4 | Alert dedup claims the marker **before** publishing (atomic conditional put). Delivery is documented at-least-once, biased to losing one alert over duplicating pages. |
-| 5 | Runtime validation reads the dictionary **table only**. The Python module is imported nowhere except the bootstrap seeder. |
-| 6 | Suppressed alerts publish one bounded digest listing the affected conflict ids; the rate cap still never drops a conflict record. |
-| 8 | IR validation rejects zero/negative frequency, non-integer RAW samples, empty arrays, >2s samples, and honours hz vs khz. |
-| 9 | Rate limiting is on for catalog, codes and learn, configurable per function, with an aggregate cap. |
-| 10 | **Token bucket** replaces the fixed window: `capacity = burst`, `refill = limit/s`. Verified: burst of 3 honoured, one token refilled after 1s. Fail-closed defaults to true. |
-| 11 | Encrypted size is computed exactly (JWE header + iv + ciphertext+tag, base64url, four dots), not estimated at 1.4×. |
-| 12 | `invalidate_key_cache(controller_id)` supports targeted eviction; propagation bound is `ENCRYPTION_KEY_CACHE_SECONDS` (default 300s, documented). |
-| 13 | Migration writes the control row last, so an interrupted run re-applies idempotently rather than appearing complete. |
-
-### Round 5 — mandatory fixes and acceptance
-
-| # | Fix |
-|---|---|
-| 1 | **Conflict is atomic.** The conflict row and its idempotency completion are written in one `TransactWriteItems` (repeat sightings bump `occurrences` in the same transaction). **FAILED claims are recovered concurrency-safely**: a reclaim is conditional on `status = FAILED AND fingerprint = :f`, so two retries cannot both proceed. |
-| 2 | **Interrupted alerts are retryable.** An alert claim is a *lease*, not a tombstone: `CLAIMED` (expires after `ALERT_CLAIM_LEASE_SECONDS`) → `DELIVERED` (permanent). A crash or SNS throttle mid-publish no longer loses the alert; it is retried once the lease lapses. Verified: delivered alerts never resend; expired claims do. |
-| 3 | **Version-staged migration.** Changes are staged under `staged_version` (dedicated table when `STAGING_TABLE` is set), validated, then promoted; the control row is the promotion switch, written last. A run that dies mid-staging leaves the previous version live. Without a staging table the migration validates in memory and promotes directly — that mode is *not* partially-applied safe and is reported as `staging: in-memory`. |
-
-### Acceptance suite (`tests/test_acceptance.py`, 31 checks, moto-backed)
-
-Covers the six verification items: key ownership and binding, rotation/revocation/cache expiry, RAW tolerance (including a beyond-tolerance negative case), RAW/DECODED validation, token-bucket burst/refill/concurrency/fail-closed, and distributed storm protection with digest recovery.
-
-**It found three real defects:** `encrypt()` shadowed its response parameter with the *secret payload*, so it encrypted key material into the response body; a non-integer RAW sample raised `TypeError` (a 500) instead of a validation error; and a lone negative sample was silently stripped.
-
-### COM-01 note
-
-Encryption is implemented (RFC 7516, `alg=dir`, `enc=A256GCM`, fresh 96-bit
-nonce per response, key from Secrets Manager by `kid`). It is **not enabled**
-because the wire envelope, key provisioning and nonce handling are pending
-firmware agreement in the design docs. Set `RESPONSE_ENCRYPTION=enforce` (plus
-`ENCRYPTION_KEY_SECRET`) only once firmware has implemented JWE decryption.
-
-### Authorization model — two kinds of caller
-
-| Caller | Transport | Proven by | Permissions |
-|---|---|---|---|
-| **App user** (a person, mobile app) | HTTPS | Cognito ID token (platform pool) | read |
-| **Controller** (device) | HTTPS | AWS signature with credentials the IoT credentials provider issued for its X.509 certificate | read + learn + bulk download |
-
-IR uses **no Cognito groups**: any signed-in user may read, and a user token can
-never learn or bulk-download, whatever groups it carries. Controllers never use
-Cognito. Each route has exactly one authorizer, so the two never meet on one
-request. `validators.identity` resolves whichever API Gateway verified: Cognito
-claims become a user; a signature goes to `controller_auth.authenticate`, which
-accepts only the IR controller role in this account, with a session that is a
-certificate id attached to a thing (that thing is the controller id). Denials
-are audited as `SECURITY`.
-
-Response encryption (JWE) is per controller. App-user responses are plain JSON
-over TLS (`X-Encryption: unavailable`).
-
-## API surface
-
-**App routes** — `COGNITO_USER_POOLS` against the platform pool
-`ap-south-1_h1o8s7257` (the same pool `ds6nxf8ac5` uses). Read only.
-
-| Method | Path | Purpose |
+| Table | Holds | Written by |
 |---|---|---|
-| GET | `/api/v1/ir/manufacturers` | List manufacturers |
-| GET | `/api/v1/ir/device-types?manufacturer=` | Device types for a manufacturer |
-| GET | `/api/v1/ir/models?manufacturer=&device_type=` | Models |
-| GET | `/api/v1/ir/buttons?device_type=` | Button dictionary for a category |
-| GET | `/api/v1/ir/codes?manufacturer=&device_type=&model_number=[&button_id=]` | Retrieve codes / one code |
+| `-codes` | **The master table.** Approved codes (`PK catalog_key = MFR#DEVICE#MODEL`, `SK BUTTON#<id>`) and catalog entries (`~CATALOG~#…`) | `review` (approve) and the seed tool only |
+| `-submissions` | Learned codes awaiting or after review (`PK submission_id`, GSI `status-index` on `review_status` + `queued_at`), plus one small marker row per controller per code | `learn`, `review` |
+| `-buttons` | Button dictionary (`PK button_id`) | `dictionary-bootstrap` |
+| `-audit` | SECURITY and BUSINESS audit rows (`PK record_type`, `SK time#request`) | every Lambda |
+| `-idempotency` | `Idempotency-Key` claims and stored outcomes, 24 h | `learn` |
+| `-ratelimit` | Token buckets per identity and route | every API Lambda |
+| `-conflicts` | Conflicts from the earlier direct-write learn; its stream feeds the RED alert. Receives no new rows | — |
 
-**Controller routes** — `AWS_IAM`. Only `digilux-ir-controller-role` may invoke
-them, and that role may invoke nothing else.
+### Lambdas and what they may touch
 
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/api/v1/ir/codes/learn` | Learn one code (`Idempotency-Key` header required) |
-| POST | `/api/v1/ir/codes/download` | Download a model's codes; optional `after_operation_id` |
-
-How a controller calls them (firmware guide: `../docs/controller-https-api.md`):
-
-1. `GET https://<iot:CredentialProvider endpoint>/role-aliases/digilux-ir-controller/credentials`
-   over mutual TLS with its device certificate, header `x-amzn-iot-thingname`.
-   AWS IoT returns credentials for `digilux-ir-controller-role` (1 hour).
-2. Sign the request with them (SigV4, service `execute-api`, region `ap-south-1`).
-
-API Gateway verifies the signature and passes the signer to Lambda
-(`requestContext.identity.userArn` =
-`arn:aws:sts::<account>:assumed-role/digilux-ir-controller-role/<session>`).
-`controller_auth.py` requires the session to be a certificate id (64 hex) and
-looks up the thing(s) it is attached to; that thing is the controller id. A
-certificate on several things must name one with `X-Controller-Id`. Anything
-else is `401 AUTHENTICATION_FAILED`, audited.
-
-> **To confirm on the first real call:** AWS documents the certificate id as an
-> IAM policy variable (`credentials-iot:AwsCertificateId`) but not the session
-> name format. If the session is not the certificate id, every controller call
-> is refused (fail closed) — never let through.
-
-The device IoT policy must allow `iot:AssumeRoleWithCertificate` on the role
-alias. Today's `provisioning_template_policy` (`Action "*"`) already does; the
-draft scoped policy in `../docs/controller-iot-policy/` includes it.
-
-Responses to a controller are encrypted to its key (`CTRL-<thing>` in
-`digilux-ir-encryption`) when `responseEncryption` is on. If encryption fails the
-body is replaced by `SERVICE_UNAVAILABLE` but the HTTP status is kept (R3-04),
-so clients must check the body's `success` field.
-
-### Learn outcomes
-
-| Situation | HTTP | Application code |
-|---|---|---|
-| First code for this model+button | 201 | `IR_CODE_INSERTED` |
-| Same code again | 200 | `IR_CODE_UPDATED` (metadata + counter only) |
-| Different code for same model+button | 409 | `IR_CODE_CONFLICT` — master preserved, audit row + SNS RED ALERT |
-
-## Data model
-
-Single table, no GSI, no Scans:
-
-```
-codes table
-  PK catalog_key                     SK sk
-  "<MFR>#<DEVICE>#<MODEL>"    BUTTON#<BUTTON_ID>     authoritative code item
-  "~CATALOG~#MANUFACTURERS"   M#<MFR>                catalog markers,
-  "~CATALOG~#<MFR>"           D#<DEVICE>             written only on a
-  "~CATALOG~#<MFR>#<DEVICE>"  M#<MODEL>               successful INSERT
-```
-
-The dictionary (`buttons` table) is seedable only from
-`lambda/ir_shared/button_dictionary.py` via a one-shot custom resource; existing
-rows are never overwritten.
-
-## Deliberate deviations from the design docs
-
-1. **Dedicated REST API**, not new routes on `ds6nxf8ac5`. Adding routes to an
-   externally-deployed API forces a new Deployment and would drop the live
-   routes CDK doesn't know about.
-2. **JWE is switchable and off by default** (see COM-01 note) — the module
-   exists, but enabling it before firmware ships a decryptor would break every
-   client.
-3. **No SQS** in the alert path. The platform's SQS consumers have a history of
-   being left disabled; the conflict notifier consumes the DynamoDB stream
-   directly.
-4. **No capacity model / load benchmark.** The 463 writes/s peak in the docs is
-   an assumption; alarms use error rates and outcome counts, not throughput.
-5. **Fixed-window rate limiter, fail-open by default.** One DynamoDB write per
-   identity per window; limiter outage degrades to no limiting rather than
-   outage of the API. Set `RATE_LIMIT_FAIL_CLOSED=1` to invert.
-
-## Learn integrity (LRN-01…LRN-17)
-
-`learn/handler.py` implements the required learning order. Handlers below the
-middleware are thin; the integrity rules live in shared modules:
-
-| ID | Concern | Where | Notes |
+| Lambda | Serves | Master (`-codes`) | `-submissions` |
 |---|---|---|---|
-| LRN-01 | Genuine controller | `registry.py` | Thing exists + ACTIVE cert + policy attached |
-| LRN-02 | Active/revoked | `registry.py` | `subscription status=ACTIVE` and not expired, consistent read, never cached |
-| LRN-03 | Learn permission | `validators.controller_identity` | Only a certificate-proven controller may learn |
-| LRN-04 | Missing identity | `controller_auth.authenticate` | Unproven signer is refused (401) and audited |
-| LRN-05/06/07 | Durable idempotency | `idempotency.py` | Claim → mutate → complete; replay returns original outcome; key reuse with a different fingerprint = 409 |
-| LRN-08 | Duplicate conflicts | `repository.py` | Conflict id is a deterministic hash of key+code |
-| LRN-09 | Catalog consistency | `repository.py` | Code item is authoritative; markers are derived, repaired lazily, failures emit a metric |
-| LRN-10 | Code schema | `ir_code.py` | Explicit DECODED / RAW schemas; opaque strings rejected |
-| LRN-11 | RAW normalisation | `ir_code.py` | Frequencies → kHz, durations tolerance-quantised (4%, 10–100 µs) |
-| LRN-12 | Button applicability | `validators.validate_button_for_device` | Category must match device type or be COMMON |
-| LRN-13 | Identifier normalisation | `repository.normalize` | NFKC, control/zero-width stripped, separator-safe |
-| LRN-14 | Learning audit | `audit.py` + handler | One BUSINESS record per outcome, including replays |
-| LRN-15 | Conflict read | `repository.py` | `ConsistentRead=True` |
-| LRN-16 | Payload size | `validators` + `ir_code` | 128 KB request cap, 64 KB code, 4096 RAW samples |
-| LRN-17 | Idempotency key | `validators.validate_idempotency_key` | 8–128 chars of `A-Za-z0-9._:-` |
+| `catalog` | manufacturers, device types, models, buttons | read | **no access** |
+| `codes` | `GET /codes`, controller download | read | **no access** |
+| `learn` | controller learn | **no access** | read/write |
+| `review` | `/submissions` routes | read/write | read/write |
+| `conflictnotifier` | conflict stream → SNS | — | — |
+| `dictionarybootstrap` | seeds `-buttons` on deploy | — | — |
 
-### Identity
+These rules are enforced by IAM, not only by code, and checked on every test
+run by `tests/test_stacks.py`.
 
-The controller id is the IoT thing the signing certificate is attached to. It
-is never read from the request body; `X-Controller-Id` can only choose among the
-things that certificate is already attached to.
+## Callers and authorization
 
-### Caveats that need a decision before production
+| Caller | Proven by | May |
+|---|---|---|
+| App user | Cognito ID token from pool `ap-south-1_h1o8s7257` | read the catalog and `GET /codes` |
+| Reviewer | the same token, with the existing group `admin` in `cognito:groups` (`reviewerGroup` in config) | everything an app user may, plus list, approve and reject submissions |
+| Controller | AWS signature (SigV4) with 1-hour credentials the IoT credentials provider issues for its device certificate | learn and download |
 
-- **Thing types are unset on the live registry.** `CONTROLLER_THING_TYPES`
-  defaults to `digilux-network-controller`; if provisioning leaves
-  `thingTypeName` empty, the check passes through rather than rejecting. Tighten
-  once provisioning sets a type.
-- **IoT thing attributes are empty** in the account today, so LRN-01 relies on
-  certificates and the subscription table, not attributes.
-- **Idempotency records carry a payload fingerprint**, so the same key with a
-  semantically different body is a 409 by design.
+- IR creates no Cognito groups. A user outside the reviewer group gets
+  `403 REVIEWER_NOT_AUTHORIZED` on the review routes.
+- A user token can never learn or bulk-download. A controller can never review:
+  the controller role may invoke only learn and download.
+- The controller ID is the IoT thing its certificate is attached to, never a
+  body field. `controller_auth.py` accepts only the IR controller role in this
+  account with a session that is a certificate attached to a thing; anything
+  else is `401`. A certificate on several things must name one in
+  `X-Controller-Id`.
+- Learn also requires the thing to be registered, its certificate ACTIVE and
+  its subscription in `digilux_controller_subscriptions` ACTIVE and unexpired
+  (`registry.py`, consistent reads, never cached).
+- Every denial is audited as SECURITY.
 
-## Catalog integrity (CAT-01…CAT-10)
+## API
 
-| ID | Concern | Where | Notes |
+| Method | Path | Caller | Lambda |
 |---|---|---|---|
-| CAT-01 | Marker/code consistency | `repository._write_code_and_catalog` | Code item **and** all three markers written in one `TransactWriteItems` — a model can never exist undiscoverable |
-| CAT-02 | Tamper-resistant tokens | `pagination.py` | HMAC-SHA256 with a Secrets Manager key (`PAGINATION_SECRET`), `v1.<kid>.<payload>.<sig>` |
-| CAT-03 | Query binding | `pagination._binding` | Token pins route + hash of significant query params |
-| CAT-04 | Invalid tokens | `pagination.decode` | 400, never silently ignored |
-| CAT-05 | Page limits | `validators.validate_query_int` | 1–200 enforced, non-integers rejected |
-| CAT-06 | Device vocabulary | `repository.canonical_device_type` | `TELEVISION→TV`, `AV_RECEIVER→AUDIO`, etc. — one key space |
-| CAT-07 | Dictionary source | `dictionary.py` | Reads the **table** at runtime; Python module is seed-only |
-| CAT-08 | Dictionary version | config `dictionaryVersion` | Real per-environment value returned to clients |
-| CAT-09 | Unsupported categories | `dictionary._SUPPORTED` | Rejected with 400, not common-buttons fallback |
-| CAT-10 | Token structure | `pagination.decode` | Payload shape, key/value types and cursor bounds validated before use |
+| GET | `/api/v1/ir/manufacturers[?device_type=]` | app | catalog |
+| GET | `/api/v1/ir/device-types?manufacturer=` | app | catalog |
+| GET | `/api/v1/ir/models?manufacturer=&device_type=` | app | catalog |
+| GET | `/api/v1/ir/buttons?device_type=` | app | catalog |
+| GET | `/api/v1/ir/codes?manufacturer=&device_type=&model_number=[&button_id=]` | app | codes |
+| POST | `/api/v1/ir/codes/download` | controller | codes |
+| POST | `/api/v1/ir/codes/learn` (header `Idempotency-Key`) | controller | learn |
+| GET | `/api/v1/ir/submissions[?status=&manufacturer=&device_type=&limit=&next_token=]` | reviewer | review |
+| GET | `/api/v1/ir/submissions/{submission_id}` | reviewer | review |
+| POST | `/api/v1/ir/submissions/{submission_id}/approve` | reviewer | review |
+| POST | `/api/v1/ir/submissions/{submission_id}/reject` | reviewer | review |
 
-### CAT-01 trade-off
+Request and response examples, status codes and error codes:
+`../IR_Blaster_Architecture.md` section 8.
 
-Making the write transactional costs 4 write units per insert instead of ~3,
-and marker items use one write each because they carry the same payload. It was
-worth it: the previous design could leave a code inserted but the model missing
-from every discovery endpoint, with only a metric to show for it.
+## Learn and review
 
-### Secrets this stack now expects
+Learn **never** writes the master table. Every accepted learn returns
+`202 IR_CODE_SUBMITTED` and records a submission: one row per model + button +
+code (RAW captures that differ only by jitter are the same code). Repeats add to
+`submission_count`; `controller_count` counts distinct controllers exactly, and
+`controllers_sample` keeps the first 50 IDs.
 
-| Secret | Purpose |
+| Review action | Result |
 |---|---|
-| `digilux-ir-pagination` | `{"k1": "<base64url 32-byte key>"}` for pagination HMAC |
-| `digilux-ir-encryption` (optional) | JWE key map, only if `RESPONSE_ENCRYPTION` is enabled |
+| Approve, no master yet | `INSERTED`: master code and catalog entries written in the same transaction that marks the row APPROVED |
+| Approve, same code already the master | `ALREADY_MASTER` |
+| Approve, a different master exists | `409 MASTER_CODE_EXISTS`, both codes in the error details |
+| Approve with `"replace_master": true` | `REPLACED`; the old master's submission becomes SUPERSEDED, the old code is kept in the audit row |
+| Reject (`reason` required) | row REJECTED; master untouched |
+| Already approved or rejected | `409 SUBMISSION_ALREADY_REVIEWED` |
 
-The pagination secret **must exist before deploy** or every catalog request
-returns 503.
+A REJECTED or SUPERSEDED code learned again returns to PENDING at the back of
+the queue. Retention per final status is `submissionRetentionDays` in config
+(TTL on `expires_at`; `null` keeps the row).
 
-## Dictionary lifecycle (DIC-01…DIC-08)
+Code: `lambda/ir_shared/submissions.py`, `lambda/learn/handler.py`,
+`lambda/review/handler.py`.
 
-| ID | Concern | Where | Notes |
+## Logs, audit and metrics
+
+Every request goes through `ir_shared/middleware.py`, which logs it (route,
+status, result code, latency; body key names only, never values), checks
+identity and rate limit, maps errors to the standard envelope, audits denials
+and emits metrics.
+
+| Event | Log line | Audit row (BUSINESS unless noted) | Metric |
 |---|---|---|---|
-| DIC-01 | Single runtime source | `dictionary.py` | API reads the **table**; `button_dictionary.py` is the seed definition only |
-| DIC-02 | ID uniqueness | `validate_definition()` | Runs at import **and** at seed time; duplicate/out-of-range IDs fail the deploy |
-| DIC-03 | Numeric keypad | dictionary | `NUM_0`–`NUM_9` at operation IDs 30–39 |
-| DIC-04 | One vocabulary | `device_types.py` | The only alias map in the codebase; `validators` and `repository` delegate to it |
-| DIC-05 | Versioned migration | bootstrap handler + `dictionaryVersion` | Applied version recorded in a control item; **downgrades refused** |
-| DIC-06 | Applicability | `applicable_device_types` | Explicit per row at seed time; COMMON expands to all categories |
-| DIC-07 | Immutable binding | bootstrap `by_id` check | An `operation_id` already bound to a different button **aborts the migration** |
-| DIC-08 | Deactivation | bootstrap | Buttons absent from the definition become `is_active=false`; never deleted, reactivation is the mirror operation |
+| Learn accepted | `code submitted for review` | `codes:learn` / `SUBMITTED` | `CodeSubmitted` |
+| Approve | `submission approved` | `codes:review` / `APPROVED` (old code too, on a replace) | `SubmissionApproved`, `MasterReplaced` |
+| Reject | `submission rejected` | `codes:review` / `REJECTED` | `SubmissionRejected` |
+| Approve or reject refused (409/404) | `review refused` | `codes:review` / `REFUSED` with the reason | `ReviewRefused` |
+| Caller refused (401/403) or throttled (429) | `request rejected` | SECURITY | `AuthDenied`, `RateLimited` |
 
-### How to change the dictionary
+- Log lines carry IDs and outcomes, never code content; `button_code` and
+  credentials are redacted wherever they appear.
+- Metrics (namespace `DigiluxIR`) are published under `{Environment}` and
+  `{Environment, Route}`; the alarms watch `{Environment}`.
+- `digilux-ir-master-replaced` emails on every master replacement. The other
+  alarms cover API 5xx, Lambda errors, throttles and p99 latency, auth denials,
+  throttling, rate-limiter and audit-write failures, and the conflict notifier.
+- Audit rows expire after `auditRetentionDays` (90).
 
-1. Edit `ir_shared/button_dictionary.py` (add a button, or remove one).
-2. Bump `dictionaryVersion` in `config/<env>.json`.
-3. Deploy. The migration inserts new buttons, reactivates returned ones,
-   deactivates removed ones, and refuses to rebind any permanent ID.
+## Behaviour worth knowing
 
-Never edit a live `operation_id` for an existing `button_id`. The migration
-aborts if you try, by design — that ID is a firmware contract.
+- **Idempotency.** Learn requires `Idempotency-Key`. A retry with the same key
+  replays the stored response for 24 h; the same key with a different body is
+  `409 IDEMPOTENCY_KEY_CONFLICT`. The submission and the stored outcome are
+  written in one transaction.
+- **Rate limiting.** Token bucket per identity and route in `-ratelimit`
+  (`burst` capacity, `limit`/s refill), on for every API Lambda, fail-closed
+  when the limiter is unavailable. API Gateway also throttles: 20 req/s
+  (burst 40), learn 10 req/s (burst 20).
+- **Pagination.** `next_token` is HMAC-signed with the `digilux-ir-pagination`
+  secret and bound to the route and query; a tampered or mismatched token is
+  `400`.
+- **Download size.** A model's response is capped at 5 MB; beyond it the API
+  returns `PAYLOAD_TOO_LARGE` and asks for single buttons. `after_operation_id`
+  resumes a partial download.
+- **Response encryption (JWE).** Built (`crypto.py`, A256GCM, one key per
+  controller in `digilux-ir-encryption`) and **off in dev**
+  (`responseEncryption: "off"`) until firmware can decrypt. Only controller
+  responses are ever encrypted.
+- **Rollback.** Every Lambda publishes a version behind alias `live`; rolling
+  back is repointing the alias.
 
-### Control item
+## Button dictionary
 
-The buttons table carries one reserved row, `button_id = "~DICTIONARY~"`,
-holding `applied_version` and `applied_at`. It is skipped by every read path.
+`lambda/ir_shared/button_dictionary.py` is the seed; at runtime the API reads
+the `-buttons` table. To change it: edit the seed, bump `dictionaryVersion` in
+`config/<env>.json`, deploy. The bootstrap adds new buttons, deactivates removed
+ones (never deletes) and **aborts if an existing `operation_id` would be bound
+to a different button**, because that ID is a firmware contract.
 
-## Conflict alerting (CNF-01…CNF-08)
+## Configuration (`config/<env>.json`)
 
-| ID | Concern | Where | Notes |
-|---|---|---|---|
-| CNF-01 | Deduplication | notifier + `MessageDeduplicationId` | Dedup key is the **conflict_id**, which the repository makes deterministic |
-| CNF-02 | Event selection | notifier | Only `INSERT` alerts; `MODIFY` is the OPEN→RESOLVED workflow and must not re-page |
-| CNF-03 | Partial batch failure | notifier + `report_batch_item_failures` | Failures return `batchItemFailures` with the event id, so only those records retry |
-| CNF-04 | Durable failure destination | `-alert-failures` SQS (14-day retention) | Exhausted batches are preserved, never discarded |
-| CNF-05 | Recipient configured | `alertEmails` in config | **Synth fails** if the list is empty — a silent alert channel cannot be deployed |
-| CNF-06 | Notifier alarms | `AlertPublishFailure`, `AlertStorm`, `AlertSuppressed` | All 13 alarms have an SNS action to the alerts topic, so alarms are actionable |
-| CNF-07 | Delivery audit | `-audit` table, `action=conflict:alert` | Records PUBLISHED / FAILED / SUPPRESSED_STORM with attempt count and message id |
-| CNF-08 | Storm protection | notifier, `alertCapPerMinute` | Caps **SNS publishes**, not conflict records — every record keeps its audit row |
+| Key | Meaning |
+|---|---|
+| `reviewerGroup` | Cognito group allowed to review (`admin`) |
+| `submissionRetentionDays` | Days kept per final status; `null` = keep (`APPROVED: null`, `REJECTED: 90`, `SUPERSEDED: 90`) |
+| `auditRetentionDays` | Days audit rows are kept (90) |
+| `responseEncryption` | `off` / `observe` / `enforce`; non-`off` needs `encryptionKeySecret` |
+| `verifyController`, `subscriptionsTable`, `controllerThingTypes` | Controller registration checks |
+| `lambdaSettings.<fn>` | `memory`, `timeout`, `reservedConcurrency`, `rateLimitEnabled` per Lambda |
+| `readRateLimit`, `readBurstLimit`, `learnRateLimit`, `learnBurstLimit` | API Gateway throttling |
+| `rateLimitAggregate`, `rateLimitFailClosed` | Per-identity limiter |
+| `alertEmails` | Alert recipients; synth fails if empty |
+| `dictionaryVersion` | Button dictionary version to apply |
+| `logRetentionDays`, `logLevel` | Lambda logs |
+| `vpc` | Optional VPC attachment; off, because the subnets would need a route to Secrets Manager and IoT Core |
 
-### Why storm control does not group alerts
+**Secrets that must exist before deploy:** `digilux-ir-pagination`
+(`{"k1": "<base64url 32-byte key>"}`), and `digilux-ir-encryption` only when
+encryption is on.
 
-Grouping conflicts into one digest would lose per-conflict detail, which the
-checklist explicitly forbids. Instead the publish rate is capped and overflow is
-counted (`AlertSuppressed`) and audited. Every conflict record still exists in
-the conflicts table and in the audit trail; only the *notification* is throttled.
+## Deliberate choices
 
-## Repository guarantees (REP-01…REP-11)
+- **A dedicated REST API**, not new routes on the platform API `ds6nxf8ac5`:
+  that API is deployed from another stack, and adding routes from CDK would
+  drop the live routes CDK doesn't know about.
+- **No SQS in the alert path:** the account's SQS consumers have been left
+  disabled before, so the notifier reads the DynamoDB stream directly.
+- **No load model:** the planning figure of ~460 writes/s is unmeasured; alarms
+  use errors and outcomes, not throughput.
 
-| ID | Concern | Resolution |
-|---|---|---|
-| REP-01 | Marker writes fail on existing markers | Markers are **unconditional** in the transaction. A conditional marker inside a transaction cancels the whole transaction on the second model of a brand — which previously rejected a brand-new code as a conflict. |
-| REP-02 | Insert and catalog separate | One `TransactWriteItems`. A cancelled transaction is resolved with a consistent read, and retried once before failing, rather than assumed to mean "already exists". |
-| REP-03 | Durable idempotency | `ir_shared/idempotency.py` + `-idempotency` table (claim → mutate → complete) |
-| REP-04 | Random conflict IDs | `conflict_id = sha256(catalog_key, sk, incoming, **existing** hash)`. The existing-side hash is included so a recurrence after a resolution is a *new* conflict, not an overwrite. |
-| REP-05 | Eventually consistent conflict reads | `ConsistentRead=True` on conflict evidence |
-| REP-06 | RAW jitter false conflicts | Quantised in `ir_code.py` before hashing |
-| REP-07 | Structured codes flattened to strings | The **structured dict** is stored and returned; the hash is still computed from a canonical serialisation, so hash stability is unaffected |
-| REP-08 | Prefix query for an exact button | `get_code()` uses `GetItem`; prefix queries would return `POWER_ON` for `POWER` |
-| REP-09 | Normalisation collisions | `"A_B"` → `A%5FB`, `"A B"` → `A_B` — underscore is escaped *before* whitespace becomes a separator |
-| REP-10 | No repair path | `reconcile_catalog()` walks code items and re-derives markers; idempotent, meant for a scheduled task |
-| REP-11 | Insert/update classification | `classify_transaction()` is a pure function, and the transaction reports writes directly. Verified against moto's DynamoDB semantics in `tests/test_repository_integration.py`. |
+## Open before production
 
-### Conflicts table has no sort key
-
-`conflict_id` is the sole key. A `detected_at` sort key defeats deduplication:
-the same conflict retried a moment later has a different timestamp and creates a
-second row. Retries now increment `occurrences` instead.
-
-## Infrastructure configuration (INF-01…INF-12)
-
-| ID | Concern | Resolution |
-|---|---|---|
-| INF-01 | Custom roles lacked logging | **P0 bug.** CDK gives no basic-execution policy to custom roles, so every handler's logs were silently dropped. All five roles now grant `logs:CreateLogStream` / `PutLogEvents` scoped to `/aws/lambda/{prefix}-*`. |
-| INF-02 | Over-broad DynamoDB grants | Read roles get no access to conflicts or idempotency tables; the write role gets no unnecessary reads. |
-| INF-03/04 | No VPC | `vpc.vpcId` / `vpc.subnetIds` / `vpc.securityGroupId` in config attach every function. **Off by default** — a VPC without egress silently breaks Secrets Manager and IoT lookups. |
-| INF-05 | Log retention hardcoded | `logRetentionDays` (7/14/30/90/365); unknown values fail synth. |
-| INF-06 | Runtime ignored | `lambdaRuntime` (python3.12 / python3.13); unknown values fail synth. |
-| INF-07 | Memory/timeout hardcoded | `lambdaSettings.<function>.memory` / `.timeout` per function. |
-| INF-08 | No reserved concurrency | `lambdaSettings.<function>.reservedConcurrency`. Learn is capped at 20, bootstrap at 1. |
-| INF-09 | No KMS integration | Dedicated `alias/{prefix}-data` key with rotation; all six tables use it; every role gets encrypt/decrypt. |
-| INF-10 | Idempotency TTL hardcoded | `idempotencyTtlSeconds` drives both the Lambda env and the table TTL. |
-| INF-11 | No rollback strategy | Every function publishes an immutable version behind alias `live`. Rollback = repoint the alias. |
-| INF-12 | Monitoring incomplete | Errors, throttles, p99 duration and stream iterator age, all routed to the alert topic. 20 alarms total. |
-
-### Rate limiting is per function
-
-`RATE_LIMIT_ENABLED` is set **per function**, not globally: `true` for every
-API Lambda (`learn`, `catalog`, `codes`, requirement #9), off for the stream
-notifier and the dictionary bootstrap. This costs one limiter write per read
-request — an accepted trade-off. There is no top-level `rateLimitEnabled`;
-`lambdaSettings` is the only source. Opt a function out explicitly:
-
-```json
-"catalog": { "rateLimitEnabled": false }
-```
-
-The middleware checks the switch before calling the limiter, so a disabled
-limiter performs no DynamoDB operation at all.
-
-### VPC: off by default, on purpose
-
-`vpc` is empty in `config/dev.json`. Turning it on requires private subnets with
-a route to Secrets Manager and IoT Core; DynamoDB and S3 reach the platform's
-gateway endpoints without NAT. Attaching without egress fails at runtime, not at
-synth, which is why it is explicit configuration rather than a default.
+- Live IoT things have no `thingTypeName`, so the thing-type check passes
+  through when the type is unset. Tighten once provisioning sets a type.
+- Response encryption: agree the format with firmware, provision keys, then
+  enable.
+- See also `../IR_Blaster_Architecture.md` section 11.
 
 ## Tests
 
-**327 checks across 11 suites, 93% line coverage.** Full detail in `README_tests.md`.
-
-```bash
-for t in tests/test_*.py; do ./.venv/bin/python "$t"; done
-./.venv/bin/python -m coverage run --append tests/test_acceptance.py
-./.venv/bin/python -m coverage report
-```
-
-All DynamoDB, SNS and IoT behaviour is exercised through **moto**, not stubs —
-that is how the standard-topic FIFO rejections and the key-material leak were
-found. Stub-based tests silently accepted both.
+`tests/run_all.py` runs all 16 suites (619 checks) against moto, plus the
+synthesized stacks; details in `README_tests.md`. Local end-to-end runs:
+`tools/local_api.py` with the collections in `postman/`.

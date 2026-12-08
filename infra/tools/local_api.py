@@ -23,7 +23,13 @@ Two kinds of caller, as in production
 -------------------------------------
 App (a signed-in person; Cognito; read only)
       GET  /api/v1/ir/{manufacturers,device-types,models,buttons,codes}
-      Identity: X-Local-Sub (any value = a signed-in user). No groups.
+      Identity: X-Local-Sub (any value = a signed-in user).
+
+Reviewer (a signed-in person in the reviewer group, "admin")
+      GET  /api/v1/ir/submissions[/{submission_id}]
+      POST /api/v1/ir/submissions/{submission_id}/approve | /reject
+      Identity: X-Local-Sub plus X-Local-Groups: admin (the token's
+      cognito:groups claim). Without the group the Lambda answers 403.
 
 Controller (AWS signature from certificate-issued credentials; read + learn)
       POST /api/v1/ir/codes/learn
@@ -78,7 +84,29 @@ ROUTES = {
     ("GET", "/api/v1/ir/codes"): ("codes", "cognito"),
     ("POST", "/api/v1/ir/codes/download"): ("codes", "iam"),
     ("POST", "/api/v1/ir/codes/learn"): ("learn", "iam"),
+    ("GET", "/api/v1/ir/submissions"): ("review", "cognito"),
+    ("GET", "/api/v1/ir/submissions/{submission_id}"): ("review", "cognito"),
+    ("POST", "/api/v1/ir/submissions/{submission_id}/approve"): ("review", "cognito"),
+    ("POST", "/api/v1/ir/submissions/{submission_id}/reject"): ("review", "cognito"),
 }
+
+
+def match_route(method, path):
+    """(module, authorizer, resource, path parameters) or None."""
+    parts = path.rstrip("/").split("/")
+    for (route_method, resource), target in ROUTES.items():
+        template = resource.split("/")
+        if route_method != method or len(template) != len(parts):
+            continue
+        params = {}
+        for want, got in zip(template, parts):
+            if want.startswith("{") and want.endswith("}"):
+                params[want[1:-1]] = got
+            elif want != got:
+                break
+        else:
+            return (*target, resource, params or None)
+    return None
 CONTROLLERS = ("demo-controller", "other-controller")
 ACCOUNT_ID = "123456789012"  # moto's default account
 CONTROLLER_ROLE = "digilux-ir-controller-role"
@@ -99,6 +127,10 @@ def configure(args):
         "IDEMPOTENCY_TABLE": "idem",
         "RATE_LIMIT_TABLE": "rate",
         "SUBSCRIPTIONS_TABLE": "subs",
+        "SUBMISSIONS_TABLE": "submissions",
+        "REVIEWER_GROUP": "admin",
+        "SUBMISSION_RETENTION_DAYS": json.dumps(
+            {"APPROVED": None, "REJECTED": 90, "SUPERSEDED": 90}),
         "LOG_LEVEL": args.log_level,
         "LOG_DEBUG_SAMPLE": "0",
         "RESPONSE_ENCRYPTION": "enforce" if args.encrypt else "off",
@@ -127,6 +159,17 @@ def seed(resource, client, *, encrypt, verify):
             AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"} for a, _ in keys],
             BillingMode="PAY_PER_REQUEST",
         )
+    client.create_table(
+        TableName="submissions",
+        KeySchema=[{"AttributeName": "submission_id", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
+                              for a in ("submission_id", "review_status", "queued_at")],
+        GlobalSecondaryIndexes=[{"IndexName": "status-index", "KeySchema": [
+            {"AttributeName": "review_status", "KeyType": "HASH"},
+            {"AttributeName": "queued_at", "KeyType": "RANGE"}],
+            "Projection": {"ProjectionType": "ALL"}}],
+        BillingMode="PAY_PER_REQUEST",
+    )
     # The platform's subscription table is read, not owned.
     client.create_table(
         TableName="subs",
@@ -194,9 +237,13 @@ class Handler(BaseHTTPRequestHandler):
     def _identity_context(self, authorizer):
         """What API Gateway would hand Lambda after its authorizer passed."""
         if authorizer == "cognito":
-            # A signed-in app user. IR reads no groups or custom claims.
+            # A signed-in app user. The only group IR reads is the reviewer
+            # group, passed here as X-Local-Groups (comma-separated).
             sub = self.headers.get("X-Local-Sub", "demo-user")
-            return {"authorizer": {"claims": {"sub": sub, "cognito:username": sub}}}
+            claims = {"sub": sub, "cognito:username": sub}
+            if self.headers.get("X-Local-Groups"):
+                claims["cognito:groups"] = self.headers["X-Local-Groups"]
+            return {"authorizer": {"claims": claims}}
         signer = self.headers.get("X-Local-Certificate")
         if not signer:
             return None  # unsigned: API Gateway refuses before Lambda runs
@@ -214,11 +261,11 @@ class Handler(BaseHTTPRequestHandler):
         # be parsed as the next request and corrupt the stream.
         body = self.rfile.read(length).decode("utf-8") if length else None
 
-        route = ROUTES.get((method, parsed.path))
+        route = match_route(method, parsed.path)
         if route is None:
             self._write(403, {"message": "Missing Authentication Token"})
             return
-        module_name, authorizer = route
+        module_name, authorizer, resource, path_params = route
         context = self._identity_context(authorizer)
         if context is None:
             self._write(403, {"message": "Missing Authentication Token"})
@@ -227,7 +274,8 @@ class Handler(BaseHTTPRequestHandler):
         event = {
             "httpMethod": method,
             "path": parsed.path,
-            "resource": parsed.path,
+            "resource": resource,
+            "pathParameters": path_params,
             "headers": {k: v for k, v in self.headers.items()},
             "queryStringParameters": {k: v[0] for k, v in parse_qs(parsed.query).items()},
             "body": body,
@@ -297,9 +345,10 @@ def main():
     import catalog.handler as catalog_h
     import codes.handler as codes_h
     import learn.handler as learn_h
+    import review.handler as review_h
 
     Handler.modules = {"catalog": catalog_h.handler, "codes": codes_h.handler,
-                       "learn": learn_h.handler}
+                       "learn": learn_h.handler, "review": review_h.handler}
     Handler.certificates = certificates
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
@@ -312,6 +361,7 @@ def main():
     print("  app        : GET  /api/v1/ir/...            (X-Local-Sub = signed-in user)", flush=True)
     print("  controller : POST /api/v1/ir/codes/learn     (X-Local-Certificate = signer)", flush=True)
     print("               POST /api/v1/ir/codes/download", flush=True)
+    print("  reviewer   : GET/POST /api/v1/ir/submissions... (X-Local-Groups: admin)", flush=True)
     print(f"  controllers: {', '.join(CONTROLLERS)}", flush=True)
     print("  Ctrl-C to stop\n", flush=True)
     try:

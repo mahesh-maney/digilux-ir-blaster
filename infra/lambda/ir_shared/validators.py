@@ -8,6 +8,7 @@ identity may perform the specific operation.
 Field validation enforces type, length, character set and permitted values —
 the spec's "validate datatype, length, format and permitted values".
 """
+import os
 import re
 
 from . import device_types, errors
@@ -20,12 +21,29 @@ _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/&()+,]{0,63}$")
 MAX_CODE_BYTES = 64 * 1024
 MAX_STRING_BYTES = 8 * 1024
 
-# Permissions by identity kind. IR defines no Cognito groups:
+# Permissions by identity kind. IR creates no Cognito groups of its own:
 #   user        any signed-in user of the platform pool (mobile app) -> read
+#   reviewer    a user in the platform's existing reviewer group
+#               (REVIEWER_GROUP, "admin" by default)          -> read + review
 #   controller  a device proven by its IoT certificate (AWS-signed)  -> read+learn
-# A user token can never learn or bulk-download, whatever groups it carries.
+# A user token can never learn or bulk-download, whatever groups it carries,
+# and a controller can never review.
 USER_PERMISSIONS = frozenset({"read"})
+REVIEWER_PERMISSIONS = frozenset({"read", "review"})
 CONTROLLER_PERMISSIONS = frozenset({"read", "learn"})
+
+
+def reviewer_group() -> str:
+    return os.environ.get("REVIEWER_GROUP", "admin").strip()
+
+
+def token_groups(claims: dict) -> set:
+    """`cognito:groups` as API Gateway passes it: "a,b" from a REST API
+    Cognito authorizer, "[a b]" from an HTTP API, or a list."""
+    raw = claims.get("cognito:groups") or ""
+    if isinstance(raw, (list, tuple)):
+        return {str(g).strip() for g in raw if str(g).strip()}
+    return {g for g in re.split(r"[\s,]+", str(raw).strip("[]")) if g}
 
 REQUIRED_LEARN = ("manufacturer", "device_type", "model_number", "button_id", "button_code")
 REQUIRED_DOWNLOAD = ("manufacturer", "device_type", "model_number")
@@ -51,16 +69,18 @@ def identity(event) -> dict:
 
 
 def user_identity(claims: dict) -> dict:
-    """A signed-in user of the pool. Group membership is ignored on purpose:
-    IR relies on no Cognito groups, and a user is never a controller."""
+    """A signed-in user of the pool. The only group IR reads is the reviewer
+    group; a user is never a controller, whatever groups the token carries."""
     principal = claims.get("sub") or claims.get("cognito:username")
     if not principal:
         raise errors.AppError("AUTHENTICATION_FAILED")
+    reviewer = reviewer_group() in token_groups(claims) if reviewer_group() else False
     return {
         "kind": "user",
         "principal": principal,
         "username": claims.get("cognito:username") or principal,
-        "roles": set(USER_PERMISSIONS),
+        "email": claims.get("email"),
+        "roles": set(REVIEWER_PERMISSIONS if reviewer else USER_PERMISSIONS),
         "controller_id": None,
     }
 
@@ -80,10 +100,12 @@ def controller_identity(controller_id: str, certificate_id: str) -> dict:
 def require(identity_ctx: dict, permission: str) -> None:
     """Deny unless the identity carries the permission."""
     if permission not in identity_ctx["roles"]:
-        raise errors.AppError(
-            "CONTROLLER_NOT_AUTHORIZED" if permission == "learn" else "ACCESS_DENIED",
-            details={"required": permission, "identity": identity_ctx.get("kind")},
-        )
+        code = {"learn": "CONTROLLER_NOT_AUTHORIZED",
+                "review": "REVIEWER_NOT_AUTHORIZED"}.get(permission, "ACCESS_DENIED")
+        details = {"required": permission, "identity": identity_ctx.get("kind")}
+        if permission == "review":
+            details["required_group"] = reviewer_group()
+        raise errors.AppError(code, details=details)
 
 
 # ── payload validation ────────────────────────────────────────────────────────
@@ -230,3 +252,46 @@ def validate_query_int(params: dict, field: str, default: int, maximum: int) -> 
         raise errors.AppError("INVALID_REQUEST", f"{field} must be between 1 and {maximum}",
                               details={"field": field})
     return value
+
+
+# ── review payloads ───────────────────────────────────────────────────────────
+_SUBMISSION_ID = re.compile(r"^[0-9a-f]{32}$")
+MAX_REVIEW_TEXT = 500
+
+
+def validate_submission_id(value) -> str:
+    text = str(value or "").strip().lower()
+    if not _SUBMISSION_ID.match(text):
+        raise errors.AppError("INVALID_REQUEST", "submission id is malformed",
+                              details={"field": "submission_id"})
+    return text
+
+
+def _review_text(payload: dict, field: str, required: bool):
+    value = (payload or {}).get(field)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise errors.AppError("INVALID_REQUEST", f"{field} is required",
+                                  details={"field": field})
+        return None
+    if not isinstance(value, str):
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be a string",
+                              details={"field": field})
+    value = value.strip()
+    if len(value) > MAX_REVIEW_TEXT:
+        raise errors.AppError("INVALID_REQUEST",
+                              f"{field} must be at most {MAX_REVIEW_TEXT} characters",
+                              details={"field": field})
+    return value
+
+
+def validate_approve(payload: dict) -> dict:
+    replace = (payload or {}).get("replace_master", False)
+    if not isinstance(replace, bool):
+        raise errors.AppError("INVALID_REQUEST", "replace_master must be true or false",
+                              details={"field": "replace_master"})
+    return {"note": _review_text(payload, "note", False), "replace_master": replace}
+
+
+def validate_reject(payload: dict) -> dict:
+    return {"reason": _review_text(payload, "reason", True)}

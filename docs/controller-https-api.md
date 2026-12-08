@@ -21,7 +21,7 @@ controller                     AWS IoT credentials provider          IR API (API
     |---------------------------------------------------------------------->|
     |     IR checks: the signature, then the certificate -> your thing,     |
     |     then that the thing is registered with an ACTIVE subscription     |
-    |  201 { success, code, data }                                          |
+    |  202 { success, code, data }   (code waits for a reviewer)           |
     |<----------------------------------------------------------------------|
 ```
 
@@ -68,6 +68,11 @@ Never put your identity in the body. IR takes it from the certificate. A
 
 ### Learn a code: `POST /api/v1/ir/codes/learn`
 
+A learned code is **not** published straight away. IR records it as a
+submission; a Digilux reviewer approves it into the shared library (or rejects
+it). Until then no controller can download it, including yours, so keep using
+the code you captured locally.
+
 ```json
 {
   "manufacturer": "Samsung",
@@ -90,9 +95,7 @@ A value wider than `bit_length` is refused. Leading zero digits don't matter: `"
 
 | HTTP | `code` | Meaning | Controller should |
 |---|---|---|---|
-| 201 | `IR_CODE_INSERTED` | first code for this model + button | done |
-| 200 | `IR_CODE_UPDATED` | same code learned again | done |
-| 409 | `IR_CODE_CONFLICT` | a *different* code already exists; kept, and an alert is raised | done (don't retry) |
+| 202 | `IR_CODE_SUBMITTED` | received; waiting for review. `data.submission_id` identifies it, `data.review_status` is `PENDING` (or `APPROVED` if this exact code is already approved) | done |
 | 409 | `IDEMPOTENCY_KEY_CONFLICT` | this `Idempotency-Key` was used for a different request | use a new key |
 | 400 / 422 | validation codes | bad field, unknown button, or invalid code shape | fix the request |
 | 401 | `AUTHENTICATION_FAILED` | the signature didn't come from a registered controller certificate | check the role alias and certificate |
@@ -110,12 +113,14 @@ A value wider than `bit_length` is refused. Leading zero digits don't matter: `"
 `button_id` (one button) and `after_operation_id` (only codes after that one, to
 resume) are optional. The response `data` holds `codes` (each with `button_id`,
 `operation_id`, `button_code` and `code_hash`) in `operation_id` order, plus
-`total_codes` and `returned_codes`. A model with no codes returns 404
-`IR_RESOURCE_NOT_FOUND`.
+`total_codes` and `returned_codes`. Only **approved** codes are returned. A model
+with no approved codes returns 404 `IR_RESOURCE_NOT_FOUND`; the controller can
+then learn it.
 
-### Responses are encrypted
+### Response encryption
 
-Encryption is enforced in dev, so every response is a JWE envelope:
+Encryption is **off in dev today**: responses are plain JSON. When it is
+switched on, every response becomes a JWE envelope:
 
 ```json
 {"version": "1", "format": "JWE_COMPACT", "payload": "<protected>..<iv>.<ciphertext>.<tag>"}

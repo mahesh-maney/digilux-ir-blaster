@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(ROOT, "lambda"))
 os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
     CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
+    SUBMISSIONS_TABLE="submissions",
     AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
     LOG_LEVEL="ERROR", RESPONSE_ENCRYPTION="off", PAGINATION_SECRET="pag",
     PAGINATION_KEY_ID="k1", ENCRYPTION_KEY_SECRET="enc",
@@ -73,6 +74,17 @@ with mock_aws():
             AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"} for a, _ in keys],
             BillingMode="PAY_PER_REQUEST",
         )
+    client.create_table(
+        TableName="submissions",
+        KeySchema=[{"AttributeName": "submission_id", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
+                              for a in ("submission_id", "review_status", "queued_at")],
+        GlobalSecondaryIndexes=[{"IndexName": "status-index", "KeySchema": [
+            {"AttributeName": "review_status", "KeyType": "HASH"},
+            {"AttributeName": "queued_at", "KeyType": "RANGE"}],
+            "Projection": {"ProjectionType": "ALL"}}],
+        BillingMode="PAY_PER_REQUEST",
+    )
     res = boto3.resource("dynamodb", region_name="ap-south-1")
 
     import importlib
@@ -327,17 +339,48 @@ with mock_aws():
             "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                             "frequency_hz": 38000, "bit_length": 32,
                             "data": "e0e040bf"}}
-    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
-                              headers={"Idempotency-Key": "learn-key-1"},
-                              body=good), None)
-    check("learn inserts", r["statusCode"] == 201, r["statusCode"])
+    import contextlib
+    import io
+
+    import ir_shared.applog as _applog
+
+    _applog._MIN = 20
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
+                                  headers={"Idempotency-Key": "learn-key-1"},
+                                  body=good), None)
+    _applog._MIN = 40
+    lines = [json.loads(x) for x in buf.getvalue().splitlines() if x.startswith("{")]
+    check("learn records a submission (202)", r["statusCode"] == 202, r["statusCode"])
+    submitted = [x for x in lines if x.get("message") == "code submitted for review"]
+    check("learn logs the submission with ids and counts, no code",
+          len(submitted) == 1 and submitted[0]["controller_id"] == "ctrl-1"
+          and submitted[0]["controller_count"] == 1
+          and "e0e040bf" not in buf.getvalue().lower(), submitted)
+    check("learn emits the CodeSubmitted metric",
+          any("CodeSubmitted" in x and "_aws" in x for x in lines))
+    learn_audit = [a for a in res.Table("audit").scan()["Items"]
+                   if a["action"] == "codes:learn" and a["outcome"] == "SUBMITTED"]
+    check("learn is audited as SUBMITTED with the submission id",
+          len(learn_audit) == 1 and learn_audit[0]["actor"] == "ctrl-1"
+          and len(learn_audit[0]["details"]["submission_id"]) == 32
+          and learn_audit[0]["details"]["review_status"] == "PENDING", learn_audit)
+    check("learn wrote nothing to the master table",
+          res.Table("codes").scan()["Count"] == 0)
+    sub_rows = [i for i in res.Table("submissions").scan()["Items"] if "review_status" in i]
+    check("learn wrote one PENDING submission",
+          [i["review_status"] for i in sub_rows] == ["PENDING"], sub_rows)
 
     # A retry must carry the identical payload; a different canonical form is
     # a legitimate 409 (payload fingerprint mismatch), covered in test_idempotency.
     r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-1"},
                               body=json.loads(json.dumps(good))), None)
-    check("learn replays the stored outcome", r["statusCode"] == 201, r["statusCode"])
+    check("learn replays the stored outcome", r["statusCode"] == 202, r["statusCode"])
+    check("a replay does not count again",
+          [i["submission_count"] for i in res.Table("submissions").scan()["Items"]
+           if "review_status" in i] == [1])
 
     r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               body=good), None)
@@ -369,7 +412,7 @@ with mock_aws():
     r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-9"},
                               body=body2), None)
-    check("learn verifies and provisions before accepting", r["statusCode"] == 201,
+    check("learn verifies and provisions before accepting", r["statusCode"] == 202,
           r["statusCode"])
 
     # A controller rejected by the registry must not proceed.
@@ -391,12 +434,12 @@ with mock_aws():
     _idem.fail = lambda *a, **k: released.append(a)
     _idem.claim = lambda *a, **k: {"state": "NEW"}
     _idem.complete = lambda *a, **k: None
-    import ir_shared.repository as _repo
+    import ir_shared.submissions as _subs
 
     def _boom(**kwargs):
         raise errors.AppError("INTERNAL_SERVER_ERROR")
-    _repo_upsert = _repo.upsert_code
-    _repo.upsert_code = _boom
+    _subs_record = _subs.record
+    _subs.record = _boom
     learn_h = importlib.reload(learn_h)
     r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-11"},
@@ -406,14 +449,14 @@ with mock_aws():
 
     def _explode(**kwargs):
         raise RuntimeError("boom")
-    _repo.upsert_code = _explode
+    _subs.record = _explode
     learn_h = importlib.reload(learn_h)
     r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-12"},
                               body=body2), None)
     check("unexpected mutation failure also releases the claim",
           len(released) == 2, released)
-    _repo.upsert_code = _repo_upsert
+    _subs.record = _subs_record
 
 print(f"\n{PASS} passed, {len(FAIL)} failed")
 for f in FAIL:

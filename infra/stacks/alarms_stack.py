@@ -28,6 +28,7 @@ class AlarmsStack(Stack):
         learn_fn: lambda_.Function,
         codes_fn: lambda_.Function,
         catalog_fn: lambda_.Function,
+        review_fn: lambda_.Function,
         conflict_notifier_fn: lambda_.Function,
         alerts_topic=None,
         **kwargs,
@@ -61,7 +62,8 @@ class AlarmsStack(Stack):
               description="IR API returning 5xx responses")
 
         for label, fn in (("Learn", learn_fn), ("Codes", codes_fn),
-                          ("Catalog", catalog_fn), ("ConflictNotifier", conflict_notifier_fn)):
+                          ("Catalog", catalog_fn), ("Review", review_fn),
+                          ("ConflictNotifier", conflict_notifier_fn)):
             alarm(f"{label}ErrorsAlarm", f"{label.lower()}-errors",
                   fn.metric_errors(period=Duration.minutes(5), statistic="Sum"),
                   description=f"{label} Lambda errors")
@@ -88,6 +90,10 @@ class AlarmsStack(Stack):
               description="Audit trail writes failing")
         alarm("CodeConflictAlarm", "code-conflict", emf("CodeConflict"), threshold=1,
               description="IR code conflicts detected (RED ALERT)")
+        # Replacing a master changes the code every controller downloads for
+        # that button: notify on each one so a wrong replacement is noticed.
+        alarm("MasterReplacedAlarm", "master-replaced", emf("MasterReplaced"), threshold=1,
+              description="A reviewer replaced an existing master IR code")
 
         # INF-12: complete operational coverage — throttles, latency and the
         # stream iterator age that reveals a stalled consumer. The platform has

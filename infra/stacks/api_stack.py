@@ -10,7 +10,9 @@ Why a dedicated API rather than new routes on ds6nxf8ac5:
 Two kinds of caller, one authorizer per route:
 
   app         GET catalog + GET /codes. COGNITO_USER_POOLS on the platform
-              pool; any signed-in user may read. IR uses no Cognito groups.
+              pool; any signed-in user may read.
+  reviewer    GET/POST /submissions… on the same authorizer; the Lambda
+              admits only the platform's existing reviewer group ("admin").
   controller  POST /codes/learn + POST /codes/download. AWS_IAM: the
               controller trades its X.509 certificate for short-lived
               credentials at the IoT credentials provider (role alias below)
@@ -44,6 +46,7 @@ class ApiStack(Stack):
         catalog_fn: lambda_.Function,
         codes_fn: lambda_.Function,
         learn_fn: lambda_.Function,
+        review_fn: lambda_.Function,
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -111,6 +114,15 @@ class ApiStack(Stack):
         codes = ir.add_resource("codes")
         codes_integration = apigw.LambdaIntegration(codes_fn, proxy=True)
         codes.add_method("GET", codes_integration, **auth_kwargs)
+
+        # ── review of learned codes (reviewer group, checked in the Lambda) ─
+        review_integration = apigw.LambdaIntegration(review_fn, proxy=True)
+        submissions = ir.add_resource("submissions")
+        submissions.add_method("GET", review_integration, **auth_kwargs)
+        submission = submissions.add_resource("{submission_id}")
+        submission.add_method("GET", review_integration, **auth_kwargs)
+        submission.add_resource("approve").add_method("POST", review_integration, **auth_kwargs)
+        submission.add_resource("reject").add_method("POST", review_integration, **auth_kwargs)
 
         # ── controller routes (AWS signature) ─────────────────────────────
         controller_auth = dict(authorization_type=apigw.AuthorizationType.IAM)

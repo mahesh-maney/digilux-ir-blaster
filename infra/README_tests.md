@@ -1,36 +1,52 @@
 # Test suites
 
-| Suite | Checks | Focus |
+```bash
+cd infra
+./.venv/bin/python tests/run_all.py        # all suites, one summary
+./.venv/bin/python tests/test_review.py    # one suite
+```
+
+**619 checks across 16 suites, 94% line coverage.** No AWS account is needed:
+DynamoDB, SNS, IoT and Secrets Manager are **moto**, and the stacks are
+synthesized in-process. Real-service emulation is deliberate: moto rejects
+parameters a hand-written stub would accept.
+
+| Suite | Checks | Covers |
 |---|---:|---|
-| `test_middleware.py` | 51 | Request pipeline: auth, validation, errors, redaction, rate-limit gating |
+| **Review and learn** | | |
+| `test_review.py` | 120 | Reviewer group only (403 `REVIEWER_NOT_AUTHORIZED`, group-claim formats, configurable group); pending and rejected codes never served by `GET /codes` or the catalog, approved ones are; submissions collapse repeats and RAW jitter; exact controller count with a 50-ID sample; list, paging, filters, limits, master comparison; approve INSERTED / ALREADY_MASTER / `MASTER_CODE_EXISTS` / REPLACED (learned or seeded master, SUPERSEDED, old code kept in audit); reject; re-learn and queue order; refused actions audited; log lines without code content; metrics; input validation; configuration and DynamoDB failures; races; retention |
+| `test_controller_auth.py` | 62 | Controller routes end to end: who counts as a controller (other role, account, IAM user, non-certificate, unknown or orphan certificate → 401), `X-Controller-Id`, app token can't learn or bulk-download, learn → submission → reviewer approves/rejects → download, forged body identity ignored, registry refusals, plain and encrypted download |
+| `test_handlers.py` | 75 | Catalog, codes and learn handler branches; learn audit, log and metric; dictionary reads; pagination edges |
+| `test_idempotency.py` | 21 | `Idempotency-Key` state machine, FAILED recovery, lease reclaim |
+| `test_registry.py` | 13 | Registered controller: IoT thing, certificate and subscription states |
+| **Infrastructure** | | |
+| `test_stacks.py` | 34 | Synthesized CloudFormation: learn has no master-table access, catalog/codes can't reach submissions, review is the only master writer, controller role can't invoke review routes, authorizers per route, submissions table settings, review Lambda config and logging, alarms |
+| **Shared modules** | | |
+| `test_middleware.py` | 51 | Request pipeline: identity, permission, validation, error envelope, redaction, rate-limit gating, replay of stored outcomes |
+| `test_shared_branches.py` | 56 | Logging and redaction, metric dimension sets, response sizing, validation edges, DECODED bit widths |
+| `test_acceptance.py` | 31 | Encryption key binding and rotation, RAW tolerance, code validation, token bucket, alert storm recovery |
+| `test_failure_paths.py` | 35 | Outages of Secrets Manager, IoT and DynamoDB; transaction errors |
+| `test_repository_integration.py` | 23 | Direct master writes used by the seed tool (insert, update, conflict), catalog entries, reconcile, manufacturers by device type |
 | `test_dictionary.py` | 16 | Button definitions, applicability, migration rules |
+| `test_bootstrap.py` | 32 | Dictionary deploy-time resource: response contract, downgrade/rebind refusal, deactivation, delete |
+| `test_seed_tool.py` | 17 | Public-code seed loader: plan, load, status, remove |
+| **Conflict alerts** | | |
 | `test_conflict_notifier.py` | 16 | Alert selection, cap, digest, delivery audit |
-| `test_repository_integration.py` | 23 | DynamoDB semantics (moto): INSERT/UPDATE/CONFLICT, markers, reconcile, manufacturers by device type |
-| `test_acceptance.py` | 31 | The six verification items: identity/key binding, rotation, RAW tolerance, validation, token bucket, storm recovery |
-| `test_registry.py` | 13 | Genuine-controller verification across IoT + subscription states |
-| `test_idempotency.py` | 21 | Durable idempotency state machine incl. FAILED recovery and lease reclaim |
-| `test_handlers.py` | 69 | Catalog/codes/learn branches (incl. the manufacturers `device_type` filter), dictionary reads, pagination edges |
-| `test_shared_branches.py` | 54 | Logging levels/redaction, response sizing, validation edges, DECODED bit widths (RC5 13-bit, Sony 15-bit, zero padding) |
-| `test_failure_paths.py` | 35 | Dependency outages: Secrets, IoT, DynamoDB, transaction errors |
 | `test_notifier_failures.py` | 17 | SNS retry classes, dedup store outage, lease reclaim, digest failure |
-| `test_controller_auth.py` | 47 | Controller HTTPS routes end to end (moto IoT): only the IR role / this account / a certificate session attached to a thing is a controller (other role, account, IAM user, non-certificate, unknown or orphan certificate → 401), `X-Controller-Id` disambiguation, app token can't learn or bulk-download, learn insert/replay/conflict/attribution, forged body identity ignored, registry refusals, download plain **and encrypted** (decrypted), cursor, no-key controller gets no plaintext |
-| `test_bootstrap.py` | 32 | Dictionary custom resource: provider response contract (return/raise, never `ResponseURL`), downgrade/rebind refusal, deactivation, delete |
 
-**Total: 425 checks across 13 suites.** Line coverage **93%** (`coverage run` across all suites).
+`tests/_callers.py` sends a test event marked as a controller through the
+middleware with a certificate-verified controller identity, the way production
+resolves it from the AWS signature (proved end to end in
+`test_controller_auth.py`); other events go through the handler as a signed-in
+user.
 
-Everything runs against **moto** for DynamoDB/SNS/IoT/Secrets Manager.
-
-`tests/_callers.py` routes a test event to the entry point production would use: events marked as a controller run through the middleware with a certificate-verified controller identity (production derives it from the AWS signature, covered in `test_controller_auth.py`); all others go through the handler as a signed-in user. Stub-based tests are
-deliberately avoided where a real service rejects invalid parameters — that is
-how the standard-topic FIFO failure and the key-material leak were found.
+Coverage:
 
 ```bash
 ./.venv/bin/python -m coverage run --append tests/test_<name>.py
 ./.venv/bin/python -m coverage report
 ```
 
-Not covered by design: code paths that only exist under a live AWS container
-environment. The bootstrap handler no longer talks to CloudFormation directly —
-the CDK provider framework does — so its full contract is testable locally.
-
-Known flake: `test_acceptance.py` V5 ("concurrent spends do not overspend the bucket") occasionally fails under `coverage run`, which slows the threads it races. It fails the same way on code without the Step 2 changes and passes on a rerun.
+Known flake: `test_acceptance.py` "concurrent spends do not overspend the
+bucket" can fail under `coverage run`, which slows the threads it races. It
+passes on a rerun.

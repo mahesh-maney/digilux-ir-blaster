@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Digilux IR (local harness)",
-    "description": "Exercises the IR service against `tools/local_api.py`.\n\n```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\n**Two callers, as in production:**\n- *Controller* (folders 1-2): `POST /codes/learn` and `/codes/download`. `X-Local-Certificate` names the controller whose certificate signed; the harness passes the identity API Gateway would, and the real Lambda proves the certificate maps to that controller. Replies are JWE-encrypted with `--encrypt`; the collection decrypts them.\n- *App user* (folder 3): GETs with a signed-in user. No groups.\n\nRun the folders in order: the learn requests create the data the reads use.",
+    "description": "Exercises the IR service against `tools/local_api.py`.\n\n```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\n**Three callers, as in production:**\n- *Controller* (folders 1, 3): `POST /codes/learn` (202, waits for review) and `/codes/download` (approved codes only). `X-Local-Certificate` names the controller whose certificate signed; the harness passes the identity API Gateway would, and the real Lambda proves the certificate maps to that controller. Replies are JWE-encrypted with `--encrypt`; the collection decrypts them in the Postman app (newman has no WebCrypto, so run newman without `--encrypt`).\n- *Reviewer* (folder 2): approves or rejects learned codes. `X-Local-Groups: admin` stands for the token's group claim.\n- *App user* (folder 4): GETs with a signed-in user.\n\nRun the folders in order: learn creates submissions, folder 2 approves one, and only then do download and the catalog return it.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -155,9 +155,13 @@
                   "        queue.forEach(([name, fn]) => pm.test(name, fn));",
                   "    });",
                   "",
-                  "t('accepted', () => pm.expect([201, 200]).to.include(pm.response.code));",
-                  "t('action is reported', () =>",
-                  "    pm.expect(pm.response.json().data.action).to.be.oneOf(['INSERTED', 'UPDATED']));"
+                  "t('accepted for review (202)', () => pm.response.to.have.status(202));",
+                  "t('recorded as a submission', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.action).to.eql('SUBMITTED');",
+                  "    pm.expect(d.review_status).to.be.oneOf(['PENDING', 'APPROVED']);",
+                  "    pm.collectionVariables.set('submissionId', d.submission_id);",
+                  "});"
                 ]
               }
             }
@@ -304,8 +308,7 @@
                   "        queue.forEach(([name, fn]) => pm.test(name, fn));",
                   "    });",
                   "",
-                  "t('replay returns the stored outcome', () =>",
-                  "    pm.expect([200, 201]).to.include(pm.response.code));",
+                  "t('replay returns the stored outcome', () => pm.response.to.have.status(202));",
                   "t('message mentions replay', () =>",
                   "    pm.expect(pm.response.json().message.toLowerCase()).to.include('replay'));"
                 ]
@@ -314,7 +317,7 @@
           ]
         },
         {
-          "name": "Conflict  [different code, expect 409]",
+          "name": "Different code for the same button  [202, own submission]",
           "request": {
             "method": "POST",
             "header": [
@@ -350,7 +353,7 @@
                 "learn"
               ]
             },
-            "description": "",
+            "description": "Nothing is rejected at learn time: the different code waits for a reviewer next to the first one.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
@@ -460,8 +463,13 @@
                   "        queue.forEach(([name, fn]) => pm.test(name, fn));",
                   "    });",
                   "",
-                  "t('rejected with 409', () => pm.response.to.have.status(409));",
-                  "t('RED severity', () => pm.expect(pm.response.json().error.details.severity).to.eql('RED'));"
+                  "t('accepted for review (202)', () => pm.response.to.have.status(202));",
+                  "t('a separate submission, waiting for review', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.review_status).to.eql('PENDING');",
+                  "    pm.expect(d.submission_id).to.not.eql(pm.collectionVariables.get('submissionId'));",
+                  "    pm.collectionVariables.set('otherSubmissionId', d.submission_id);",
+                  "});"
                 ]
               }
             }
@@ -1055,7 +1063,440 @@
       ]
     },
     {
-      "name": "2. Controller: download",
+      "name": "2. Reviewer: approve or reject",
+      "description": "Learned codes wait here until a reviewer decides. Only users in the Cognito group `admin` may call these routes; anyone else gets 403 REVIEWER_NOT_AUTHORIZED. Approve writes the code to the master table; until then download and the catalog do not show it.",
+      "item": [
+        {
+          "name": "List pending submissions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{reviewerUser}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "admin",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions?status=PENDING",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions?status=PENDING"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('the different code is waiting', () => {",
+                  "    const ids = pm.response.json().data.submissions.map(s => s.submission_id);",
+                  "    pm.expect(ids).to.include(pm.collectionVariables.get('otherSubmissionId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submission detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{reviewerUser}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "admin",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('shows the code and how it compares to the master', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.button_code).to.be.an('object');",
+                  "    pm.expect(d.master_comparison).to.be.oneOf(",
+                  "        ['NO_MASTER', 'SAME_AS_MASTER', 'DIFFERS_FROM_MASTER']);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve the learned code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{reviewerUser}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "admin",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{submissionId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{submissionId}}",
+                "approve"
+              ]
+            },
+            "description": "Approve copies the code into the master table and the catalog.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"verified with the remote\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// 409 on a re-run: the same code was approved by an earlier run.",
+                  "pm.test('approved, or already approved earlier', () =>",
+                  "    pm.expect([200, 409]).to.include(pm.response.code));",
+                  "pm.test('written to the master table', () => {",
+                  "    const b = pm.response.json();",
+                  "    if (pm.response.code === 200) {",
+                  "        pm.expect(b.data.review_status).to.eql('APPROVED');",
+                  "        pm.expect(b.data.master_action).to.be.oneOf(['INSERTED', 'ALREADY_MASTER']);",
+                  "    } else {",
+                  "        pm.expect(b.error.error_code).to.eql('SUBMISSION_ALREADY_REVIEWED');",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve a different code over the master  [expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{reviewerUser}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "admin",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}",
+                "approve"
+              ]
+            },
+            "description": "Replacing a master needs \"replace_master\": true. Without it the reviewer sees both codes and decides.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused with 409', () => pm.response.to.have.status(409));",
+                  "pm.test('MASTER_CODE_EXISTS, with both codes', () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.error_code).to.eql('MASTER_CODE_EXISTS');",
+                  "    pm.expect(e.details.master_code).to.be.an('object');",
+                  "    pm.expect(e.details.submitted_code).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject without a reason  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{reviewerUser}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "admin",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}",
+                "reject"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('reason required', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject the different code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{reviewerUser}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "admin",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}",
+                "reject"
+              ]
+            },
+            "description": "The master is untouched. Learning the same code again puts it back in the queue.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"wrong button captured\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('rejected', () =>",
+                  "    pm.expect(pm.response.json().data.review_status).to.eql('REJECTED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown submission  [expect 404]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{reviewerUser}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Groups",
+                "value": "admin",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/00000000000000000000000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "00000000000000000000000000000000"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('not found', () => pm.response.to.have.status(404));",
+                  "pm.test('SUBMISSION_NOT_FOUND', () =>",
+                  "    pm.expect(pm.response.json().error.error_code).to.eql('SUBMISSION_NOT_FOUND'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Controller: download",
       "item": [
         {
           "name": "Download a model",
@@ -1452,7 +1893,7 @@
       ]
     },
     {
-      "name": "App: catalog (REST, signed-in user)",
+      "name": "4. App: catalog (REST, signed-in user)",
       "item": [
         {
           "name": "List manufacturers",
@@ -1484,7 +1925,7 @@
                 "manufacturers"
               ]
             },
-            "description": "Any signed-in user may read. No Cognito groups are needed."
+            "description": "Any signed-in user may read; only approved codes are listed. No Cognito group is needed to read (reviewing needs admin)."
           },
           "event": [
             {
@@ -2403,8 +2844,54 @@
       ]
     },
     {
-      "name": "4. Security",
+      "name": "5. Security",
       "item": [
+        {
+          "name": "App user (not a reviewer) lists submissions  [expect 403]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Local-Sub",
+                "value": "{{appUser}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused with 403', () => pm.response.to.have.status(403));",
+                  "pm.test('REVIEWER_NOT_AUTHORIZED', () =>",
+                  "    pm.expect(pm.response.json().error.error_code).to.eql('REVIEWER_NOT_AUTHORIZED'));"
+                ]
+              }
+            }
+          ]
+        },
         {
           "name": "Signed with another IAM role  [expect 401]",
           "request": {
@@ -3150,7 +3637,7 @@
       ]
     },
     {
-      "name": "5. Errors and limits",
+      "name": "6. Errors and limits",
       "item": [
         {
           "name": "Missing required field  [expect 400]",
@@ -3678,6 +4165,11 @@
     {
       "key": "appUser",
       "value": "demo-user",
+      "type": "string"
+    },
+    {
+      "key": "reviewerUser",
+      "value": "demo-reviewer",
       "type": "string"
     },
     {

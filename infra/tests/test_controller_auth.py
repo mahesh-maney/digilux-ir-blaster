@@ -33,6 +33,7 @@ os.environ.update(
     AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t", AWS_ACCOUNT_ID=ACCOUNT,
     CONTROLLER_ROLE_NAME=ROLE,
     CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
+    SUBMISSIONS_TABLE="submissions", REVIEWER_GROUP="admin",
     AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
     SUBSCRIPTIONS_TABLE="subs", CONTROLLER_THING_TYPES="digilux-network-controller",
     CERT_CACHE_SECONDS="0", LOG_LEVEL="ERROR", RESPONSE_ENCRYPTION="off",
@@ -124,6 +125,17 @@ with mock_aws():
             AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"} for a, _ in keys],
             BillingMode="PAY_PER_REQUEST",
         )
+    ddb.create_table(
+        TableName="submissions",
+        KeySchema=[{"AttributeName": "submission_id", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
+                              for a in ("submission_id", "review_status", "queued_at")],
+        GlobalSecondaryIndexes=[{"IndexName": "status-index", "KeySchema": [
+            {"AttributeName": "review_status", "KeyType": "HASH"},
+            {"AttributeName": "queued_at", "KeyType": "RANGE"}],
+            "Projection": {"ProjectionType": "ALL"}}],
+        BillingMode="PAY_PER_REQUEST",
+    )
     res = boto3.resource("dynamodb", region_name="ap-south-1")
 
     from ir_shared.button_dictionary import seed_records
@@ -152,11 +164,23 @@ with mock_aws():
 
     import codes.handler as codes_h
     import learn.handler as learn_h
+    import review.handler as review_h
     from ir_shared import controller_auth
 
     controller_auth._iot = iot
     learn = learn_h.handler
     download = codes_h.handler
+    review = review_h.handler
+
+    def submissions_for(button):
+        return [i for i in res.Table("submissions").scan()["Items"]
+                if i.get("button_id") == button]
+
+    def review_call(method, path, body=None, query=None, sid=None):
+        event = cognito(method, path, body=body, query=query, sub="reviewer-1")
+        event["resource"] = path.replace(sid, "{submission_id}") if sid else path
+        event["pathParameters"] = {"submission_id": sid} if sid else None
+        return parse(review(event, None))
 
     # ══ identity: who counts as a controller ═════════════════════════════
     refused = [
@@ -196,34 +220,46 @@ with mock_aws():
     # ══ learn ════════════════════════════════════════════════════════════
     status, body = parse(learn(signed("POST", LEARN_PATH, LEARN, certs["ctrl-a"],
                                       idem="learn-0001"), None))
-    check("learn: inserted -> 201", status == 201, (status, body))
-    check("learn: IR_CODE_INSERTED, operation_id 1",
-          body.get("code") == "IR_CODE_INSERTED" and body["data"]["operation_id"] == 1, body)
-    rows = [i for i in res.Table("codes").scan()["Items"] if i.get("button_id") == "POWER_ON"]
-    check("learn: attributed to the certificate's controller",
-          rows and rows[0].get("first_learned_by") == "ctrl-a", rows)
+    check("learn: submitted -> 202", status == 202, (status, body))
+    check("learn: IR_CODE_SUBMITTED, PENDING, operation_id 1",
+          body.get("code") == "IR_CODE_SUBMITTED"
+          and body["data"]["review_status"] == "PENDING"
+          and body["data"]["operation_id"] == 1, body)
+    rows = submissions_for("POWER_ON")
+    check("learn: submission attributed to the certificate's controller",
+          rows and rows[0].get("first_submitted_by") == "ctrl-a", rows)
+    check("learn: nothing written to the master table",
+          res.Table("codes").scan()["Count"] == 0)
 
     status, body = parse(learn(signed("POST", LEARN_PATH, LEARN, certs["ctrl-a"],
                                       idem="learn-0001"), None))
-    check("learn: retry with the same Idempotency-Key replays 201", status == 201, status)
-    check("learn: replay did not duplicate the code",
-          len([i for i in res.Table("codes").scan()["Items"]
-               if i.get("button_id") == "POWER_ON"]) == 1)
+    check("learn: retry with the same Idempotency-Key replays 202", status == 202, status)
+    check("learn: replay did not count twice",
+          [int(i["submission_count"]) for i in submissions_for("POWER_ON")] == [1])
+
+    status, body = parse(learn(signed("POST", LEARN_PATH, LEARN, certs["ctrl-b"],
+                                      idem="learn-0101"), None))
+    rows = submissions_for("POWER_ON")
+    check("same code from another controller joins the same submission",
+          status == 202 and len(rows) == 1 and int(rows[0]["submission_count"]) == 2
+          and rows[0]["controllers_sample"] == {"ctrl-a", "ctrl-b"}
+          and rows[0]["controller_count"] == 2, rows)
 
     conflicting = {**LEARN, "button_code": {**LEARN["button_code"], "data": "e0e0807f"}}
     status, body = parse(learn(signed("POST", LEARN_PATH, conflicting, certs["ctrl-b"],
                                       idem="learn-0002"), None))
-    check("conflict: 409 RED", status == 409
-          and body["error"]["details"]["severity"] == "RED", (status, body))
+    check("a different code for the same button is its own submission",
+          status == 202 and len(submissions_for("POWER_ON")) == 2, (status, body))
+    conflicting_sid = body["data"]["submission_id"]
 
     # Body fields cannot choose the identity.
     forged = {**LEARN, "button_id": "POWER_OFF", "controller_id": "ctrl-a",
               "principal": certs["ctrl-a"]}
     status, body = parse(learn(signed("POST", LEARN_PATH, forged, certs["ctrl-b"],
                                       idem="learn-0003"), None))
-    rows = [i for i in res.Table("codes").scan()["Items"] if i.get("button_id") == "POWER_OFF"]
+    rows = submissions_for("POWER_OFF")
     check("forged body identity is ignored (attributed to the signer)",
-          status == 201 and rows and rows[0].get("first_learned_by") == "ctrl-b",
+          status == 202 and rows and rows[0].get("first_submitted_by") == "ctrl-b",
           (status, rows))
 
     status, body = parse(learn(signed("POST", LEARN_PATH, LEARN, certs["ctrl-a"]), None))
@@ -238,7 +274,9 @@ with mock_aws():
     check("shared certificate without X-Controller-Id -> 401", status == 401, (status, body))
     status, body = parse(download(signed("POST", DOWNLOAD_PATH, QUERY, certs["ctrl-a"],
                                          headers={"X-Controller-Id": "ctrl-c"}), None))
-    check("X-Controller-Id naming an attached thing -> 200", status == 200, (status, body))
+    # Nothing is approved yet, so an authenticated download is a 404, not a 401.
+    check("X-Controller-Id naming an attached thing is authenticated",
+          status == 404 and error_code(body) == "IR_RESOURCE_NOT_FOUND", (status, body))
     status, body = parse(download(signed("POST", DOWNLOAD_PATH, QUERY, certs["ctrl-a"],
                                          headers={"X-Controller-Id": "ctrl-b"}), None))
     check("X-Controller-Id naming someone else's thing -> 401", status == 401, (status, body))
@@ -268,8 +306,46 @@ with mock_aws():
         status, _ = parse(learn(signed("POST", LEARN_PATH,
                                        {**LEARN, "button_id": button, "button_code": code},
                                        certs["ctrl-a"], idem=f"bulk-{i:06d}"), None))
-        learned += status == 201
+        learned += status == 202
     check("five more codes learned", learned == 5, learned)
+
+    status, body = parse(download(signed("POST", DOWNLOAD_PATH, QUERY, certs["ctrl-a"]), None))
+    check("unapproved codes are not downloadable -> 404", status == 404, (status, body))
+
+    # ══ review: a controller cannot review; the reviewer approves ════════
+    event = signed("GET", "/api/v1/ir/submissions", None, certs["ctrl-a"])
+    status, body = parse(review(event, None))
+    check("a controller cannot list submissions", status in (401, 403), (status, body))
+
+    status, body = review_call("GET", "/api/v1/ir/submissions")
+    pending = body["data"]["submissions"]
+    check("reviewer lists 8 pending submissions",
+          status == 200 and len(pending) == 8, (status, body))
+    by_button = {}
+    for row in pending:
+        by_button.setdefault(row["button_id"], []).append(row)
+    first_power = next(r for r in by_button["POWER_ON"] if r["submission_id"] != conflicting_sid)
+    for row in pending:
+        if row["submission_id"] == conflicting_sid:
+            continue
+        sid = row["submission_id"]
+        status, body = review_call("POST", f"/api/v1/ir/submissions/{sid}/approve",
+                                   body={"note": "checked"}, sid=sid)
+        check(f"approve {row['button_id']} -> 200 INSERTED",
+              status == 200 and body["data"]["master_action"] == "INSERTED", (status, body))
+    rows = [i for i in res.Table("codes").scan()["Items"] if i.get("button_id") == "POWER_ON"]
+    check("approved master attributed to the first controller",
+          rows and rows[0].get("first_learned_by") == "ctrl-a"
+          and rows[0].get("approved_submission_id") == first_power["submission_id"], rows)
+
+    sid = conflicting_sid
+    status, body = review_call("POST", f"/api/v1/ir/submissions/{sid}/approve", body={}, sid=sid)
+    check("approving a different code over the master -> 409 MASTER_CODE_EXISTS",
+          status == 409 and error_code(body) == "MASTER_CODE_EXISTS", (status, body))
+    status, body = review_call("POST", f"/api/v1/ir/submissions/{sid}/reject",
+                               body={"reason": "user pressed the wrong button"}, sid=sid)
+    check("reviewer rejects the conflicting code", status == 200
+          and body["data"]["review_status"] == "REJECTED", (status, body))
 
     status, body = parse(download(signed("POST", DOWNLOAD_PATH, QUERY, certs["ctrl-a"]), None))
     data = body.get("data") or {}

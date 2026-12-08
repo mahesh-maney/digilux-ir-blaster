@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Digilux IR (dev)",
-    "description": "The deployed IR API in the dev account. **Import and run**: authentication is automatic.\n\n- **App requests** (folder 3, and 4): set `username` / `password` once (any existing app user) in the collection's Variables tab. The collection signs in and renews the token itself.\n- **Controller requests** (folders 1, 2): signed with AWS credentials issued for the controller certificate. Easiest: run `tools/dev_test_controller.py postman-env` and import the environment it writes (it also fills the app login and the decryption key). Or add the controller certificate in Postman Settings -> Certificates for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the collection fetches credentials itself.\n\nController responses are encrypted to the controller's key; with `encryptionKeyB64` set they are decrypted before the tests run.\n\nRun order: folders 1 -> 4. Folder 5 sends a real RED alert email.",
+    "description": "The deployed IR API in the dev account. **Import and run**: authentication is automatic.\n\n- **App requests** (folders 4, 5): set `username` / `password` once (an app user who is NOT in the `admin` group) in the collection's Variables tab. The collection signs in and renews the token itself.\n- **Reviewer requests** (folder 2): set `reviewerUsername` / `reviewerPassword` to a user in the Cognito group `admin`.\n- **Controller requests** (folders 1, 3): signed with AWS credentials issued for the controller certificate. Easiest: run `tools/dev_test_controller.py postman-env` and import the environment it writes (it also fills the app login and the decryption key). Or add the controller certificate in Postman Settings -> Certificates for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the collection fetches credentials itself.\n\nResponse encryption is off in dev, so responses are plain JSON. If it is switched on, controller responses are encrypted to the controller's key and, with `encryptionKeyB64` set, decrypted before the tests run.\n\nRun order: folders 1 -> 5. A learned code reaches download only after folder 2 approves it.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -185,9 +185,13 @@
                   "        queue.forEach(([name, fn]) => pm.test(name, fn));",
                   "    });",
                   "",
-                  "t('accepted', () => pm.expect([201, 200]).to.include(pm.response.code));",
-                  "t('action is reported', () =>",
-                  "    pm.expect(pm.response.json().data.action).to.be.oneOf(['INSERTED', 'UPDATED']));"
+                  "t('accepted for review (202)', () => pm.response.to.have.status(202));",
+                  "t('recorded as a submission', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.action).to.eql('SUBMITTED');",
+                  "    pm.expect(d.review_status).to.be.oneOf(['PENDING', 'APPROVED']);",
+                  "    pm.collectionVariables.set('submissionId', d.submission_id);",
+                  "});"
                 ]
               }
             }
@@ -364,10 +368,198 @@
                   "        queue.forEach(([name, fn]) => pm.test(name, fn));",
                   "    });",
                   "",
-                  "t('replay returns the stored outcome', () =>",
-                  "    pm.expect([200, 201]).to.include(pm.response.code));",
+                  "t('replay returns the stored outcome', () => pm.response.to.have.status(202));",
                   "t('message mentions replay', () =>",
                   "    pm.expect(pm.response.json().message.toLowerCase()).to.include('replay'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Different code for the same button  [202, own submission]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Nothing is rejected at learn time: the different code waits for a reviewer next to the first one.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Automatic decryption for --encrypt mode.",
+                  "//",
+                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
+                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
+                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
+                  "// after it settles.",
+                  "//",
+                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
+                  "// Additional authenticated data is the protected-header segment AS TEXT.",
+                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
+                  "",
+                  "function b64urlToBytes(s) {",
+                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
+                  "    while (t.length % 4) { t += '='; }",
+                  "    const bin = atob(t);",
+                  "    const out = new Uint8Array(bin.length);",
+                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
+                  "    return out;",
+                  "}",
+                  "",
+                  "function concat(a, b) {",
+                  "    const out = new Uint8Array(a.length + b.length);",
+                  "    out.set(a, 0); out.set(b, a.length);",
+                  "    return out;",
+                  "}",
+                  "",
+                  "// Assertions are written as t(name, fn) and queued; they are registered with",
+                  "// pm.test only after decryption settles. pm.test itself is never replaced",
+                  "// (newman's runner depends on its internals).",
+                  "const queue = [];",
+                  "const t = (name, fn) => queue.push([name, fn]);",
+                  "",
+                  "let body = null;",
+                  "try { body = pm.response.json(); } catch (e) { body = null; }",
+                  "",
+                  "let pending;",
+                  "if (body && body.payload && typeof crypto === 'undefined') {",
+                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
+                  "    // runs, or run the harness without --encrypt under newman.",
+                  "    pending = Promise.reject(new Error(",
+                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
+                  "} else if (body && body.payload) {",
+                  "    const segs = body.payload.split('.');",
+                  "    if (segs.length !== 5 || segs[1] !== '') {",
+                  "        pending = Promise.resolve();",
+                  "    } else {",
+                  "        const iv = b64urlToBytes(segs[2]);",
+                  "        const ct = b64urlToBytes(segs[3]);",
+                  "        const tag = b64urlToBytes(segs[4]);",
+                  "        pending = crypto.subtle",
+                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
+                  "            .then(key => crypto.subtle.decrypt(",
+                  "                { name: 'AES-GCM', iv: iv,",
+                  "                  additionalData: new TextEncoder().encode(segs[0]),",
+                  "                  tagLength: 128 },",
+                  "                key, concat(ct, tag)))",
+                  "            .then(buf => {",
+                  "                const text = new TextDecoder().decode(buf);",
+                  "                const plain = JSON.parse(text);",
+                  "                pm.response.json = () => plain;",
+                  "                pm.collectionVariables.set('lastDecrypted', text);",
+                  "                console.log('decrypted ->', plain.code);",
+                  "            });",
+                  "    }",
+                  "} else {",
+                  "    pending = Promise.resolve();",
+                  "}",
+                  "",
+                  "pending",
+                  "    .catch(err => {",
+                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
+                  "    })",
+                  "    .then(() => {",
+                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
+                  "    });",
+                  "",
+                  "t('accepted for review (202)', () => pm.response.to.have.status(202));",
+                  "t('a separate submission, waiting for review', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.review_status).to.eql('PENDING');",
+                  "    pm.expect(d.submission_id).to.not.eql(pm.collectionVariables.get('submissionId'));",
+                  "    pm.collectionVariables.set('otherSubmissionId', d.submission_id);",
+                  "});"
                 ]
               }
             }
@@ -1081,7 +1273,398 @@
       ]
     },
     {
-      "name": "2. Controller: download",
+      "name": "2. Reviewer: approve or reject",
+      "description": "Learned codes wait here until a reviewer decides. Only users in the Cognito group `admin` may call these routes; anyone else gets 403 REVIEWER_NOT_AUTHORIZED. Approve writes the code to the master table; until then download and the catalog do not show it.",
+      "item": [
+        {
+          "name": "List pending submissions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions?status=PENDING",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions?status=PENDING"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('the different code is waiting', () => {",
+                  "    const ids = pm.response.json().data.submissions.map(s => s.submission_id);",
+                  "    pm.expect(ids).to.include(pm.collectionVariables.get('otherSubmissionId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submission detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('shows the code and how it compares to the master', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.button_code).to.be.an('object');",
+                  "    pm.expect(d.master_comparison).to.be.oneOf(",
+                  "        ['NO_MASTER', 'SAME_AS_MASTER', 'DIFFERS_FROM_MASTER']);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve the learned code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{submissionId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{submissionId}}",
+                "approve"
+              ]
+            },
+            "description": "Approve copies the code into the master table and the catalog.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"verified with the remote\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// 409 on a re-run: the same code was approved by an earlier run.",
+                  "pm.test('approved, or already approved earlier', () =>",
+                  "    pm.expect([200, 409]).to.include(pm.response.code));",
+                  "pm.test('written to the master table', () => {",
+                  "    const b = pm.response.json();",
+                  "    if (pm.response.code === 200) {",
+                  "        pm.expect(b.data.review_status).to.eql('APPROVED');",
+                  "        pm.expect(b.data.master_action).to.be.oneOf(['INSERTED', 'ALREADY_MASTER']);",
+                  "    } else {",
+                  "        pm.expect(b.error.error_code).to.eql('SUBMISSION_ALREADY_REVIEWED');",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve a different code over the master  [expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}",
+                "approve"
+              ]
+            },
+            "description": "Replacing a master needs \"replace_master\": true. Without it the reviewer sees both codes and decides.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused with 409', () => pm.response.to.have.status(409));",
+                  "pm.test('MASTER_CODE_EXISTS, with both codes', () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.error_code).to.eql('MASTER_CODE_EXISTS');",
+                  "    pm.expect(e.details.master_code).to.be.an('object');",
+                  "    pm.expect(e.details.submitted_code).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject without a reason  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}",
+                "reject"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('reason required', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject the different code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}",
+                "reject"
+              ]
+            },
+            "description": "The master is untouched. Learning the same code again puts it back in the queue.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"wrong button captured\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('rejected', () =>",
+                  "    pm.expect(pm.response.json().data.review_status).to.eql('REJECTED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown submission  [expect 404]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/00000000000000000000000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "00000000000000000000000000000000"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('not found', () => pm.response.to.have.status(404));",
+                  "pm.test('SUBMISSION_NOT_FOUND', () =>",
+                  "    pm.expect(pm.response.json().error.error_code).to.eql('SUBMISSION_NOT_FOUND'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Controller: download",
       "item": [
         {
           "name": "Download a model",
@@ -1568,7 +2151,7 @@
       ]
     },
     {
-      "name": "3. App: catalog (Cognito, signed-in user)",
+      "name": "4. App: catalog (Cognito, signed-in user)",
       "item": [
         {
           "name": "List manufacturers",
@@ -1600,7 +2183,7 @@
                 "manufacturers"
               ]
             },
-            "description": "Any signed-in user may read. No Cognito groups are needed."
+            "description": "Any signed-in user may read; only approved codes are listed. No Cognito group is needed to read (reviewing needs admin)."
           },
           "event": [
             {
@@ -1987,8 +2570,54 @@
       ]
     },
     {
-      "name": "4. Security and errors",
+      "name": "5. Security and errors",
       "item": [
+        {
+          "name": "App user (not a reviewer) lists submissions  [expect 403]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions"
+              ]
+            },
+            "description": "The `username` login must NOT be in the admin group."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused with 403', () => pm.response.to.have.status(403));",
+                  "pm.test('REVIEWER_NOT_AUTHORIZED', () =>",
+                  "    pm.expect(pm.response.json().error.error_code).to.eql('REVIEWER_NOT_AUTHORIZED'));"
+                ]
+              }
+            }
+          ]
+        },
         {
           "name": "No token  [expect 401]",
           "request": {
@@ -2368,196 +2997,6 @@
           ]
         }
       ]
-    },
-    {
-      "name": "5. Optional: conflict (sends a RED alert email)",
-      "item": [
-        {
-          "name": "Conflict  [different code, expect 409]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "{{idemKey}}",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "learn"
-              ]
-            },
-            "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
-                  "// variable so the replay test can deliberately reuse it.",
-                  "const name = pm.info.requestName || 'req';",
-                  "const varName = 'idemKey:' + name;",
-                  "if (!pm.collectionVariables.get(varName)) {",
-                  "    pm.collectionVariables.set(varName,",
-                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
-                  "}",
-                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Automatic decryption for --encrypt mode.",
-                  "//",
-                  "// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go",
-                  "// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.",
-                  "// WebCrypto is async, so this runs as a promise and the assertions are queued",
-                  "// after it settles.",
-                  "//",
-                  "// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag",
-                  "// Additional authenticated data is the protected-header segment AS TEXT.",
-                  "const keyB64 = pm.variables.get('encryptionKeyB64');",
-                  "",
-                  "function b64urlToBytes(s) {",
-                  "    let t = s.replace(/-/g, '+').replace(/_/g, '/');",
-                  "    while (t.length % 4) { t += '='; }",
-                  "    const bin = atob(t);",
-                  "    const out = new Uint8Array(bin.length);",
-                  "    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }",
-                  "    return out;",
-                  "}",
-                  "",
-                  "function concat(a, b) {",
-                  "    const out = new Uint8Array(a.length + b.length);",
-                  "    out.set(a, 0); out.set(b, a.length);",
-                  "    return out;",
-                  "}",
-                  "",
-                  "// Assertions are written as t(name, fn) and queued; they are registered with",
-                  "// pm.test only after decryption settles. pm.test itself is never replaced",
-                  "// (newman's runner depends on its internals).",
-                  "const queue = [];",
-                  "const t = (name, fn) => queue.push([name, fn]);",
-                  "",
-                  "let body = null;",
-                  "try { body = pm.response.json(); } catch (e) { body = null; }",
-                  "",
-                  "let pending;",
-                  "if (body && body.payload && typeof crypto === 'undefined') {",
-                  "    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted",
-                  "    // runs, or run the harness without --encrypt under newman.",
-                  "    pending = Promise.reject(new Error(",
-                  "        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));",
-                  "} else if (body && body.payload) {",
-                  "    const segs = body.payload.split('.');",
-                  "    if (segs.length !== 5 || segs[1] !== '') {",
-                  "        pending = Promise.resolve();",
-                  "    } else {",
-                  "        const iv = b64urlToBytes(segs[2]);",
-                  "        const ct = b64urlToBytes(segs[3]);",
-                  "        const tag = b64urlToBytes(segs[4]);",
-                  "        pending = crypto.subtle",
-                  "            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])",
-                  "            .then(key => crypto.subtle.decrypt(",
-                  "                { name: 'AES-GCM', iv: iv,",
-                  "                  additionalData: new TextEncoder().encode(segs[0]),",
-                  "                  tagLength: 128 },",
-                  "                key, concat(ct, tag)))",
-                  "            .then(buf => {",
-                  "                const text = new TextDecoder().decode(buf);",
-                  "                const plain = JSON.parse(text);",
-                  "                pm.response.json = () => plain;",
-                  "                pm.collectionVariables.set('lastDecrypted', text);",
-                  "                console.log('decrypted ->', plain.code);",
-                  "            });",
-                  "    }",
-                  "} else {",
-                  "    pending = Promise.resolve();",
-                  "}",
-                  "",
-                  "pending",
-                  "    .catch(err => {",
-                  "        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);",
-                  "    })",
-                  "    .then(() => {",
-                  "        queue.forEach(([name, fn]) => pm.test(name, fn));",
-                  "    });",
-                  "",
-                  "t('rejected with 409', () => pm.response.to.have.status(409));",
-                  "t('RED severity', () => pm.expect(pm.response.json().error.details.severity).to.eql('RED'));"
-                ]
-              }
-            }
-          ]
-        }
-      ],
-      "description": "Learns a different code for the same button, which IR treats as a conflict: 409, an audit row and a RED alert email to the alert list."
     }
   ],
   "event": [
@@ -2590,14 +3029,20 @@
           "",
           "const isController = !!(pm.request.auth && pm.request.auth.type === 'awsv4');",
           "const authHeader = pm.request.headers.get('Authorization') || '';",
-          "const isApp = !isController && authHeader.indexOf('idToken') >= 0;",
+          "// Reviewer requests carry {{reviewerIdToken}} (a login in the \"admin\" group);",
+          "// other app requests carry {{idToken}}.",
+          "const login = isController ? null",
+          "    : authHeader.indexOf('reviewerIdToken') >= 0",
+          "        ? { token: 'reviewerIdToken', user: 'reviewerUsername', pass: 'reviewerPassword' }",
+          "    : authHeader.indexOf('idToken') >= 0",
+          "        ? { token: 'idToken', user: 'username', pass: 'password' } : null;",
           "",
-          "if (isApp) {",
-          "    const token = get('idToken');",
+          "if (login) {",
+          "    const token = get(login.token);",
           "    if (!token || jwtExpiryMs(token) - Date.now() < SKEW_MS) {",
-          "        if (!get('username') || !get('password')) {",
-          "            throw new Error('App requests need a login: set username and password '",
-          "                + '(collection Variables tab, or the environment).');",
+          "        if (!get(login.user) || !get(login.pass)) {",
+          "            throw new Error('This request needs a login: set ' + login.user + ' and '",
+          "                + login.pass + ' (collection Variables tab, or the environment).');",
           "        }",
           "        pm.sendRequest({",
           "            url: 'https://cognito-idp.' + get('region') + '.amazonaws.com/',",
@@ -2606,10 +3051,10 @@
           "                      'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth' },",
           "            body: { mode: 'raw', raw: JSON.stringify({",
           "                AuthFlow: 'USER_PASSWORD_AUTH', ClientId: get('cognitoClientId'),",
-          "                AuthParameters: { USERNAME: get('username'), PASSWORD: get('password') } }) }",
+          "                AuthParameters: { USERNAME: get(login.user), PASSWORD: get(login.pass) } }) }",
           "        }, (err, res) => {",
           "            const r = !err && res.code === 200 && res.json().AuthenticationResult;",
-          "            if (r && r.IdToken) { store('idToken', r.IdToken); console.log('signed in as', get('username')); }",
+          "            if (r && r.IdToken) { store(login.token, r.IdToken); console.log('signed in as', get(login.user)); }",
           "            else { console.error('Cognito sign-in failed', err || res.code, res && res.text()); }",
           "        });",
           "    }",
@@ -2671,6 +3116,21 @@
     },
     {
       "key": "idToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "reviewerUsername",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "reviewerPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "reviewerIdToken",
       "value": "",
       "type": "string"
     },

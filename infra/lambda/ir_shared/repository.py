@@ -265,7 +265,6 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "button_id": button_id,
         "operation_id": operation_id,
         "code_hash": incoming,
-        "raw_signature": raw_signature(button_code),
         "button_code": button_code if isinstance(button_code, dict) else {
             "format": "LEGACY", "data": str(button_code)},
         "first_learned_by": controller_id,
@@ -275,6 +274,9 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "submission_count": 1,
         "last_request_id": request_id,
     })
+    # DECODED codes have no RAW signature: leave the attribute out, not null.
+    if raw_signature(button_code):
+        values["raw_signature"] = raw_signature(button_code)
 
     # ── Path 1: INSERT ────────────────────────────────────────────────────
     written = _transact_code_write(

@@ -2,6 +2,11 @@
 
 IR code ingestion pipeline for the Digilux Smart Home platform. Downloads, parses, normalizes, merges IR codes from multiple open-source and community databases, and loads them into DynamoDB.
 
+> **The deployed IR API is described in `IR_Blaster_Architecture.md`** (code in `infra/`).
+> Its master table is `digilux-ir-codes`: controllers submit learned codes, a reviewer
+> approves them, and only approved codes are served. "master" below means this pipeline's
+> `master.csv`, not that table.
+
 ---
 
 ## What This Does
@@ -182,8 +187,9 @@ python3 06_dynamodb_ingest.py --create-table  # load to DynamoDB
 ### Convert to the IR API format (Step 7)
 
 Turns the public databases into records that `POST /api/v1/ir/codes/learn` accepts: every code
-becomes RAW timings and passes the API's own validator, button dictionary and name rules. Local
-only; nothing is loaded into AWS.
+becomes RAW timings and passes the API's own validator, button dictionary and name rules. The
+conversion itself is local. A 4,026-code sample was loaded into the dev master table with
+`infra/tools/seed_public_codes.py` (removable with its `remove` command).
 
 ```bash
 python3 scripts/tests/test_ir_encoders.py                     # encoders vs reference vectors
@@ -212,26 +218,13 @@ Priority 5: IR Learning mode   — User captures unknown remotes (Phase 2)
 
 ## AWS Integration
 
-```
-Controller (ESP32 + IR LED/RX)
-        |
-        | MQTT
-        v
-AWS IoT Core  (a2yxnt6tjmcgb1-ats.iot.ap-south-1.amazonaws.com)
-        |
-   Lambda Functions
-        |
-   ┌────┴──────────────────────────────┐
-   │  DynamoDB (ap-south-1)            │
-   │  - digilux_ir_profiles            │  ← 341,468 IR codes (this pipeline)
-   │  - digilux_ir_devices             │  ← user's IR device bindings (planned)
-   │  - digilux_scene_data             │  ← extended for IR actions
-   └───────────────────────────────────┘
-        |
-   API Gateway (ds6nxf8ac5 / smarthome stage)
-        |
-   Alexa (alexa-redux, eu-west-1)
-```
+**Built:** the IR code repository API (HTTPS; learn, review, download, catalog) with
+tables `digilux-ir-*`. See `IR_Blaster_Architecture.md`.
+
+**Not built yet (planned):** sending IR commands from the cloud to a controller over MQTT
+(topics below), user IR-device bindings, scene and Alexa integration. The
+`digilux_ir_profiles` table that `06_dynamodb_ingest.py` targets does not exist in the
+dev account; the API does not use it.
 
 ### MQTT Topics
 
