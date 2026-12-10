@@ -32,7 +32,6 @@ METRIC_NAMES = {
     "AlertClaimReclaimed": "Count",
     "IdempotencyReclaimed": "Count",
     "CatalogMarkerFailure": "Count",
-    "EncryptionFailure": "Count",
     "IdempotencyInProgress": "Count",
     "ConflictReplay": "Count",
     "ResponseTooLarge": "Count",

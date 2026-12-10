@@ -1,4 +1,0 @@
-# Runtime dependencies shipped inside the Lambda asset.
-# boto3/botocore are provided by the AWS Python runtime and must not be
-# vendored here (version skew with the runtime is a common failure).
-cryptography>=42,<52

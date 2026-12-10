@@ -6,7 +6,6 @@ Every check runs against moto (real DynamoDB/SNS semantics) rather than stubs,
 because the last four rounds showed that stubs hide parameter and transaction
 defects that the real service rejects.
 """
-import base64
 import json
 import os
 import sys
@@ -19,7 +18,7 @@ os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
     CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
     AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
-    LOG_LEVEL="ERROR", RESPONSE_ENCRYPTION="enforce", ENCRYPTION_KEY_SECRET="enc",
+    LOG_LEVEL="ERROR",
     RATE_LIMIT_ENABLED="true", RATE_LIMIT_AGGREGATE="20",
     RATE_LIMIT_FAIL_CLOSED="true", ALERT_CAP_PER_MINUTE="30",
     ALERTS_TOPIC_ARN="arn:aws:sns:ap-south-1:1:t", ALERT_CLAIM_LEASE_SECONDS="1",
@@ -60,7 +59,6 @@ with mock_aws():
     _tables(boto3.client("dynamodb", region_name="ap-south-1"))
     import importlib
 
-    import ir_shared.crypto as crypto
     import ir_shared.errors as errors
     import ir_shared.idempotency as idem
     import ir_shared.ir_code as ir_code
@@ -68,87 +66,10 @@ with mock_aws():
     import ir_shared.repository as repo
     import conflict_notifier.handler as notifier
 
-    for mod in (crypto, idem, ir_code, rl, repo, notifier):
+    for mod in (idem, ir_code, rl, repo, notifier):
         importlib.reload(mod)
 
     res = boto3.resource("dynamodb", region_name="ap-south-1")
-    KEY = b"k" * 32
-    KEY2 = b"j" * 32
-    KEY_B64 = base64.urlsafe_b64encode(KEY).decode()
-    KEY2_B64 = base64.urlsafe_b64encode(KEY2).decode()
-
-    _secrets = {}
-    crypto._secrets = type("S", (), {
-        "get_secret_value": lambda self, **k: {"SecretString": json.dumps(_secrets["v"])}})()
-
-    # ══ V1: genuine controller credential and key binding ══════════════════
-    _secrets["v"] = {"keys": {"CTRL-ctrl-1": {"key": KEY_B64}}}
-    crypto._cache.clear()
-    token = crypto.encrypt({"a": 1}, controller_id="ctrl-1", request_id="r1")
-    check("V1 token is five segments", len(token.split(".")) == 5)
-    prot, empty, iv, ct, tag = token.split(".")
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    D = crypto._b64d
-    plain = AESGCM(KEY).decrypt(D(iv), D(ct) + D(tag), prot.encode())
-    check("V1 decrypts with the controller's own key", plain == b'{"a": 1}')
-
-    try:
-        crypto.encrypt({"a": 1}, controller_id="ctrl-2", request_id="r1")
-        check("V1 unprovisioned controller refused", False)
-    except errors.AppError as exc:
-        check("V1 unprovisioned controller refused", exc.code == "AUTHENTICATION_FAILED")
-
-    try:
-        crypto.encrypt({"a": 1}, controller_id="", request_id="r1")
-        check("V1 empty identity refused", False)
-    except errors.AppError as exc:
-        check("V1 empty identity refused", exc.code == "AUTHENTICATION_FAILED")
-
-    try:
-        crypto.assert_provisioned("ctrl-9")
-        check("V1 assert_provisioned rejects unknown", False)
-    except errors.AppError:
-        check("V1 assert_provisioned rejects unknown", True)
-
-    # ══ V6: rotation, revocation, cache expiry ═════════════════════════════
-    _secrets["v"] = {"keys": {"CTRL-ctrl-1-V1": {"key": KEY_B64},
-                              "CTRL-ctrl-1-V2": {"key": KEY2_B64}}}
-    crypto.invalidate_key_cache()
-    payload = crypto._secret_payload()
-    check("V6 highest version wins", crypto._resolve_kid("ctrl-1", payload) == "CTRL-ctrl-1-V2")
-    token2 = crypto.encrypt({"b": 2}, controller_id="ctrl-1", request_id="r2")
-    p2, _, i2, c2, t2 = token2.split(".")
-    check("V6 rotated key is used",
-          AESGCM(KEY2).decrypt(D(i2), D(c2) + D(t2), p2.encode()) == b'{"b": 2}')
-
-    # Targeted invalidation drops only this controller's entries.
-    crypto._load_key("CTRL-ctrl-1-V2")
-    before = len(crypto._cache)
-    crypto.invalidate_key_cache("ctrl-1")
-    check("V6 targeted invalidation clears that identity", len(crypto._cache) < before)
-
-    # Revocation: removing the entry means no key, so the call refuses.
-    _secrets["v"] = {"keys": {}}
-    crypto.invalidate_key_cache()
-    try:
-        crypto.encrypt({"c": 3}, controller_id="ctrl-1", request_id="r3")
-        check("V6 revoked controller refused", False)
-    except errors.AppError as exc:
-        check("V6 revoked controller refused", exc.code == "AUTHENTICATION_FAILED")
-
-    # Cache expiry: a stale cache entry is not used past the TTL.
-    _secrets["v"] = {"keys": {"CTRL-ctrl-1": {"key": KEY_B64}}}
-    crypto.invalidate_key_cache()
-    crypto._load_key("CTRL-ctrl-1")
-    stale_ts = crypto._cache["CTRL-ctrl-1"][0]
-    crypto._cache["CTRL-ctrl-1"] = (stale_ts - crypto.KEY_CACHE_SECONDS - 1, KEY)
-    _secrets["v"] = {"keys": {}}
-    try:
-        crypto._load_key("CTRL-ctrl-1")
-        check("V6 expired cache entry is re-read", False)
-    except errors.AppError:
-        check("V6 expired cache entry is re-read", True)
-
     # ══ V3: RAW tolerance ══════════════════════════════════════════════════
     clean = {"format": "RAW", "frequency_hz": 38000, "timing_unit": "us",
              "starts_with": "MARK", "data": [9000, 4500, 560, 560, 560, 1690]}

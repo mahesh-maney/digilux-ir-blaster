@@ -19,17 +19,6 @@ REDACT_KEYS = {
     if k.strip()
 }
 
-# Response encryption: off | observe | enforce
-#   off     - plaintext JSON (current platform behaviour)
-#   observe - encrypt when a key exists, else fall through (migration aid)
-#   enforce - encrypt always; refuse to serve if no key is available
-RESPONSE_ENCRYPTION = os.environ.get("RESPONSE_ENCRYPTION", "off").lower()
-
-
-def encryption_enabled() -> bool:
-    return RESPONSE_ENCRYPTION != "off"
-
-
 def enabled(name: str, default: bool = False) -> bool:
     raw = os.environ.get(name)
     if raw is None:

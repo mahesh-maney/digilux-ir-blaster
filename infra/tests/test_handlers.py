@@ -2,7 +2,7 @@
 
 Run: ./.venv/bin/python tests/test_handlers.py
 Covers branches the other suites leave open: dictionary reads, pagination
-token edges, response envelopes, audit, crypto failure paths and the
+token edges, response envelopes, audit and the
 catalog/codes/learn handler branches.
 """
 import base64
@@ -17,8 +17,8 @@ os.environ.update(
     CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
     SUBMISSIONS_TABLE="submissions",
     AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
-    LOG_LEVEL="ERROR", RESPONSE_ENCRYPTION="off", PAGINATION_SECRET="pag",
-    PAGINATION_KEY_ID="k1", ENCRYPTION_KEY_SECRET="enc",
+    LOG_LEVEL="ERROR", PAGINATION_SECRET="pag",
+    PAGINATION_KEY_ID="k1",
     RATE_LIMIT_ENABLED="false", AUDIT_ENABLED="true", VERIFY_CONTROLLER="false",
 )
 
@@ -91,7 +91,6 @@ with mock_aws():
 
     import ir_shared.audit as audit
     import ir_shared.button_dictionary as bdict
-    import ir_shared.crypto as crypto
     import ir_shared.dictionary as dictionary
     import ir_shared.idempotency as idem
     import ir_shared.pagination as pagination
@@ -101,7 +100,7 @@ with mock_aws():
     import ir_shared.validators as validators
     from _callers import as_caller
 
-    for mod in (audit, bdict, crypto, dictionary, idem, pagination, rl, repo, response):
+    for mod in (audit, bdict, dictionary, idem, pagination, rl, repo, response):
         importlib.reload(mod)
 
     audit._ddb = res
@@ -129,13 +128,15 @@ with mock_aws():
 
     tv = dictionary.for_device_type("TV")
     check("dictionary returns applicable buttons",
-          {b["button_id"] for b in tv} == {"POWER_ON", "NETFLIX"}, tv)
+          {b["button_name"] for b in tv} == {"POWER_ON", "NETFLIX"}, tv)
+    check("button list uses button_name, not button_id",
+          all("button_id" not in b for b in tv), tv)
     check("dictionary excludes inactive buttons",
-          "RETIRED" not in {b["button_id"] for b in tv})
+          "RETIRED" not in {b["button_name"] for b in tv})
     dictionary._cache.clear()
     ac = dictionary.for_device_type("ac")
     check("dictionary applies COMMON across categories",
-          {b["button_id"] for b in ac} == {"POWER_ON", "TURBO"}, ac)
+          {b["button_name"] for b in ac} == {"POWER_ON", "TURBO"}, ac)
 
     check("lookup finds an active button", dictionary.lookup("POWER_ON") is not None)
     check("lookup hides inactive buttons", dictionary.lookup("RETIRED") is None)
@@ -154,7 +155,7 @@ with mock_aws():
                            "category": "TV", "is_active": True})
     dictionary._cache.clear()
     check("row without applicability is skipped",
-          "LEGACY" not in {b["button_id"] for b in dictionary.for_device_type("TV")})
+          "LEGACY" not in {b["button_name"] for b in dictionary.for_device_type("TV")})
 
     # ══ pagination.py ═════════════════════════════════════════════════════
     pagination._load_key = lambda kid: b"0" * 32
@@ -262,20 +263,6 @@ with mock_aws():
     except RuntimeError:
         check("audit without a table raises", True)
     audit.config.AUDIT_TABLE = "audit"
-
-    # ══ crypto failure paths ══════════════════════════════════════════════
-    check("unknown kid with no secret is a service fault",
-          code_of(lambda: crypto._load_key("CTRL-nobody")) == "SERVICE_UNAVAILABLE")
-    crypto._secrets = type("S", (), {"get_secret_value": lambda self, **k: {
-        "SecretString": json.dumps({"keys": {"CTRL-bad": {"key": "dGlueQ=="}}})}})()
-    check("short key is rejected", code_of(lambda: crypto._load_key("CTRL-bad"))
-          == "CONFIGURATION_ERROR")
-    crypto._secrets = type("S", (), {"get_secret_value": lambda self, **k: (
-        _ for _ in ()).throw(RuntimeError("boom"))})()
-    check("secret fetch failure is a service fault",
-          code_of(lambda: crypto._load_key("CTRL-x")) == "SERVICE_UNAVAILABLE")
-    check("kid_for rejects an unhashable separator",
-          code_of(lambda: crypto.kid_for("a#b")) == "AUTHENTICATION_FAILED")
 
     # ══ rate limiter branches ═════════════════════════════════════════════
     rl.config.RATE_LIMIT_ENABLED = False
@@ -395,14 +382,10 @@ with mock_aws():
     import ir_shared.errors as errors
 
     _cfg.VERIFY_CONTROLLER = True
-    _cfg.RESPONSE_ENCRYPTION = "off"
 
     import ir_shared.registry as _reg
 
     _reg.verify = lambda cid: {"controller": cid}
-    import ir_shared.crypto as _crypto
-
-    _crypto.assert_provisioned = lambda cid: None
     learn_h = importlib.reload(learn_h)
     body2 = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
              "button_id": "NETFLIX",

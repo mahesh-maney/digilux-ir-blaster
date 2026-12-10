@@ -16,9 +16,8 @@ Covers:
   - the app's Cognito token reads but can never learn or bulk-download
   - learn: insert 201, idempotent replay, conflict 409, attribution
   - registry: lapsed subscription / inactive certificate refused
-  - download: plaintext and encrypted (decrypted here), cursor, 404, 400
+  - download: plain JSON, cursor, 404, 400
 """
-import base64
 import json
 import os
 import sys
@@ -36,7 +35,7 @@ os.environ.update(
     SUBMISSIONS_TABLE="submissions", REVIEWER_GROUP="admin",
     AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
     SUBSCRIPTIONS_TABLE="subs", CONTROLLER_THING_TYPES="digilux-network-controller",
-    CERT_CACHE_SECONDS="0", LOG_LEVEL="ERROR", RESPONSE_ENCRYPTION="off",
+    CERT_CACHE_SECONDS="0", LOG_LEVEL="ERROR",
     RATE_LIMIT_ENABLED="false", AUDIT_ENABLED="true", VERIFY_CONTROLLER="true",
 )
 
@@ -225,6 +224,9 @@ with mock_aws():
           body.get("code") == "IR_CODE_SUBMITTED"
           and body["data"]["review_status"] == "PENDING"
           and body["data"]["operation_id"] == 1, body)
+    check("learn response names the button as button_name, not button_id",
+          body["data"].get("button_name") == "POWER_ON"
+          and "button_id" not in body["data"], body["data"])
     rows = submissions_for("POWER_ON")
     check("learn: submission attributed to the certificate's controller",
           rows and rows[0].get("first_submitted_by") == "ctrl-a", rows)
@@ -321,9 +323,11 @@ with mock_aws():
     pending = body["data"]["submissions"]
     check("reviewer lists 8 pending submissions",
           status == 200 and len(pending) == 8, (status, body))
+    check("submission list uses button_name, not button_id",
+          all("button_name" in r and "button_id" not in r for r in pending), pending[:1])
     by_button = {}
     for row in pending:
-        by_button.setdefault(row["button_id"], []).append(row)
+        by_button.setdefault(row["button_name"], []).append(row)
     first_power = next(r for r in by_button["POWER_ON"] if r["submission_id"] != conflicting_sid)
     for row in pending:
         if row["submission_id"] == conflicting_sid:
@@ -331,7 +335,7 @@ with mock_aws():
         sid = row["submission_id"]
         status, body = review_call("POST", f"/api/v1/ir/submissions/{sid}/approve",
                                    body={"note": "checked"}, sid=sid)
-        check(f"approve {row['button_id']} -> 200 INSERTED",
+        check(f"approve {row['button_name']} -> 200 INSERTED",
               status == 200 and body["data"]["master_action"] == "INSERTED", (status, body))
     rows = [i for i in res.Table("codes").scan()["Items"] if i.get("button_id") == "POWER_ON"]
     check("approved master attributed to the first controller",
@@ -353,7 +357,9 @@ with mock_aws():
           status == 200 and body.get("code") == "IR_CODES_RETRIEVED", (status, body))
     # POWER_ON, POWER_OFF and the five above.
     check("download returns every code once",
-          data.get("total_codes") == 7 and len({c["button_id"] for c in data["codes"]}) == 7, data)
+          data.get("total_codes") == 7 and len({c["button_name"] for c in data["codes"]}) == 7, data)
+    check("downloaded codes use button_name, not button_id",
+          all("button_id" not in c for c in data["codes"]), data["codes"][:1])
     check("download is in operation_id order",
           [c["operation_id"] for c in data["codes"]]
           == sorted(c["operation_id"] for c in data["codes"]))
@@ -378,43 +384,11 @@ with mock_aws():
     check("app GET /codes -> 200 with all codes",
           status == 200 and len(body["data"]["codes"]) == 7, (status, body))
 
-    # ══ encryption: controller responses are JWE, the app's are not ══════
-    import ir_shared.config as cfg
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-    key = b"K" * 32
-    boto3.client("secretsmanager", region_name="ap-south-1").create_secret(
-        Name="enc", SecretString=json.dumps({"keys": {"CTRL-ctrl-a": {
-            "key": base64.urlsafe_b64encode(key).decode()}}}))
-    os.environ["ENCRYPTION_KEY_SECRET"] = "enc"
-    cfg.RESPONSE_ENCRYPTION = "enforce"
-
-    def b64d(text):
-        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-    status, envelope = parse(download(signed("POST", DOWNLOAD_PATH, QUERY, certs["ctrl-a"]), None))
-    check("encrypted download is a JWE envelope",
-          status == 200 and envelope.get("format") == "JWE_COMPACT", (status, envelope))
-    prot, _, iv, ct, tag = envelope["payload"].split(".")
-    plain = json.loads(AESGCM(key).decrypt(b64d(iv), b64d(ct) + b64d(tag), prot.encode()))
-    check("encrypted download decrypts to all seven codes",
-          len(plain["data"]["codes"]) == 7, plain)
-
-    status, envelope = parse(download(signed("POST", DOWNLOAD_PATH, QUERY, certs["ctrl-b"]), None))
-    check("controller without a key gets no plaintext codes",
-          "button_code" not in json.dumps(envelope), (status, envelope))
-    # R3-04: the middleware keeps the HTTP status and replaces the body.
-    check("controller without a key -> SERVICE_UNAVAILABLE body",
-          envelope.get("success") is False
-          and error_code(envelope) == "SERVICE_UNAVAILABLE", envelope)
-
-    out = download(cognito("GET", "/api/v1/ir/codes", query=QUERY), None)
-    status, body = parse(out)
-    check("app GET stays plain JSON under enforce",
-          status == 200 and "codes" in body.get("data", {}), (status, body))
-    check("app GET is marked X-Encryption: unavailable",
-          (out.get("headers") or {}).get("X-Encryption") == "unavailable", out.get("headers"))
-    cfg.RESPONSE_ENCRYPTION = "off"
+    # ══ responses are plain JSON over TLS (no application-level encryption) ══
+    status, body = parse(download(signed("POST", DOWNLOAD_PATH, QUERY, certs["ctrl-a"]), None))
+    check("controller download is plain JSON with all seven codes",
+          status == 200 and len(body["data"]["codes"]) == 7
+          and "format" not in body, (status, body))
 
 print(f"\n{PASS} passed, {len(FAIL)} failed")
 for f in FAIL:

@@ -2,7 +2,6 @@
 """Local API harness — run the real IR Lambdas behind real HTTP.
 
     ./.venv/bin/python tools/local_api.py                 # plain responses
-    ./.venv/bin/python tools/local_api.py --encrypt       # JWE enforced
     ./.venv/bin/python tools/local_api.py --verify        # controller checks on
     ./.venv/bin/python tools/local_api.py --rate-limit    # token bucket on
 
@@ -43,8 +42,7 @@ Controller (AWS signature from certificate-issued credentials; read + learn)
       (to see another IAM role refused). No X-Local-Certificate = unsigned,
       which API Gateway itself refuses with 403.
 
-      Registered controllers: demo-controller (has an encryption key) and
-      other-controller (no key).
+      Registered controllers: demo-controller and other-controller.
 
 What this is NOT
 ----------------
@@ -133,9 +131,6 @@ def configure(args):
             {"APPROVED": None, "REJECTED": 90, "SUPERSEDED": 90}),
         "LOG_LEVEL": args.log_level,
         "LOG_DEBUG_SAMPLE": "0",
-        "RESPONSE_ENCRYPTION": "enforce" if args.encrypt else "off",
-        "ENCRYPTION_KEY_SECRET": "digilux-ir-encryption",
-        "ENCRYPTION_KEY_CACHE_SECONDS": "60",
         "PAGINATION_SECRET": "digilux-ir-pagination",
         "PAGINATION_KEY_ID": "k1",
         "VERIFY_CONTROLLER": str(args.verify).lower(),
@@ -151,7 +146,7 @@ def configure(args):
     })
 
 
-def seed(resource, client, *, encrypt, verify):
+def seed(resource, client, *, verify):
     for name, keys in TABLES.items():
         client.create_table(
             TableName=name,
@@ -189,12 +184,6 @@ def seed(resource, client, *, encrypt, verify):
         Name="digilux-ir-pagination",
         SecretString=json.dumps({"k1": base64.urlsafe_b64encode(b"p" * 32).decode()}),
     )
-    if encrypt:
-        secrets.create_secret(
-            Name="digilux-ir-encryption",
-            SecretString=json.dumps({"keys": {
-                "CTRL-demo-controller": {
-                    "key": base64.urlsafe_b64encode(b"k" * 32).decode()}}}))
 
     # Controllers are always registered: the controller routes always prove
     # the signing certificate. --verify additionally turns on the registry and
@@ -319,8 +308,6 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--region", default="ap-south-1")
-    parser.add_argument("--encrypt", action="store_true",
-                        help="enforce JWE response encryption")
     parser.add_argument("--verify", action="store_true",
                         help="enable IoT + subscription controller verification")
     parser.add_argument("--rate-limit", action="store_true",
@@ -338,7 +325,7 @@ def main():
     import boto3
     resource = boto3.resource("dynamodb", region_name=args.region)
     certificates = seed(resource, boto3.client("dynamodb", region_name=args.region),
-                        encrypt=args.encrypt, verify=args.verify)
+                        verify=args.verify)
 
     # Import AFTER the environment and the mock are in place: handler modules
     # read configuration and build clients at import time.
@@ -355,7 +342,6 @@ def main():
     # flush=True: when redirected to a file stdout is block-buffered, and an
     # empty log looks like a failed start.
     print(f"IR API listening on http://127.0.0.1:{args.port}", flush=True)
-    print(f"  encryption : {'enforce' if args.encrypt else 'off'}", flush=True)
     print(f"  verify     : {args.verify}", flush=True)
     print(f"  rate limit : {args.rate_limit}", flush=True)
     print("  app        : GET  /api/v1/ir/...            (X-Local-Sub = signed-in user)", flush=True)

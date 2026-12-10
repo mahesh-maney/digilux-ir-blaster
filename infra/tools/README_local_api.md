@@ -4,17 +4,15 @@ Run the real Lambda handlers behind real HTTP, with moto standing in for
 DynamoDB, SNS, Secrets Manager and IoT. No AWS account, no deploy, no Docker.
 
 ```bash
-./.venv/bin/python tools/local_api.py                       # plain responses
-./.venv/bin/python tools/local_api.py --encrypt             # JWE enforced
+./.venv/bin/python tools/local_api.py
 ./.venv/bin/python tools/local_api.py --verify              # IoT + subscription checks
 ./.venv/bin/python tools/local_api.py --rate-limit          # token bucket on
-./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit --port 8000
+./.venv/bin/python tools/local_api.py --verify --rate-limit --port 8000
 ```
 
 The server binds `127.0.0.1` only and seeds itself on start: the full button
-dictionary, the pagination and encryption secrets, and two registered
-controllers — `demo-controller` (has an encryption key) and `other-controller`
-(no key) — each with a thing, an active certificate, a policy and an ACTIVE
+dictionary, the pagination secret, and two registered
+controllers — `demo-controller` and `other-controller` — each with a thing, an active certificate, a policy and an ACTIVE
 subscription. `--verify` turns on the registry/subscription checks; the
 certificate-to-controller check always runs.
 
@@ -35,9 +33,6 @@ controller route with no `X-Local-Certificate` is unsigned, so the harness
 answers as API Gateway would: `403 Missing Authentication Token`.
 
 ## Walkthrough
-
-Start the harness without `--encrypt` so the learn response can be read
-directly.
 
 ```bash
 B=http://127.0.0.1:8000
@@ -70,38 +65,10 @@ curl -s "$B/api/v1/ir/manufacturers"
 curl -s "$B/api/v1/ir/codes?manufacturer=Samsung&device_type=TV&model_number=UA43AU7700"
 ```
 
-## Reading encrypted responses
-
-With `--encrypt`, every **controller** response is a JWE envelope (app-user
-responses stay plain JSON — keys are per controller):
-
-```json
-{"version":"1","format":"JWE_COMPACT","payload":"<5-segment token>"}
-```
-
-Pipe any response through the helper instead of writing the decrypt snippet
-each time:
-
-```bash
-curl -s -X POST "$B/api/v1/ir/codes/download" "${C[@]}" -d '{"manufacturer":"Samsung",
-  "device_type":"TV","model_number":"UA43AU7700"}' | ./.venv/bin/python tools/decrypt.py
-```
-
-The seeded key for `demo-controller` is 32 bytes of `k`. If you need to do it
-by hand:
-
-```python
-import base64, json
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-p, _, iv, ct, tag = env["payload"].split(".")
-D = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
-json.loads(AESGCM(b"k"*32).decrypt(D(iv), D(ct) + D(tag), p.encode()))
-```
-
 ## What this proves and what it does not
 
 **Proves:** request parsing, validation, authorization (including the reviewer
-group), idempotency, the learn → review → download flow, catalog consistency, encryption round-trip, rate limiting, and the
+group), idempotency, the learn → review → download flow, catalog consistency, rate limiting, and the
 error envelopes — with DynamoDB enforcing real transaction and condition
 semantics.
 
@@ -116,7 +83,7 @@ use an array: `H=(-H "A: b" -H "C: d"); curl "${H[@]}" ...`.
 
 **`Idempotency-Key` must be 8-128 characters** of `A-Z a-z 0-9 . _ : -`.
 
-**Always restart after `--encrypt` changes:** handler modules read configuration
+**Always restart after changing flags:** handler modules read configuration
 at import time, so the flags only take effect on a fresh process.
 
 ## Known local-only differences

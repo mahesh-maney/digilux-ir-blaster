@@ -111,28 +111,14 @@ A value wider than `bit_length` is refused. Leading zero digits don't matter: `"
 ```
 
 `button_id` (one button) and `after_operation_id` (only codes after that one, to
-resume) are optional. The response `data` holds `codes` (each with `button_id`,
+resume) are optional. The response `data` holds `codes` (each with `button_name`,
 `operation_id`, `button_code` and `code_hash`) in `operation_id` order, plus
 `total_codes` and `returned_codes`. Only **approved** codes are returned. A model
 with no approved codes returns 404 `IR_RESOURCE_NOT_FOUND`; the controller can
 then learn it.
 
-### Response encryption
-
-Encryption is **off in dev today**: responses are plain JSON. When it is
-switched on, every response becomes a JWE envelope:
-
-```json
-{"version": "1", "format": "JWE_COMPACT", "payload": "<protected>..<iv>.<ciphertext>.<tag>"}
-```
-
-Decrypt it with A256GCM using your controller's key (`CTRL-<thing>`). The
-protected header segment, as ASCII text, is the additional authenticated data.
-
-**Check the body, not only the HTTP status.** If IR can't encrypt a response
-(for example, no key exists for your controller), it returns a body with
-`"success": false` and code `SERVICE_UNAVAILABLE`, and keeps the original HTTP
-status.
+Responses are plain JSON over HTTPS. There is no application-level
+encryption to undo.
 
 ## Python example
 
@@ -181,7 +167,7 @@ r = call("/api/v1/ir/codes/learn", {
     "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                     "frequency_hz": 38000, "bit_length": 32, "data": "E0E040BF"}},
     idempotency_key=key)
-print(r.status_code, r.text[:200])   # JWE envelope when encryption is on
+print(r.status_code, r.text[:200])
 ```
 
 ## Quick test from a shell

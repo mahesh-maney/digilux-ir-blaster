@@ -69,7 +69,7 @@ def for_device_type(device_type: str) -> list[dict]:
                 continue
             if canonical in applies or "COMMON" in applies:
                 buttons.append({
-                    "button_id": item["button_id"],
+                    "button_name": item["button_id"],
                     "operation_id": int(item["operation_id"]),
                     "display_name": item.get("display_name", item["button_id"]),
                 })
@@ -116,7 +116,7 @@ def resolve(button_id: str, device_type: str) -> dict:
         raise errors.AppError(
             "INVALID_BUTTON_ID",
             f"{button_id} is not applicable to device type {device_type}",
-            details={"button_id": button_id,
+            details={"button_name": button_id,
                      "category": item.get("category"), "device_type": device_type},
         )
     return {"button_id": item["button_id"],

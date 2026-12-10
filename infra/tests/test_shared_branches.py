@@ -1,5 +1,5 @@
 """Branch coverage for shared utilities: applog, response sizing, validators,
-ir_code validation, crypto admission, and middleware helpers.
+ir_code validation, error codes, and middleware helpers.
 
 Run: ./.venv/bin/python tests/test_shared_branches.py
 """
@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(ROOT, "lambda"))
 os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
     CODES_TABLE="a", CONFLICTS_TABLE="b", BUTTONS_TABLE="c", LOG_LEVEL="DEBUG",
-    RESPONSE_ENCRYPTION="off", ENCRYPTION_KEY_SECRET="enc", AUDIT_TABLE="audit",
+    AUDIT_TABLE="audit",
 )
 
 import contextlib  # noqa: E402
@@ -46,7 +46,6 @@ def capture(fn):
 
 
 import ir_shared.applog as applog  # noqa: E402
-import ir_shared.crypto as crypto  # noqa: E402
 import ir_shared.errors as errors  # noqa: E402
 import ir_shared.ir_code as ir_code  # noqa: E402
 import ir_shared.metrics as metrics  # noqa: E402
@@ -92,8 +91,6 @@ check("Decimal fractions serialise as floats", '"frac": 5.5' in body, body)
 check("non-Decimal payloads are unchanged",
       json.loads(response.ok({"s": "x"}, "C", "m")["body"])["data"] == {"s": "x"})
 plain = response.measure_bytes([{"a": 1}])
-enc = response.measure_encrypted_bytes([{"a": 1}])
-check("encrypted size exceeds plain size", enc > plain, (plain, enc))
 check("measure is deterministic", response.measure_bytes([{"a": 1}]) == plain)
 
 # ══ validators ════════════════════════════════════════════════════════════
@@ -197,35 +194,9 @@ check("non-list RAW data rejected",
       code_of(lambda: ir_code.validate({"format": "RAW", "data": "aa"}))
       == "INVALID_BUTTON_CODE")
 
-# ══ crypto admission ══════════════════════════════════════════════════════
+# ══ error codes ═══════════════════════════════════════════════════════════
 check("unknown error code is rejected",
       code_of(lambda: errors.AppError("NOPE")) == "ValueError")
-check("require_available passes when off",
-      crypto.require_available() is None)
-crypto.config.RESPONSE_ENCRYPTION = "enforce"
-_saved = crypto.AESGCM
-crypto.AESGCM = None
-check("missing cryptography fails when enforcing",
-      code_of(crypto.require_available) == "CONFIGURATION_ERROR")
-crypto.AESGCM = _saved
-crypto.config.RESPONSE_ENCRYPTION = "off"
-check("assert_provisioned with no secret raises",
-      code_of(lambda: crypto.assert_provisioned("ctrl-1")) in
-      ("CONFIGURATION_ERROR", "SERVICE_UNAVAILABLE"))
-
-# maybe_encrypt modes
-env = response.ok({"a": 1}, "C", "m")
-crypto.config.RESPONSE_ENCRYPTION = "off"
-check("off mode returns the plain envelope",
-      crypto.maybe_encrypt(env, controller_id="c", request_id="r") == env)
-crypto.config.RESPONSE_ENCRYPTION = "observe"
-check("observe without a recipient returns the plain envelope",
-      crypto.maybe_encrypt(env, controller_id=None, request_id="r") == env)
-crypto.config.RESPONSE_ENCRYPTION = "enforce"
-marked = crypto.maybe_encrypt(env, controller_id=None, request_id="r")
-check("enforce without a recipient marks the response",
-      marked["headers"].get("X-Encryption") == "unavailable", marked["headers"])
-crypto.config.RESPONSE_ENCRYPTION = "off"
 
 # ══ middleware helpers ════════════════════════════════════════════════════
 check("no headers yields an empty list", middleware._header_names(None) == [])

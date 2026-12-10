@@ -19,84 +19,6 @@ import uuid
 def uid():
     return str(uuid.uuid4())
 
-PASS = """
-// Automatic decryption for --encrypt mode.
-//
-// CryptoJS (bundled with Postman) has NO GCM support, so AES-GCM must go
-// through WebCrypto, which Postman's sandbox provides as `crypto.subtle`.
-// WebCrypto is async, so this runs as a promise and the assertions are queued
-// after it settles.
-//
-// JWE compact: protected . encrypted_key(empty) . iv . ciphertext . tag
-// Additional authenticated data is the protected-header segment AS TEXT.
-const keyB64 = pm.variables.get('encryptionKeyB64');
-
-function b64urlToBytes(s) {
-    let t = s.replace(/-/g, '+').replace(/_/g, '/');
-    while (t.length % 4) { t += '='; }
-    const bin = atob(t);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
-    return out;
-}
-
-function concat(a, b) {
-    const out = new Uint8Array(a.length + b.length);
-    out.set(a, 0); out.set(b, a.length);
-    return out;
-}
-
-// Assertions are written as t(name, fn) and queued; they are registered with
-// pm.test only after decryption settles. pm.test itself is never replaced
-// (newman's runner depends on its internals).
-const queue = [];
-const t = (name, fn) => queue.push([name, fn]);
-
-let body = null;
-try { body = pm.response.json(); } catch (e) { body = null; }
-
-let pending;
-if (body && body.payload && typeof crypto === 'undefined') {
-    // newman's sandbox has no WebCrypto. Use the Postman app for encrypted
-    // runs, or run the harness without --encrypt under newman.
-    pending = Promise.reject(new Error(
-        'WebCrypto is unavailable in this runner; cannot decrypt the JWE reply'));
-} else if (body && body.payload) {
-    const segs = body.payload.split('.');
-    if (segs.length !== 5 || segs[1] !== '') {
-        pending = Promise.resolve();
-    } else {
-        const iv = b64urlToBytes(segs[2]);
-        const ct = b64urlToBytes(segs[3]);
-        const tag = b64urlToBytes(segs[4]);
-        pending = crypto.subtle
-            .importKey('raw', b64urlToBytes(keyB64), { name: 'AES-GCM' }, false, ['decrypt'])
-            .then(key => crypto.subtle.decrypt(
-                { name: 'AES-GCM', iv: iv,
-                  additionalData: new TextEncoder().encode(segs[0]),
-                  tagLength: 128 },
-                key, concat(ct, tag)))
-            .then(buf => {
-                const text = new TextDecoder().decode(buf);
-                const plain = JSON.parse(text);
-                pm.response.json = () => plain;
-                pm.collectionVariables.set('lastDecrypted', text);
-                console.log('decrypted ->', plain.code);
-            });
-    }
-} else {
-    pending = Promise.resolve();
-}
-
-pending
-    .catch(err => {
-        queue.push(['response decrypts', () => { throw new Error('decrypt failed: ' + err.message); }]);
-    })
-    .then(() => {
-        queue.forEach(([name, fn]) => pm.test(name, fn));
-    });
-"""
-
 PRE_LEARN = """
 // Mint a unique Idempotency-Key for THIS request. Stored under a per-request
 // variable so the replay test can deliberately reuse it.
@@ -145,7 +67,7 @@ IDEM = [("Idempotency-Key", "{{idemKey}}")]
 
 
 def req(name, method, path, query=None, body=None, raw_body=None, auth=None,
-        extra_headers=None, pre=None, tests="", description="", decrypt=True,
+        extra_headers=None, pre=None, tests="", description="",
         pm_auth=None):
     qs = ""
     if query:
@@ -185,11 +107,9 @@ def req(name, method, path, query=None, body=None, raw_body=None, auth=None,
         item["event"].append({"listen": "prerequest",
                               "script": {"type": "text/javascript",
                                          "exec": pre.strip().splitlines()}})
-    # With decryption, assertions go through the queue helper t(...).
-    script = (PASS + "\n" + tests.replace("pm.test(", "t(")) if decrypt else tests
     item["event"].append({"listen": "test",
                           "script": {"type": "text/javascript",
-                                     "exec": script.strip().splitlines()}})
+                                     "exec": tests.strip().splitlines()}})
     return item
 
 
@@ -212,41 +132,36 @@ LEARN = dict(MODEL, button_id="POWER_TOGGLE",
 CONFLICT = dict(LEARN, button_code=dict(LEARN["button_code"], data="AABBCCDD"))
 
 OK = """\
-// NOTE: read pm.response.json() INSIDE each assertion. Decryption is async,
-// so a body captured outside would still be the encrypted envelope.
 pm.test('status is 200', () => pm.response.to.have.status(200));
 pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));
 """
 
 
-def catalog_folder(auth, decrypt):
+def catalog_folder(auth):
     return {"name": "App: catalog (REST, signed-in user)", "item": [
-        req("List manufacturers", "GET", "/api/v1/ir/manufacturers", auth=auth,
-            decrypt=decrypt, tests=OK + """\
+        req("List manufacturers", "GET", "/api/v1/ir/manufacturers", auth=auth, tests=OK + """\
 pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));
-pm.test('user responses are TLS-only (not JWE)', () =>
+pm.test('plain JSON envelope', () =>
     pm.expect(pm.response.json().format).to.be.undefined);
 """, description="Any signed-in user may read; only approved codes are listed. "
                         "No Cognito group is needed to read (reviewing needs admin)."),
         req("List manufacturers for a device type", "GET", "/api/v1/ir/manufacturers",
-            auth=auth, decrypt=decrypt, query={"device_type": "{{deviceType}}"},
+            auth=auth, query={"device_type": "{{deviceType}}"},
             tests=OK + """\
 pm.test('filtered by device type', () =>
     pm.expect(pm.response.json().data.device_type).to.eql(pm.variables.get('deviceType').toUpperCase()));
 pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));
 """, description="For an app that asks for the device type first: only manufacturers "
                  "with codes for that device type."),
-        req("List device types", "GET", "/api/v1/ir/device-types", auth=auth,
-            decrypt=decrypt, query={"manufacturer": "{{manufacturer}}"}, tests=OK + """\
+        req("List device types", "GET", "/api/v1/ir/device-types", auth=auth, query={"manufacturer": "{{manufacturer}}"}, tests=OK + """\
 pm.test('has device types', () => pm.expect(pm.response.json().data.device_types).to.be.an('array'));
 """),
-        req("List models", "GET", "/api/v1/ir/models", auth=auth, decrypt=decrypt,
+        req("List models", "GET", "/api/v1/ir/models", auth=auth,
             query={"manufacturer": "{{manufacturer}}", "device_type": "{{deviceType}}"},
             tests=OK + """\
 pm.test('has models', () => pm.expect(pm.response.json().data.models).to.be.an('array'));
 """),
-        req("List buttons (dictionary)", "GET", "/api/v1/ir/buttons", auth=auth,
-            decrypt=decrypt, query={"device_type": "{{deviceType}}", "limit": "10"},
+        req("List buttons (dictionary)", "GET", "/api/v1/ir/buttons", auth=auth, query={"device_type": "{{deviceType}}", "limit": "10"},
             tests=OK + """\
 pm.test('has buttons', () => pm.expect(pm.response.json().data.buttons).to.be.an('array'));
 pm.test('versioned dictionary', () => pm.expect(pm.response.json().data.dictionary_version).to.be.a('number'));
@@ -255,13 +170,13 @@ pm.test('captures a next token for paging', () => {
     if (t) { pm.collectionVariables.set('nextToken', t); }
 });
 """),
-        req("Next page (token)", "GET", "/api/v1/ir/buttons", auth=auth, decrypt=decrypt,
+        req("Next page (token)", "GET", "/api/v1/ir/buttons", auth=auth,
             query={"device_type": "{{deviceType}}", "limit": "10",
                    "next_token": "{{nextToken}}"},
             tests=OK + """\
 pm.test('paged response', () => pm.expect(pm.response.json().data.buttons).to.be.an('array'));
 """, description="Uses the next_token captured by the previous request."),
-        req("Get codes for a model", "GET", "/api/v1/ir/codes", auth=auth, decrypt=decrypt,
+        req("Get codes for a model", "GET", "/api/v1/ir/codes", auth=auth,
             query={"manufacturer": "{{manufacturer}}", "device_type": "{{deviceType}}",
                    "model_number": "{{modelNumber}}"},
             tests="""\
@@ -271,19 +186,19 @@ pm.test('200, or 404 when nothing has been learned yet', () =>
     ]}
 
 
-def rest_errors_folder(auth, decrypt):
+def rest_errors_folder(auth):
     return [
         req("Missing required field  [expect 400]", "GET", "/api/v1/ir/models",
-            auth=auth, decrypt=decrypt, query={"manufacturer": "{{manufacturer}}"},
+            auth=auth, query={"manufacturer": "{{manufacturer}}"},
             tests="pm.test('missing device_type refused', () => pm.response.to.have.status(400));"),
         req("Unsupported device type  [expect 400]", "GET", "/api/v1/ir/buttons",
-            auth=auth, decrypt=decrypt, query={"device_type": "TOASTER"},
+            auth=auth, query={"device_type": "TOASTER"},
             tests="pm.test('unsupported category refused', () => pm.response.to.have.status(400));"),
         req("Bad pagination token  [expect 400]", "GET", "/api/v1/ir/manufacturers",
-            auth=auth, decrypt=decrypt, query={"next_token": "v1.k1.garbage.sig"},
+            auth=auth, query={"next_token": "v1.k1.garbage.sig"},
             tests="pm.test('token rejected', () => pm.response.to.have.status(400));"),
         req("Limit above maximum  [expect 400]", "GET", "/api/v1/ir/buttons",
-            auth=auth, decrypt=decrypt, query={"device_type": "{{deviceType}}", "limit": "999"},
+            auth=auth, query={"device_type": "{{deviceType}}", "limit": "999"},
             tests="pm.test('limit bounds enforced', () => pm.response.to.have.status(400));"),
     ]
 
@@ -347,7 +262,7 @@ pm.test('status is 200', () => pm.response.to.have.status(200));
 pm.test('codes returned', () => pm.expect(pm.response.json().data.codes).to.be.an('array'));
 pm.test('counts reported', () => pm.expect(pm.response.json().data.total_codes).to.be.a('number'));
 """, description="POST /api/v1/ir/codes/download, signed by the controller. "
-                 "Encrypted to the controller's key when encryption is on.", **kw),
+                 "Plain JSON over HTTPS.", **kw),
         download_req("Download after a cursor", dict(MODEL, after_operation_id=0), tests="""\
 pm.test('cursor accepted', () => pm.response.to.have.status(200));
 """, description="after_operation_id returns only codes after it (resume a download).", **kw),
@@ -361,7 +276,7 @@ pm.test('cursor accepted', () => pm.response.to.have.status(200));
 # ── reviewer folder (shared by local and dev) ─────────────────────────────────
 def sub_req(name, method, suffix, auth, body=None, tests="", description=""):
     return req(name, method, "/api/v1/ir/submissions" + suffix, body=body, auth=auth,
-               tests=tests, description=description, decrypt=False)
+               tests=tests, description=description)
 
 
 def review_folder(auth):
@@ -441,7 +356,7 @@ pm.test('REVIEWER_NOT_AUTHORIZED', () =>
 # ── local collection ──────────────────────────────────────────────────────────
 LOCAL_REVIEWER = hdr(("X-Local-Sub", "{{reviewerUser}}"), ("X-Local-Groups", "admin"))
 _local_learn, _local_download = controller_folders(LOCAL_CONTROLLER)
-_local_catalog = catalog_folder(LOCAL_USER, True)
+_local_catalog = catalog_folder(LOCAL_USER)
 _local_catalog["name"] = "4. App: catalog (REST, signed-in user)"
 local_items = [
     _local_learn,
@@ -466,7 +381,7 @@ pm.test('refused', () => pm.response.to.have.status(401));
         download_req("App user tries bulk download  [expect 403]", MODEL, auth=LOCAL_USER,
                      tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"),
     ]},
-    {"name": "6. Errors and limits", "item": rest_errors_folder(LOCAL_USER, True)},
+    {"name": "6. Errors and limits", "item": rest_errors_folder(LOCAL_USER)},
 ]
 
 local_collection = {
@@ -474,15 +389,13 @@ local_collection = {
         "name": "Digilux IR (local harness)",
         "description": (
             "Exercises the IR service against `tools/local_api.py`.\n\n"
-            "```\n./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit\n```\n\n"
+            "```\n./.venv/bin/python tools/local_api.py --verify --rate-limit\n```\n\n"
             "**Three callers, as in production:**\n"
             "- *Controller* (folders 1, 3): `POST /codes/learn` (202, waits for review) "
             "and `/codes/download` (approved codes only). "
             "`X-Local-Certificate` names the controller whose certificate signed; the "
             "harness passes the identity API Gateway would, and the real Lambda proves "
-            "the certificate maps to that controller. Replies are JWE-encrypted with "
-            "`--encrypt`; the collection decrypts them in the Postman app (newman has "
-            "no WebCrypto, so run newman without `--encrypt`).\n"
+            "the certificate maps to that controller.\n"
             "- *Reviewer* (folder 2): approves or rejects learned codes. "
             "`X-Local-Groups: admin` stands for the token's group claim.\n"
             "- *App user* (folder 4): GETs with a signed-in user.\n\n"
@@ -503,8 +416,6 @@ local_defaults = {
         {"key": "manufacturer", "value": "Samsung", "type": "default", "enabled": True},
         {"key": "deviceType", "value": "TV", "type": "default", "enabled": True},
         {"key": "modelNumber", "value": "UA43AU7700", "type": "default", "enabled": True},
-        {"key": "encryptionKeyB64", "value": "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-         "type": "secret", "enabled": True},
     ],
     "_postman_variable_scope": "environment",
 }
@@ -616,7 +527,6 @@ DEV_DEFAULTS = [
     ("secretAccessKey", "", "secret"),
     ("sessionToken", "", "secret"),
     ("credentialsExpire", "", "default"),
-    ("encryptionKeyB64", "", "secret"),
     # A clearly-test model, so dev runs never touch real catalog entries.
     ("manufacturer", "DigiluxTest", "default"),
     ("deviceType", "TV", "default"),
@@ -625,7 +535,7 @@ DEV_DEFAULTS = [
 
 DEV_REVIEWER = hdr(("Authorization", "{{reviewerIdToken}}"))
 learn_folder, download_folder = controller_folders([], pm_auth=AWS_SIGV4)
-app_folder = catalog_folder(DEV_USER, False)
+app_folder = catalog_folder(DEV_USER)
 app_folder["name"] = "4. App: catalog (Cognito, signed-in user)"
 
 dev_items = [
@@ -637,17 +547,15 @@ dev_items = [
         sub_req("App user (not a reviewer) lists submissions  [expect 403]", "GET", "",
                 DEV_USER, tests=NOT_REVIEWER,
                 description="The `username` login must NOT be in the admin group."),
-        req("No token  [expect 401]", "GET", "/api/v1/ir/manufacturers", decrypt=False,
+        req("No token  [expect 401]", "GET", "/api/v1/ir/manufacturers",
             tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(401));"),
         learn_req("App token on the learn route  [expect 403]", body=LEARN, auth=DEV_USER,
-                  decrypt=False,
                   tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));",
                   description="Learn needs an AWS signature; a Cognito token is refused "
                               "by API Gateway before any code runs."),
         download_req("App token on bulk download  [expect 403]", MODEL, auth=DEV_USER,
-                     decrypt=False,
                      tests="pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"),
-        *rest_errors_folder(DEV_USER, False),
+        *rest_errors_folder(DEV_USER),
     ]},
 ]
 dev_collection = {
@@ -664,13 +572,11 @@ dev_collection = {
             "- **Controller requests** (folders 1, 3): signed with AWS credentials "
             "issued for the controller certificate. Easiest: run "
             "`tools/dev_test_controller.py postman-env` and import the environment it "
-            "writes (it also fills the app login and the decryption key). Or add the "
+            "writes (it also fills the app login). Or add the "
             "controller certificate in Postman Settings -> Certificates for host "
             "`c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the "
             "collection fetches credentials itself.\n\n"
-            "Response encryption is off in dev, so responses are plain JSON. If it is "
-            "switched on, controller responses are encrypted to the controller's key "
-            "and, with `encryptionKeyB64` set, decrypted before the tests run.\n\n"
+            "Responses are plain JSON over HTTPS.\n\n"
             "Run order: folders 1 -> 5. A learned code reaches download only after "
             "folder 2 approves it."
         ),

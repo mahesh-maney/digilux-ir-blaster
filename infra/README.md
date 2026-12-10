@@ -160,10 +160,9 @@ and emits metrics.
 - **Download size.** A model's response is capped at 5 MB; beyond it the API
   returns `PAYLOAD_TOO_LARGE` and asks for single buttons. `after_operation_id`
   resumes a partial download.
-- **Response encryption (JWE).** Built (`crypto.py`, A256GCM, one key per
-  controller in `digilux-ir-encryption`) and **off in dev**
-  (`responseEncryption: "off"`) until firmware can decrypt. Only controller
-  responses are ever encrypted.
+- **No response encryption.** Responses are plain JSON over HTTPS (TLS);
+  tables are encrypted at rest with the IR KMS key. Application-level JWE was
+  removed as not needed.
 - **Rollback.** Every Lambda publishes a version behind alias `live`; rolling
   back is repointing the alias.
 
@@ -182,7 +181,6 @@ to a different button**, because that ID is a firmware contract.
 | `reviewerGroup` | Cognito group allowed to review (`admin`) |
 | `submissionRetentionDays` | Days kept per final status; `null` = keep (`APPROVED: null`, `REJECTED: 90`, `SUPERSEDED: 90`) |
 | `auditRetentionDays` | Days audit rows are kept (90) |
-| `responseEncryption` | `off` / `observe` / `enforce`; non-`off` needs `encryptionKeySecret` |
 | `verifyController`, `subscriptionsTable`, `controllerThingTypes` | Controller registration checks |
 | `lambdaSettings.<fn>` | `memory`, `timeout`, `reservedConcurrency`, `rateLimitEnabled` per Lambda |
 | `readRateLimit`, `readBurstLimit`, `learnRateLimit`, `learnBurstLimit` | API Gateway throttling |
@@ -192,9 +190,8 @@ to a different button**, because that ID is a firmware contract.
 | `logRetentionDays`, `logLevel` | Lambda logs |
 | `vpc` | Optional VPC attachment; off, because the subnets would need a route to Secrets Manager and IoT Core |
 
-**Secrets that must exist before deploy:** `digilux-ir-pagination`
-(`{"k1": "<base64url 32-byte key>"}`), and `digilux-ir-encryption` only when
-encryption is on.
+**Secret that must exist before deploy:** `digilux-ir-pagination`
+(`{"k1": "<base64url 32-byte key>"}`).
 
 ## Deliberate choices
 
@@ -210,12 +207,10 @@ encryption is on.
 
 - Live IoT things have no `thingTypeName`, so the thing-type check passes
   through when the type is unset. Tighten once provisioning sets a type.
-- Response encryption: agree the format with firmware, provision keys, then
-  enable.
 - See also `../IR_Blaster_Architecture.md` section 11.
 
 ## Tests
 
-`tests/run_all.py` runs all 16 suites (619 checks) against moto, plus the
+`tests/run_all.py` runs all 16 suites (594 checks) against moto, plus the
 synthesized stacks; details in `README_tests.md`. Local end-to-end runs:
 `tools/local_api.py` with the collections in `postman/`.

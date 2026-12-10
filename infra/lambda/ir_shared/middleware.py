@@ -10,7 +10,6 @@ Responsibilities, in order:
   4. per-identity rate limiting                         (COM-03)
   5. handler invocation under a central exception mapper (COM-04)
   6. audit + business/security metrics                   (COM-08, COM-12)
-  7. response encryption per configured mode             (COM-01)
 
 Handlers stay small: they receive a `Request` and return `(data, code,
 message)` or raise AppError. Everything else is uniform.
@@ -22,7 +21,6 @@ from . import (
     applog,
     audit,
     config,
-    crypto,
     errors,
     metrics,
     ratelimit,
@@ -118,9 +116,6 @@ class Request:
         """True only for a certificate-proven device identity."""
         return self.identity.get("kind") == "controller"
 
-    @property
-    def encryption_kid(self):
-        return self.header("X-Encryption-Key-Id")
 
 
 def _size_guard(event) -> None:
@@ -134,35 +129,9 @@ def _size_guard(event) -> None:
             raise errors.AppError("UNSUPPORTED_MEDIA_TYPE")
 
 
-def _render(request_id: str, result, *, controller_id, started):
-    """Encrypt in place and attach the latency header.
-
-    R3-04: never re-derives the status code. Whatever `result["statusCode"]`
-    already holds is what goes back on the wire — encryption is a body
-    transformation only.
-    """
-    status = result.get("statusCode", 500)
-    try:
-        envelope = crypto.maybe_encrypt(
-            result, controller_id=controller_id, request_id=request_id)
-    except errors.AppError as exc:
-        applog.error("response encryption failed", request_id=request_id,
-                     error_code=exc.code)
-        metrics.emit("EncryptionFailure", 1, Route="middleware")
-        if config.RESPONSE_ENCRYPTION == "enforce":
-            # #2: never fall back to plaintext. Replace the body entirely with a
-            # non-sensitive envelope rather than leaking the original payload.
-            # The status code is still preserved.
-            envelope = response.error(
-                503, "SERVICE_UNAVAILABLE",
-                "Response encryption is unavailable", request_id)
-        else:
-            envelope = dict(result)
-            envelope["headers"] = {**envelope.get("headers", {}),
-                                   "X-Encryption": "failed"}
-
-    # Defensive: a body transformation must never move the status code.
-    envelope["statusCode"] = status
+def _render(result, *, started):
+    """Attach the latency header. The status code is never changed."""
+    envelope = dict(result)
     envelope["headers"] = {
         **envelope.get("headers", {}),
         "X-Response-Time-Ms": str(int((time.time() - started) * 1000)),
@@ -217,9 +186,7 @@ def handle(handler_fn, permission: str, route_class: str, *,
             data, code, message, status = handler_fn(request)
 
             envelope = _render(
-                rid,
                 response.ok(data, code, message, status=status, request_id=rid),
-                controller_id=identity.get("controller_id"),
                 started=started,
             )
             applog.info("request completed", request_id=rid, route=route_class,
@@ -265,6 +232,4 @@ def _fail(event, rid, identity, route_class, exc: errors.AppError, started):
         envelope["headers"] = {**envelope.get("headers", {}),
                                "Retry-After": str(exc.retry_after)}
 
-    return _render(rid, envelope,
-                   controller_id=identity.get("controller_id") if identity else None,
-                   started=started)
+    return _render(envelope, started=started)

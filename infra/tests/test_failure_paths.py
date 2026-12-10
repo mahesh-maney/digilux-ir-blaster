@@ -15,8 +15,7 @@ os.environ.update(
     CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
     AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
     LOG_LEVEL="ERROR", ALERTS_TOPIC_ARN="arn:aws:sns:x:1:t", ALERT_CAP_PER_MINUTE="30",
-    RESPONSE_ENCRYPTION="off", RATE_LIMIT_ENABLED="true", PAGINATION_SECRET="pag",
-    ENCRYPTION_KEY_SECRET="enc",
+    RATE_LIMIT_ENABLED="true", PAGINATION_SECRET="pag",
 )
 
 import boto3  # noqa: E402
@@ -76,7 +75,6 @@ with mock_aws():
 
     import ir_shared.audit as audit
     import ir_shared.button_dictionary as bdict
-    import ir_shared.crypto as crypto
     import ir_shared.dictionary as dictionary
     import ir_shared.device_types as device_types
     import ir_shared.idempotency as idem
@@ -86,7 +84,7 @@ with mock_aws():
     import ir_shared.registry as registry
     import ir_shared.repository as repo
 
-    for mod in (audit, bdict, crypto, dictionary, idem, pagination, rl,
+    for mod in (audit, bdict, dictionary, idem, pagination, rl,
                 registry, repo):
         importlib.reload(mod)
 
@@ -112,45 +110,6 @@ with mock_aws():
         "SecretString": json.dumps({"k1": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="})}})()
     pagination._key_cache.clear()
     check("valid signing key loads", len(pagination._load_key("k1")) == 32)
-
-    # ══ crypto branches ═══════════════════════════════════════════════════
-    good = {"keys": {"CTRL-c1": {"key": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}}}
-    crypto._secrets = type("S", (), {"get_secret_value": lambda self, **k: {
-        "SecretString": json.dumps(good)}})()
-    crypto._cache.clear()
-    crypto.assert_provisioned("c1")
-    check("assert_provisioned caches the key", "CTRL-c1" in crypto._cache)
-
-    # cache eviction when the map grows past the bound
-    crypto._cache.clear()
-    for i in range(crypto.MAX_CACHE_ENTRIES + 5):
-        crypto._cache[f"k{i}"] = (0, b"x" * 32)
-    crypto._cache[crypto.kid_for("c1")] = (0, b"x" * 32)
-    crypto._secrets = type("S", (), {"get_secret_value": lambda self, **k: {
-        "SecretString": json.dumps(good)}})()
-    crypto._load_key("CTRL-c1")
-    check("cache is bounded", len(crypto._cache) <= crypto.MAX_CACHE_ENTRIES + 1,
-          len(crypto._cache))
-
-    # a secret entry with an incorrect length is rejected by _key_from
-    crypto._secrets = type("S", (), {"get_secret_value": lambda self, **k: {
-        "SecretString": json.dumps({"CTRL-c1": {"key": "YWJj"}})}})()
-    check("short sealed key rejected",
-          code_of(lambda: crypto._key_from({"CTRL-c1": {"key": "YWJj"}}, "CTRL-c1"))
-          == "CONFIGURATION_ERROR")
-
-    # maybe_encrypt with a non-JSON body returns unchanged
-    crypto.config.RESPONSE_ENCRYPTION = "enforce"
-    crypto._cache.clear()
-    crypto._secrets = type("S", (), {"get_secret_value": lambda self, **k: {
-        "SecretString": json.dumps(good)}})()
-    odd = {"body": "not json", "headers": {}, "statusCode": 200}
-    check("unparseable response body is left alone",
-          crypto.maybe_encrypt(odd, controller_id="c1", request_id="r")["body"] == "not json")
-    enc = crypto.maybe_encrypt({"body": '{"a":1}', "headers": {}, "statusCode": 200},
-                               controller_id="c1", request_id="r")
-    check("enforce encrypts the body", enc["headers"]["X-Encryption"] == "JWE")
-    crypto.config.RESPONSE_ENCRYPTION = "off"
 
     # ══ idempotency store failures ════════════════════════════════════════
     idem._ddb = type("X", (), {"Table": lambda self, n: Boom("InternalServerError")})()

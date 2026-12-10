@@ -37,9 +37,7 @@ flowchart LR
   - `digilux-ir-conflicts`: conflicts from the earlier direct-write learn; its stream drives the RED alert. Learn no longer creates conflicts, so this table only holds history.
   - `digilux-ir-audit`, `digilux-ir-idempotency`, `digilux-ir-ratelimit`.
 - **Alerts:** SNS topic `digilux-ir-alerts` emails the alert list. 22 CloudWatch alarms notify it: every master replacement, API 5xx, Lambda errors, throttles and latency, auth denials, rate limiting, and audit or limiter failures.
-- **Secrets:**
-  - `digilux-ir-pagination` signs `next_token`.
-  - `digilux-ir-encryption` holds the per-controller response keys.
+- **Secret:** `digilux-ir-pagination` signs `next_token`.
 - **Why DynamoDB:** the rest of the Digilux IoT suite is already AWS serverless on DynamoDB; every access pattern is a key lookup; and one transaction marks a submission approved and writes the master code together.
 
 ## 3. Who can call what
@@ -138,6 +136,7 @@ flowchart LR
 ## 7. Button dictionary
 - **102 buttons** across **7 device types:** `TV`, `AC`, `STB`, `FAN`, `AUDIO`, `PROJECTOR`, `MEDIA`. Common aliases are accepted (`Television` → `TV`).
 - `button_id` (e.g. `POWER_TOGGLE`) and `operation_id` (uint16) are permanent, one to one, and never reused.
+- Naming: requests send the button as `button_id` (learn body, `/codes` filter); every response returns it as `button_name`. The stored attribute is still `button_id`.
 - Operation ID ranges:
   - 1–39 common
   - 100s TV
@@ -179,7 +178,7 @@ flowchart LR
 - 202 (every accepted learn; `review_status` is `APPROVED` if this exact code is already approved):
   ```json
   {"success":true,"code":"IR_CODE_SUBMITTED","message":"IR code received and awaiting review",
-   "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_id":"POWER_TOGGLE","operation_id":3,
+   "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_name":"POWER_TOGGLE","operation_id":3,
            "action":"SUBMITTED","submission_id":"9c1f0e6a2b7d4c3e8f5a6b7c8d9e0f1a","review_status":"PENDING"}}
   ```
 
@@ -188,7 +187,7 @@ flowchart LR
   ```json
   {"status":"PENDING","count":1,"next_token":null,
    "submissions":[{"submission_id":"9c1f0e6a…","review_status":"PENDING","manufacturer":"Samsung","device_type":"TV",
-                   "model_number":"UA43AU7700","button_id":"POWER_TOGGLE","operation_id":3,
+                   "model_number":"UA43AU7700","button_name":"POWER_TOGGLE","operation_id":3,
                    "master_comparison":"DIFFERS_FROM_MASTER","submission_count":3,"controller_count":2,
                    "first_submitted_at":"…","last_submitted_at":"…","queued_at":"…","reviewed_by":null,"reviewed_at":null}]}
   ```
@@ -217,9 +216,9 @@ flowchart LR
   {"success":true,"code":"IR_CODES_RETRIEVED",
    "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","code_set_version":1,
            "total_codes":2,"returned_codes":2,"after_operation_id":null,
-           "codes":[{"button_id":"POWER_TOGGLE","operation_id":3,"code_hash":"55f23a83…",
+           "codes":[{"button_name":"POWER_TOGGLE","operation_id":3,"code_hash":"55f23a83…",
                      "button_code":{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"e0e040bf","repeat_count":0}},
-                    {"button_id":"VOLUME_UP","operation_id":4,"code_hash":"cefc3062…",
+                    {"button_name":"VOLUME_UP","operation_id":4,"code_hash":"cefc3062…",
                      "button_code":{"format":"RAW","protocol":"RAW","frequency_khz":38,"timing_unit":"us","starts_with":"MARK","data":[9000,4500,561,1683,561],"repeat_count":0}}]}}
   ```
 - Codes come in `operation_id` order. If a response is cut short, resume with `after_operation_id`.
@@ -229,7 +228,7 @@ flowchart LR
 - `/manufacturers?device_type=TV` → `{"manufacturers":["SAMSUNG"],"device_type":"TV","next_token":null}`
 - `/device-types?manufacturer=Samsung` → `{"manufacturer":"Samsung","device_types":["TV"],"next_token":null}`
 - `/models?manufacturer=Samsung&device_type=TV` → `{"manufacturer":"Samsung","device_type":"TV","models":["UA43AU7700"],"next_token":null}`
-- `/buttons?device_type=TV&limit=2` → `{"dictionary_version":1,"device_type":"TV","buttons":[{"button_id":"POWER_ON","operation_id":1,"display_name":"Power On"},{"button_id":"POWER_OFF","operation_id":2,"display_name":"Power Off"}],"next_token":"v1.k1.…"}`
+- `/buttons?device_type=TV&limit=2` → `{"dictionary_version":1,"device_type":"TV","buttons":[{"button_name":"POWER_ON","operation_id":1,"display_name":"Power On"},{"button_name":"POWER_OFF","operation_id":2,"display_name":"Power Off"}],"next_token":"v1.k1.…"}`
 - **Paging:** pass `next_token` back unchanged with the same query to get the next page; `null` means the last page.
 
 ### Status codes
@@ -255,7 +254,7 @@ flowchart LR
 ## 9. Encryption
 - **In transit:** always HTTPS (TLS 1.2+).
 - **At rest:** every table uses a customer-managed KMS key.
-- **Response encryption:** JWE compact, A256GCM, one key per controller (`CTRL-<thing>`). It's built but **off in dev** (`responseEncryption: "off"`) until firmware agrees the format. When it's on, every controller response becomes `{"version":"1","format":"JWE_COMPACT","payload":"…"}`.
+- **No response encryption:** responses are plain JSON. Application-level JWE was removed (10 Dec 2026) as not needed; TLS protects them in transit.
 
 ## 10. Seeding from public IR databases
 - `scripts/07_convert_to_api_format.py` converts IRDB and Flipper-IRDB into learn-ready RAW records: **23,672 codes for 1,918 models**.
@@ -266,7 +265,6 @@ flowchart LR
 ## 11. Open items
 - **Duplicate submissions on DECODED codes:** `repeat_count` and `frequency_hz` are in `code_hash`, so a longer press of the same button becomes a separate submission that differs from the master. Proposed fix: compare only `protocol`, `bit_length` and `data`.
 - **Code format with firmware:** whether RAW should be required, and a fixed protocol list. Needs the SA's decision.
-- **Response encryption:** agree it with firmware, then switch it on.
 - **AC state model:** state-based button IDs or protocol state generation.
 - **Review:** built (section 5). Still open: whether reviewers get notified of new submissions, and a review screen in the app. The conflicts table and its RED alert no longer receive new rows and can be removed later.
 - **Catalog names:** lists return normalised UPPERCASE (`SAMSUNG`), not display names.

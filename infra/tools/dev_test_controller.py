@@ -17,8 +17,6 @@ that, and nothing else:
                    rolealias/digilux-ir-controller. No MQTT, no other alias.
   subscription     digilux_controller_subscriptions row, status ACTIVE,
                    tier "test", expires in one year (IR checks entitlement)
-  encryption key   CTRL-ir-test-controller added to digilux-ir-encryption
-                   (responses are encrypted in dev); existing keys untouched
 
 `postman-env` trades the certificate for 1-hour AWS credentials at the IoT
 credentials provider (exactly what firmware does) and writes a ready-to-import
@@ -30,12 +28,10 @@ learned stay in the repository.
 Account and names come from config/dev.json. Every write needs --yes.
 """
 import argparse
-import base64
 import datetime as dt
 import getpass
 import json
 import os
-import secrets
 import ssl
 import sys
 import urllib.request
@@ -52,20 +48,16 @@ THING_TYPE = CONFIG.get("controllerThingTypes", ["digilux-network-controller"])[
 POLICY = "digilux-ir-test-controller"
 ROLE_ALIAS = CONFIG["controllerRoleAlias"]
 SUBS_TABLE = CONFIG["subscriptionsTable"]
-SECRET = CONFIG["encryptionKeySecret"]
-KID = f"CTRL-{THING}"
 
 LOCAL = os.path.join(ROOT, ".local", "test-controller")
 CERT_FILE = os.path.join(LOCAL, "device.crt")
 KEY_FILE = os.path.join(LOCAL, "device.key")
 STATE_FILE = os.path.join(LOCAL, "state.json")
-ENC_KEY_FILE = os.path.join(LOCAL, "encryption-key.b64")
 POSTMAN_OUT = os.path.join(ROOT, ".local", "postman")
 DEV_COLLECTION = os.path.join(ROOT, "postman", "digilux-ir-dev.postman_collection.json")
 
 iot = boto3.client("iot", region_name=REGION)
 ddb = boto3.resource("dynamodb", region_name=REGION)
-sm = boto3.client("secretsmanager", region_name=REGION)
 
 
 def _check_account():
@@ -83,10 +75,6 @@ def _private_write(path, text):
 
 def _state():
     return json.load(open(STATE_FILE)) if os.path.exists(STATE_FILE) else {}
-
-
-def _secret_payload():
-    return json.loads(sm.get_secret_value(SecretId=SECRET)["SecretString"])
 
 
 # ── status (read-only) ───────────────────────────────────────────────────────
@@ -112,8 +100,6 @@ def status(_args):
         print(f"policy         {POLICY}: not created")
     item = ddb.Table(SUBS_TABLE).get_item(Key={"controllerId": THING}).get("Item")
     print(f"subscription   {item['status'] + ' until ' + item['subscriptionExpiresAt'] if item else 'none'}")
-    keys = _secret_payload().get("keys", {})
-    print(f"encryption key {KID}: {'present' if KID in keys else 'absent'}")
     print(f"local files    {'present' if os.path.exists(KEY_FILE) else 'absent'} ({LOCAL})")
     if state:
         print(f"created        {state.get('created_at')}")
@@ -178,18 +164,6 @@ def create(args):
             raise
         print(f"subscription row for {THING}: already exists (left as is)")
 
-    # 5. encryption key (add ours; keep every other key)
-    payload = _secret_payload()
-    keys = payload.setdefault("keys", {})
-    if KID in keys and os.path.exists(ENC_KEY_FILE):
-        print(f"encryption key {KID}: already present")
-    else:
-        key_b64 = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
-        keys[KID] = {"key": key_b64}
-        sm.put_secret_value(SecretId=SECRET, SecretString=json.dumps(payload))
-        _private_write(ENC_KEY_FILE, key_b64)
-        print(f"encryption key {KID}: added (copy saved to {ENC_KEY_FILE})")
-
     state["created_at"] = state.get("created_at") or now.isoformat()
     _private_write(STATE_FILE, json.dumps(state, indent=2))
     print("\nDone. Next: tools/dev_test_controller.py postman-env")
@@ -212,7 +186,6 @@ def postman_env(args):
     if not os.path.exists(KEY_FILE):
         sys.exit("No test controller key on disk. Run: tools/dev_test_controller.py create --yes")
     endpoint, creds = _credentials()
-    enc_key = open(ENC_KEY_FILE).read().strip() if os.path.exists(ENC_KEY_FILE) else ""
 
     # The environment starts from the collection's own variables (its defaults).
     env = {"values": [{"key": v["key"], "value": v.get("value", ""), "enabled": True}
@@ -224,7 +197,7 @@ def postman_env(args):
         "credentialsEndpoint": endpoint, "controllerId": THING,
         "accessKeyId": creds["accessKeyId"], "secretAccessKey": creds["secretAccessKey"],
         "sessionToken": creds["sessionToken"], "credentialsExpire": creds["expiration"],
-        "encryptionKeyB64": enc_key, "username": username, "password": password,
+        "username": username, "password": password,
     }
     for entry in env["values"]:
         if entry["key"] in values:
@@ -274,12 +247,7 @@ def delete(args):
         print("subscription row: deleted")
     elif item:
         print("subscription row: left in place (not a test row)")
-    payload = _secret_payload()
-    if KID in payload.get("keys", {}):
-        del payload["keys"][KID]
-        sm.put_secret_value(SecretId=SECRET, SecretString=json.dumps(payload))
-        print(f"encryption key {KID}: removed")
-    for path in (CERT_FILE, KEY_FILE, ENC_KEY_FILE, STATE_FILE):
+    for path in (CERT_FILE, KEY_FILE, STATE_FILE):
         if os.path.exists(path):
             os.remove(path)
     print("local key files removed")

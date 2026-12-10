@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "lambda"))
 
 os.environ.update(
     CODES_TABLE="t-codes", CONFLICTS_TABLE="t-conf", BUTTONS_TABLE="t-btn",
-    AUDIT_TABLE="t-audit", RATE_LIMIT_TABLE="t-rate", RESPONSE_ENCRYPTION="off",
+    AUDIT_TABLE="t-audit", RATE_LIMIT_TABLE="t-rate",
     RATE_LIMIT_ENABLED="false", AUDIT_ENABLED="false", LOG_LEVEL="ERROR",
     IDEMPOTENCY_TABLE="t-idem", SUBSCRIPTIONS_TABLE="t-subs", VERIFY_CONTROLLER="false",
     PAGINATION_SECRET="t-pagination", PAGINATION_KEY_ID="k1",

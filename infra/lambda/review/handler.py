@@ -36,7 +36,7 @@ def _summary(item: dict, relation: str) -> dict:
         "manufacturer": item["manufacturer"],
         "device_type": item["device_type"],
         "model_number": item["model_number"],
-        "button_id": item["button_id"],
+        "button_name": item["button_id"],
         "operation_id": int(item["operation_id"]),
         "master_comparison": relation,
         "submission_count": int(item.get("submission_count", 0)),

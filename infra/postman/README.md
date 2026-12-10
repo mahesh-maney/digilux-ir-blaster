@@ -48,8 +48,8 @@ Then in Postman:
 2. Select the **Digilux IR dev (ready)** environment.
 3. Run the collection, or click any request.
 
-The environment holds the test controller's credentials (valid for 1 hour), its
-decryption key, and the app login. It does not hold a reviewer login: set
+The environment holds the test controller's credentials (valid for 1 hour) and
+the app login. It does not hold a reviewer login: set
 `reviewerUsername` / `reviewerPassword` (a user in `admin`) before running folder 2.
 After an hour, run `postman-env` again and re-import.
 
@@ -62,8 +62,7 @@ After an hour, run `postman-env` again and re-import.
 - **Controller requests:** in Postman **Settings → Certificates**, add the controller's
   `device.crt` / `device.key` for host
   `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com`. Then set `controllerId` to
-  its thing name and `encryptionKeyB64` to its key. The collection fetches credentials
-  itself.
+  its thing name. The collection fetches credentials itself.
 
 | Folder | Requests | Notes |
 |---|---:|---|
@@ -86,9 +85,7 @@ data.
   `digilux-honeywell-network-controller`, with an ACTIVE certificate and an ACTIVE
   subscription.
 - **IoT policy:** allows `iot:AssumeRoleWithCertificate` on `rolealias/digilux-ir-controller`.
-- **Encryption key:** response encryption is **off in dev** (`responseEncryption: "off"`),
-  so responses are plain JSON and no key is needed. When it is turned on, each
-  controller needs `CTRL-<thing>` in `digilux-ir-encryption`.
+- No encryption key: responses are plain JSON over HTTPS.
 
 Remove the test controller with `tools/dev_test_controller.py delete --yes`. Codes it
 learned stay in the repository.
@@ -97,8 +94,7 @@ learned stay in the repository.
 
 ```bash
 cd infra
-./.venv/bin/python tools/local_api.py --verify --rate-limit            # for newman
-./.venv/bin/python tools/local_api.py --encrypt --verify --rate-limit  # Postman app
+./.venv/bin/python tools/local_api.py --verify --rate-limit
 ```
 
 | Folder | Requests | Notes |
@@ -116,16 +112,9 @@ cd infra
 the identity API Gateway would pass after verifying it, and the real Lambda proves the
 certificate belongs to a controller.
 
-### Encryption and newman
-
-With `--encrypt`, controller responses are JWE. The collection decrypts them with
-WebCrypto, which the **Postman app** provides but **newman does not**. Under newman,
-run the harness without `--encrypt`. The encrypted path is covered by
-`tests/test_controller_auth.py`, which decrypts the response.
-
 ## Expected results
 
-- **Local under newman** (no `--encrypt`): 34 requests, 63 assertions, 0 failures.
+- **Local under newman:** 34 requests, 63 assertions, 0 failures.
 - **Dev:** not yet run with the review folder (the review routes are not deployed yet).
 
 ## Regenerating

@@ -38,7 +38,6 @@ def check(name, condition, extra=""):
 
 with open(os.path.join(ROOT, "config", "dev.json")) as fh:
     config = json.load(fh)
-config["packageEncryptionDependency"] = False  # no Docker bundling in tests
 
 app = cdk.App()
 env = cdk.Environment(account=config["account"], region=config["region"])
@@ -159,6 +158,12 @@ check("every IR Lambda gets the audit retention from config",
       all(f.get("Environment", {}).get("Variables", {}).get("AUDIT_RETENTION_DAYS")
           == str(config["auditRetentionDays"])
           for name, f in fns.items() if name.startswith("digilux-ir-")), sorted(fns))
+check("no IR Lambda carries response-encryption settings (JWE removed)",
+      not any(k.startswith(("RESPONSE_ENCRYPTION", "ENCRYPTION_KEY"))
+              for f in fns.values()
+              for k in f.get("Environment", {}).get("Variables", {})), sorted(fns))
+check("no role may read the old encryption-key secret",
+      "digilux-ir-encryption" not in json.dumps(lt))
 check("learn Lambda knows the submissions table",
       "SUBMISSIONS_TABLE" in fns["digilux-ir-learn"]["Environment"]["Variables"])
 log_groups = of_type(lt, "AWS::Logs::LogGroup")

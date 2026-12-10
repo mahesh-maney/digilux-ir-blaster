@@ -17,7 +17,7 @@ Flow (mirrors the required learning order):
   8 record            a submission for review, never the master table:
                       a reviewer approves it into the master (review/)
   9 audit and metrics crystallised by the middleware and this handler (LRN-14)
- 10 encrypt + status  middleware (JWE when enabled)
+ 10 status           middleware
 """
 from ir_shared import (
     applog, audit, config, errors, idempotency, ir_code, metrics, middleware,
@@ -58,13 +58,6 @@ def _dispatch(request):
     # receive a response is re-established.
     if config.VERIFY_CONTROLLER:
         registry.verify(request.controller_id)
-        # #1 (round 4): identity provisioning must include an encryption key.
-        # Accepting a learn from a controller we cannot encrypt a response for
-        # would record codes the device can never receive.
-        if config.encryption_enabled():
-            from ir_shared import crypto
-
-            crypto.assert_provisioned(request.controller_id)
 
     if claimed["state"] == "REPLAY":
         outcome = claimed["outcome"]
@@ -89,7 +82,7 @@ def _dispatch(request):
         "manufacturer": fields["manufacturer"],
         "device_type": fields["device_type"],
         "model_number": fields["model_number"],
-        "button_id": button_id,
+        "button_name": button_id,
         "operation_id": op_id,
     }
 

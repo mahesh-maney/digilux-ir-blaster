@@ -4,14 +4,13 @@
          The app (Cognito). Plain JSON over TLS.
 
     POST /api/v1/ir/codes/download
-         A controller (AWS signature, see ir_shared/controller_auth.py). The
-         response is encrypted to that controller's key when encryption is on.
-         Optional `after_operation_id` returns only codes after that cursor, so
+         A controller (AWS signature, see ir_shared/controller_auth.py). Plain
+         JSON over TLS. Optional `after_operation_id` returns only codes after that cursor, so
          a controller can resume a partial download.
 
 Both share one retrieval function and one 5 MB response cap.
 """
-from ir_shared import audit, config, errors, middleware, repository, response
+from ir_shared import audit, errors, middleware, repository, response
 from ir_shared.validators import validate_download
 
 # R3-21: a full model payload must fit an API Gateway response (10 MB max,
@@ -23,7 +22,7 @@ MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 def _shape(items):
     codes = [
         {
-            "button_id": item["button_id"],
+            "button_name": item["button_id"],
             "operation_id": int(item["operation_id"]),
             "button_code": item["button_code"],
             "code_hash": item.get("code_hash"),
@@ -32,13 +31,6 @@ def _shape(items):
     ]
     codes.sort(key=lambda c: c["operation_id"])
     return codes
-
-
-def _measure(codes, encrypted: bool) -> int:
-    """Size of a code list as it will be emitted (JWE overhead included)."""
-    if encrypted:
-        return response.measure_encrypted_bytes(codes)
-    return response.measure_bytes(codes)
 
 
 def _dispatch(request):
@@ -69,11 +61,8 @@ def _dispatch(request):
     codes = [c for c in all_codes if after is None or c["operation_id"] > after]
 
     # #3 (round 4): measure the response *as serialised*, using the same
-    # Decimal-safe encoder the response path uses, plus the exact JWE overhead
-    # when this response will be encrypted (controllers only; keys are per
-    # controller).
-    encrypted = request.is_controller and config.encryption_enabled()
-    size = _measure(codes, encrypted)
+    # Decimal-safe encoder the response path uses.
+    size = response.measure_bytes(codes)
     if size > MAX_RESPONSE_BYTES:
         from ir_shared import metrics
         metrics.emit("ResponseTooLarge", 1, Route="codes")
