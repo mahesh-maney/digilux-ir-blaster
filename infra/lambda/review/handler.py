@@ -4,6 +4,11 @@
     GET  /api/v1/ir/submissions/{submission_id}
     POST /api/v1/ir/submissions/{submission_id}/approve   {"note"?, "replace_master"?}
     POST /api/v1/ir/submissions/{submission_id}/reject    {"reason"}
+    POST /api/v1/ir/submissions/bulk
+         {"action": "approve"|"reject", "submission_ids": [...], "note"?, "reason"?}
+         Up to BULK_MAX ids; each is reviewed on its own (no all-or-nothing).
+         Bulk approve never replaces a master: a submission that differs from
+         its master comes back as MASTER_CODE_EXISTS for individual review.
 
 Cognito-authenticated. The middleware refuses any caller without the `review`
 permission — a user outside the reviewer group (REVIEWER_GROUP, default
@@ -19,11 +24,13 @@ from ir_shared import (
 )
 from ir_shared.validators import (
     validate_approve,
+    validate_bulk,
     validate_query_int,
     validate_reject,
     validate_submission_id,
 )
 
+BULK_MAX = 50
 PAGE_DEFAULT = 50
 PAGE_MAX = 100
 LIST_ROUTE = "submissions"
@@ -39,6 +46,8 @@ def _summary(item: dict, relation: str) -> dict:
         "button_name": item["button_id"],
         "operation_id": int(item["operation_id"]),
         "master_comparison": relation,
+        "submitted_by": item.get("first_submitted_by"),
+        "last_submitted_by": item.get("last_submitted_by"),
         "submission_count": int(item.get("submission_count", 0)),
         "controller_count": int(item.get("controller_count", 0)),
         "first_submitted_at": item.get("first_submitted_at"),
@@ -132,7 +141,10 @@ def _refused(request, sid, attempted, exc, extra=None):
 
 
 def _approve(request, sid):
-    fields = validate_approve(request.body)
+    return _approve_one(request, sid, validate_approve(request.body))
+
+
+def _approve_one(request, sid, fields):
     try:
         result = submissions.approve(sid, request.identity, fields["note"],
                                      fields["replace_master"])
@@ -168,7 +180,10 @@ def _approve(request, sid):
 
 
 def _reject(request, sid):
-    fields = validate_reject(request.body)
+    return _reject_one(request, sid, validate_reject(request.body))
+
+
+def _reject_one(request, sid, fields):
     try:
         item = submissions.reject(sid, request.identity, fields["reason"])
     except errors.AppError as exc:
@@ -188,9 +203,44 @@ def _reject(request, sid):
     return (data, "IR_SUBMISSION_REJECTED", "Submission rejected", 200)
 
 
+def _bulk(request):
+    fields = validate_bulk(request.body, BULK_MAX)
+    results = []
+    for sid in fields["submission_ids"]:
+        try:
+            if fields["action"] == "approve":
+                # Never a master replacement in bulk: that is a per-code decision.
+                data, code, _, _ = _approve_one(
+                    request, sid, {"note": fields["note"], "replace_master": False})
+            else:
+                data, code, _, _ = _reject_one(request, sid, {"reason": fields["reason"]})
+            results.append({"submission_id": sid, "ok": True, "code": code,
+                            "review_status": data.get("review_status"),
+                            "master_action": data.get("master_action")})
+        except errors.AppError as exc:
+            results.append({"submission_id": sid, "ok": False, "code": exc.code,
+                            "message": exc.message, "details": exc.details})
+        except Exception as exc:  # noqa: BLE001 - one item must not sink the batch
+            applog.error("bulk review item failed", request_id=request.request_id,
+                         submission_id=sid, error=type(exc).__name__)
+            results.append({"submission_id": sid, "ok": False,
+                            "code": "SERVICE_UNAVAILABLE",
+                            "message": "This submission could not be processed; retry it"})
+    done = sum(1 for r in results if r["ok"])
+    applog.info("bulk review", request_id=request.request_id, action=fields["action"],
+                requested=len(results), succeeded=done, reviewer=request.actor)
+    return ({"action": fields["action"], "requested": len(results), "succeeded": done,
+             "failed": len(results) - done, "results": results},
+            "IR_SUBMISSIONS_BULK_REVIEWED", "Bulk review processed", 200)
+
+
 def _dispatch(request):
     params = request.event.get("pathParameters") or {}
     resource = (request.event.get("resource") or request.event.get("path") or "").rstrip("/")
+    if resource.endswith("/submissions/bulk"):
+        if request.method != "POST":
+            raise errors.AppError("INVALID_REQUEST", "Unsupported method")
+        return _bulk(request)
     if "submission_id" not in params:
         if request.method != "GET":
             raise errors.AppError("INVALID_REQUEST", "Unsupported method")

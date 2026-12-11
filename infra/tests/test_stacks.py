@@ -23,6 +23,7 @@ from aws_cdk.assertions import Template  # noqa: E402
 from stacks.alarms_stack import AlarmsStack  # noqa: E402
 from stacks.api_stack import ApiStack  # noqa: E402
 from stacks.lambda_stack import LambdaStack  # noqa: E402
+from stacks.review_ui_stack import ReviewUiStack  # noqa: E402
 from stacks.storage_stack import StorageStack  # noqa: E402
 
 PASS, FAIL = 0, []
@@ -48,8 +49,10 @@ lambdas = LambdaStack(app, "l", codes_table=storage.codes, buttons_table=storage
                       submissions_table=storage.submissions, audit_table=storage.audit,
                       rate_limit_table=storage.rate_limit,
                       idempotency_table=storage.idempotency, data_key=storage.key, **kw)
+ui = ReviewUiStack(app, "u", **kw)
 api = ApiStack(app, "a", catalog_fn=lambdas.catalog_fn, codes_fn=lambdas.codes_fn,
-               learn_fn=lambdas.learn_fn, review_fn=lambdas.review_fn, **kw)
+               learn_fn=lambdas.learn_fn, review_fn=lambdas.review_fn,
+               review_ui_bucket=ui.bucket, review_ui_key=ui.page_key, **kw)
 alarms = AlarmsStack(app, "m", rest_api=api.rest_api, learn_fn=lambdas.learn_fn,
                      codes_fn=lambdas.codes_fn, catalog_fn=lambdas.catalog_fn,
                      review_fn=lambdas.review_fn,
@@ -60,6 +63,7 @@ st = Template.from_stack(storage).to_json()["Resources"]
 lt = Template.from_stack(lambdas).to_json()["Resources"]
 at = Template.from_stack(api).to_json()["Resources"]
 mt = Template.from_stack(alarms).to_json()["Resources"]
+ut = Template.from_stack(ui).to_json()["Resources"]
 
 
 def of_type(resources, kind):
@@ -208,7 +212,13 @@ check("learn and download stay AWS_IAM",
       and methods.get(("POST", "/api/v1/ir/codes/download"), ("",))[0] == "AWS_IAM")
 check("no other route changed authorizer",
       all(auth == "COGNITO_USER_POOLS" for (verb, path), (auth, _) in methods.items()
-          if not path.startswith("/api/v1/ir/codes/") or verb == "GET"))
+          if (not path.startswith("/api/v1/ir/codes/") or verb == "GET")
+          and (verb, path) != ("GET", "/review")))
+check("the review page is the only route without sign-in",
+      [r for r, (auth, _) in methods.items() if auth == "NONE"] == [("GET", "/review")],
+      sorted(r for r, (auth, _) in methods.items() if auth == "NONE"))
+check("POST /submissions/bulk is a review route on Cognito",
+      methods.get(("POST", base + "/bulk"), ("",))[0] == "COGNITO_USER_POOLS")
 
 controller = [p for p in of_type(at, "AWS::IAM::Policy").values()
               if "ControllerRole" in json.dumps(p["Properties"]["Roles"])]
@@ -232,6 +242,101 @@ check("master-replaced alarm fires on one replacement and notifies",
       mr.get("Threshold") == 1 and mr.get("AlarmActions"), mr)
 check("review Lambda errors alarm exists", "digilux-ir-review-errors" in alarm_props,
       sorted(alarm_props))
+
+# ── review page hosting ─────────────────────────────────────────────────────────
+every = {**st, **lt, **at, **mt, **ut}
+check("no CloudFront anywhere (user decision)",
+      not any(v["Type"].startswith("AWS::CloudFront::") for v in every.values()))
+buckets = of_type(ut, "AWS::S3::Bucket")
+bucket = next(iter(buckets.values()))["Properties"] if len(buckets) == 1 else {}
+pab = bucket.get("PublicAccessBlockConfiguration", {})
+check("review bucket blocks all public access",
+      all(pab.get(k) is True for k in ("BlockPublicAcls", "BlockPublicPolicy",
+                                       "IgnorePublicAcls", "RestrictPublicBuckets")), pab)
+check("review bucket is not a website", "WebsiteConfiguration" not in bucket)
+policy_docs = json.dumps(of_type(ut, "AWS::S3::BucketPolicy"))
+check("review bucket refuses plain HTTP", "aws:SecureTransport" in policy_docs)
+check("no bucket policy grants a public principal",
+      '"Principal": "*", "Action": "s3:GetObject"' not in policy_docs
+      and '"AWS": "*"' not in policy_docs.replace('"Principal": {"AWS": "*"}, "Resource"', ""))
+deploys = [v for v in ut.values() if v["Type"] == "Custom::CDKBucketDeployment"]
+dprops = deploys[0]["Properties"] if deploys else {}
+check("page deployed with its CSP as object metadata",
+      "csp" in (dprops.get("UserMetadata") or {})
+      and "script-src 'sha256-" in dprops["UserMetadata"]["csp"], dprops.get("UserMetadata"))
+check("page deployed as no-cache HTML",
+      dprops.get("SystemMetadata", {}).get("content-type", "").startswith("text/html")
+      and dprops.get("SystemMetadata", {}).get("cache-control") == "no-cache",
+      dprops.get("SystemMetadata"))
+
+methods = of_type(at, "AWS::ApiGateway::Method")
+resources = of_type(at, "AWS::ApiGateway::Resource")
+part = {k: v["Properties"]["PathPart"] for k, v in resources.items()}
+page = [m["Properties"] for m in methods.values()
+        if part.get(m["Properties"]["ResourceId"].get("Ref")) == "review"]
+check("GET /review exists", len(page) == 1 and page[0]["HttpMethod"] == "GET", page)
+pm = page[0] if page else {}
+integ = pm.get("Integration", {})
+check("/review reads S3 through the API (AWS integration, own role)",
+      integ.get("Type") == "AWS" and "s3:path" in json.dumps(integ.get("Uri"))
+      and "Credentials" in integ, integ.get("Uri"))
+check("/review needs no sign-in (static page; its API calls are authorized)",
+      pm.get("AuthorizationType") == "NONE")
+headers200 = next((r.get("ResponseParameters", {}) for r in integ.get("IntegrationResponses", [])
+                   if r["StatusCode"] == "200"), {})
+check("/review returns the object's CSP and safe headers",
+      headers200.get("method.response.header.Content-Security-Policy")
+      == "integration.response.header.x-amz-meta-csp"
+      and headers200.get("method.response.header.X-Frame-Options") == "'DENY'"
+      and headers200.get("method.response.header.X-Content-Type-Options") == "'nosniff'",
+      headers200)
+roles = of_type(at, "AWS::IAM::Policy")
+page_policy = [p for k, p in roles.items() if k.startswith("ReviewPageReadRole")]
+pdoc = json.dumps(page_policy)
+check("page role can read only the page object",
+      page_policy and "s3:GetObject" in pdoc and "review/index.html" in pdoc
+      and "s3:PutObject" not in pdoc and "s3:DeleteObject" not in pdoc, pdoc[:400])
+
+bulk = [m["Properties"] for m in methods.values()
+        if part.get(m["Properties"]["ResourceId"].get("Ref")) == "bulk"]
+check("POST /submissions/bulk uses the Cognito authorizer",
+      len(bulk) == 1 and bulk[0]["HttpMethod"] == "POST"
+      and bulk[0]["AuthorizationType"] == "COGNITO_USER_POOLS", bulk)
+review_fn = [v for v in of_type(lt, "AWS::Lambda::Function").values()
+             if v["Properties"].get("FunctionName") == "digilux-ir-review"]
+check("review Lambda timeout fits a 50-item bulk under API Gateway's 29 s",
+      review_fn and 20 <= review_fn[0]["Properties"]["Timeout"] <= 29,
+      review_fn and review_fn[0]["Properties"].get("Timeout"))
+
+# ── review page rendering ──────────────────────────────────────────────────────
+import base64 as _b64  # noqa: E402
+import hashlib as _hl  # noqa: E402
+import re as _re  # noqa: E402
+
+from review_ui.render import logo_data_uri, render  # noqa: E402
+
+logo = logo_data_uri(config["reviewUiLogoFile"])
+html, csp = render({"authMode": "cognito", "region": "ap-south-1", "clientId": "abc",
+                    "reviewerGroup": "admin", "logo": logo, "logoAlt": "Digilux"})
+script = _re.findall(r"<script>(.*?)</script>", html, flags=_re.S)[0]
+digest = "'sha256-" + _b64.b64encode(_hl.sha256(script.encode()).digest()).decode() + "'"
+check("CSP script hash matches the rendered script", f"script-src {digest}" in csp, csp)
+check("CSP allows only self and Cognito for calls",
+      "connect-src 'self' https://cognito-idp.ap-south-1.amazonaws.com" in csp, csp)
+check("CSP: no unsafe-inline, no framing, images only as data:",
+      "unsafe" not in csp and "frame-ancestors 'none'" in csp and "img-src data:" in csp, csp)
+check("logo from config is embedded as a data: URI",
+      logo.startswith("data:image/png;base64,") and logo in html)
+check("settings cannot close the script element",
+      "</script>" not in render({"authMode": "local", "region": "x", "clientId": "</script>",
+                                 "reviewerGroup": "admin"})[0].split("<script>")[1][:-len("</script>\n</body>\n</html>\n")])
+for label, bad in (("unknown logo type", "README.md"), ("missing logo", "nope.png")):
+    try:
+        logo_data_uri(bad)
+        check(f"{label} is refused", False)
+    except (ValueError, OSError):
+        check(f"{label} is refused", True)
+check("no logo configured -> None", logo_data_uri(None) is None)
 
 print(f"\n{PASS} passed, {len(FAIL)} failed")
 for f in FAIL:

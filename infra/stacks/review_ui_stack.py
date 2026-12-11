@@ -1,0 +1,69 @@
+"""Review page hosting: a private S3 bucket holding the single-file review UI.
+
+No CloudFront (a deliberate choice). The bucket is never public: the IR REST
+API serves the page at /review over HTTPS, reading the object with its own
+role (see ApiStack). Page and API therefore share one origin, so no
+cross-origin (CORS) access is opened on the API.
+
+The page is rendered at synth time with its settings (Cognito client and
+reviewer group) and a Content-Security-Policy that admits only its own inline
+script and style. The policy travels as object metadata (x-amz-meta-csp) and
+ApiStack returns it as the Content-Security-Policy header.
+"""
+import os
+import sys
+
+from aws_cdk import (
+    RemovalPolicy,
+    Stack,
+    aws_s3 as s3,
+    aws_s3_deployment as s3deploy,
+)
+from constructs import Construct
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from review_ui.render import logo_data_uri, render  # noqa: E402
+
+PAGE_KEY = "review/index.html"
+
+
+class ReviewUiStack(Stack):
+    def __init__(self, scope: Construct, construct_id: str, *, config: dict, **kwargs) -> None:
+        super().__init__(scope, construct_id, **kwargs)
+
+        client_id = config.get("reviewUiCognitoClientId")
+        if not client_id:
+            raise ValueError("reviewUiCognitoClientId must be set to deploy the review page")
+        html, self.content_security_policy = render({
+            "authMode": "cognito",
+            "region": config["region"],
+            "clientId": client_id,
+            "reviewerGroup": config.get("reviewerGroup", "admin"),
+            "logo": logo_data_uri(config.get("reviewUiLogoFile")),
+            "logoAlt": config.get("reviewUiLogoAlt", "Digilux"),
+        })
+        self.page_key = PAGE_KEY
+
+        self.bucket = s3.Bucket(
+            self, "ReviewUiBucket",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            versioned=True,
+            object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+            # The page is rebuilt from source on every deploy; nothing in the
+            # bucket needs to outlive the stack.
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+        )
+
+        s3deploy.BucketDeployment(
+            self, "ReviewUiPage",
+            destination_bucket=self.bucket,
+            sources=[s3deploy.Source.data(PAGE_KEY, html)],
+            content_type="text/html; charset=utf-8",
+            cache_control=[s3deploy.CacheControl.from_string("no-cache")],
+            # Served by the API as the Content-Security-Policy header.
+            metadata={"csp": self.content_security_policy},
+            prune=True,
+        )

@@ -27,7 +27,8 @@ flowchart LR
 ```
 
 ## 2. What is deployed
-- **Stacks:** `digilux-ir-storage`, `digilux-ir-lambda`, `digilux-ir-api`, `digilux-ir-alarms`.
+- **Stacks:** `digilux-ir-storage`, `digilux-ir-lambda`, `digilux-ir-review-ui`, `digilux-ir-api`, `digilux-ir-alarms`.
+- **Review web page:** `https://<ir-api>/dev/review`. It is one HTML file in a private S3 bucket (`digilux-ir-review-ui`), served over HTTPS by the IR API itself. There is no CloudFront and the bucket is not public. The page and the API share one origin, so no CORS is opened. Sign-in is Cognito (app client `digilux`); only the `admin` group can use it.
 - **API:** API Gateway REST, stage `dev`; throttled at 20 req/s (burst 40), learn at 10 req/s (burst 20).
 - **Lambdas (Python 3.12):** `catalog`, `codes`, `learn`, `review`, `conflict-notifier`, `dictionary-bootstrap`.
 - **DynamoDB** (on-demand, customer-managed KMS key, point-in-time recovery):
@@ -168,6 +169,8 @@ flowchart LR
 | GET | `/submissions/{submission_id}` | reviewer | — |
 | POST | `/submissions/{submission_id}/approve` | reviewer | body: optional `note`, optional `replace_master` (true/false) |
 | POST | `/submissions/{submission_id}/reject` | reviewer | body: `reason` (required, up to 500 characters) |
+| POST | `/submissions/bulk` | reviewer | body: `action` (`approve`/`reject`), `submission_ids` (1–50), `reason` (reject, required) or `note` (approve, optional) |
+| GET | `/review` | anyone | the review web page (static; every call it makes is authorized) |
 
 ### Learn — `POST /codes/learn`
 - Request:
@@ -189,6 +192,7 @@ flowchart LR
    "submissions":[{"submission_id":"9c1f0e6a…","review_status":"PENDING","manufacturer":"Samsung","device_type":"TV",
                    "model_number":"UA43AU7700","button_name":"POWER_TOGGLE","operation_id":3,
                    "master_comparison":"DIFFERS_FROM_MASTER","submission_count":3,"controller_count":2,
+                   "submitted_by":"ctrl-a","last_submitted_by":"ctrl-b",
                    "first_submitted_at":"…","last_submitted_at":"…","queued_at":"…","reviewed_by":null,"reviewed_at":null}]}
   ```
   `master_comparison` is `NO_MASTER`, `SAME_AS_MASTER` or `DIFFERS_FROM_MASTER`, worked out when the list is read.
@@ -202,6 +206,14 @@ flowchart LR
             "hint":"Approve again with replace_master=true to replace it, or reject this submission"}}}
   ```
 - **Reject** `POST /submissions/{id}/reject` `{"reason":"wrong button captured"}` → 200 `IR_SUBMISSION_REJECTED`.
+- **Bulk** `POST /submissions/bulk` `{"action":"reject","submission_ids":["9c1f…","4ab2…"],"reason":"Wrong button"}` → 200 `IR_SUBMISSIONS_BULK_REVIEWED`. Each submission is reviewed on its own (no all-or-nothing) and gets its own audit row:
+  ```json
+  {"action":"approve","requested":3,"succeeded":1,"failed":2,
+   "results":[{"submission_id":"9c1f…","ok":true,"code":"IR_SUBMISSION_APPROVED","review_status":"APPROVED","master_action":"INSERTED"},
+              {"submission_id":"4ab2…","ok":false,"code":"MASTER_CODE_EXISTS","message":"…","details":{…}},
+              {"submission_id":"77e0…","ok":false,"code":"SUBMISSION_ALREADY_REVIEWED","message":"…","details":{…}}]}
+  ```
+  Bulk approve **never replaces a master**: a code that differs from its master comes back as `MASTER_CODE_EXISTS` and is approved on its own with `replace_master`. `replace_master` in a bulk body is a 400.
 - **Not a reviewer** → 403:
   ```json
   {"success":false,"code":"REVIEWER_NOT_AUTHORIZED",

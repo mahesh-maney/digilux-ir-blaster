@@ -609,6 +609,97 @@ with mock_aws():
           all(r["details"]["submission_id"] != broken["submission_id"]
               for r in audits("REFUSED")))
 
+    # ══ bulk review ═════════════════════════════════════════════════════════
+    def bulk(body, **kw):
+        return call("POST", "/api/v1/ir/submissions/bulk", body=body, **kw)
+
+    new_a = learn("ctrl-a", "B0000001", button="POWER_ON", model="BULK-1")["submission_id"]
+    new_b = learn("ctrl-b", "B0000002", button="POWER_OFF", model="BULK-1")["submission_id"]
+    base = learn("ctrl-a", "B0000003", button="MUTE", model="BULK-1")["submission_id"]
+    approve(base)
+    differs = learn("ctrl-c", "B0000004", button="MUTE", model="BULK-1")["submission_id"]
+    done_already = learn("ctrl-a", "B0000005", button="VOLUME_UP", model="BULK-1")["submission_id"]
+    reject(done_already, "bad capture")
+    unknown = "0" * 32
+
+    listed, token = {}, None
+    while True:
+        status, body = call("GET", "/api/v1/ir/submissions",
+                            query={"limit": "100", **({"next_token": token} if token else {})})
+        listed.update({r["submission_id"]: r for r in body["data"]["submissions"]})
+        token = body["data"]["next_token"]
+        if not token:
+            break
+    check("list carries submitted_by (first controller)",
+          listed[new_b].get("submitted_by") == "ctrl-b", listed.get(new_b))
+
+    status, body = bulk({"action": "approve",
+                         "submission_ids": [new_a, new_b, differs, done_already, unknown, new_a]})
+    data = body.get("data") or {}
+    results = {r["submission_id"]: r for r in data.get("results", [])}
+    check("bulk approve -> 200 with one result per unique id",
+          status == 200 and data.get("requested") == 5 and len(results) == 5, (status, body))
+    check("bulk approve inserts new codes",
+          results[new_a]["ok"] and results[new_b]["ok"]
+          and results[new_a]["master_action"] == "INSERTED"
+          and master(button="POWER_OFF", model="BULK-1") is not None, results)
+    check("bulk approve never replaces a master: differing code refused",
+          results[differs]["ok"] is False and results[differs]["code"] == "MASTER_CODE_EXISTS"
+          and row(differs)["review_status"] == "PENDING"
+          and master(button="MUTE", model="BULK-1")["code_hash"] == row(base)["code_hash"],
+          results[differs])
+    check("bulk approve reports an already-reviewed submission",
+          results[done_already]["code"] == "SUBMISSION_ALREADY_REVIEWED", results[done_already])
+    check("bulk approve reports an unknown submission",
+          results[unknown]["code"] == "SUBMISSION_NOT_FOUND", results[unknown])
+    check("bulk counts succeeded and failed",
+          data.get("succeeded") == 2 and data.get("failed") == 3, data)
+    check("each bulk approval is audited like a single one",
+          sum(1 for a in audits("APPROVED")
+              if a.get("details", {}).get("submission_id") in (new_a, new_b)) == 2)
+
+    status, body = bulk({"action": "approve", "submission_ids": [differs], "replace_master": True})
+    check("bulk refuses replace_master",
+          status == 400 and body["error"]["details"]["field"] == "replace_master", (status, body))
+
+    rej_a = learn("ctrl-a", "B0000006", button="HOME", model="BULK-2")["submission_id"]
+    rej_b = learn("ctrl-b", "B0000007", button="MENU", model="BULK-2")["submission_id"]
+    status, body = bulk({"action": "reject", "submission_ids": [rej_a, rej_b]})
+    check("bulk reject without a reason -> 400",
+          status == 400 and body["error"]["details"]["field"] == "reason", (status, body))
+    check("nothing rejected when the reason is missing",
+          row(rej_a)["review_status"] == "PENDING")
+    status, body = bulk({"action": "reject", "submission_ids": [rej_a, rej_b],
+                         "reason": "Wrong button"})
+    check("bulk reject applies one reason to every submission",
+          status == 200 and body["data"]["succeeded"] == 2
+          and row(rej_a)["review_status"] == "REJECTED"
+          and row(rej_b).get("review_note") == "Wrong button", (status, body, row(rej_b)))
+
+    for label, payload in (
+        ("unknown action", {"action": "delete", "submission_ids": [rej_a]}),
+        ("empty id list", {"action": "approve", "submission_ids": []}),
+        ("ids not a list", {"action": "approve", "submission_ids": rej_a}),
+        ("malformed id", {"action": "approve", "submission_ids": ["../x"]}),
+        ("more than 50 ids", {"action": "approve",
+                              "submission_ids": [f"{i:032x}" for i in range(51)]}),
+    ):
+        status, body = bulk(payload)
+        check(f"bulk {label} -> 400", status == 400, (status, body))
+    status, body = bulk({"action": "approve", "submission_ids": [differs]}, groups="sub-user")
+    check("bulk by a non-reviewer -> 403",
+          status == 403 and body["error"]["error_code"] == "REVIEWER_NOT_AUTHORIZED", (status, body))
+    status, body = call("GET", "/api/v1/ir/submissions/bulk")
+    check("GET on the bulk route is refused", status == 400, (status, body))
+
+    real_approve = subs.approve
+    subs.approve = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+    status, body = bulk({"action": "approve", "submission_ids": [differs, new_a]})
+    subs.approve = real_approve
+    check("an unexpected error on one item does not sink the batch",
+          status == 200 and all(r["code"] == "SERVICE_UNAVAILABLE" for r in body["data"]["results"])
+          and body["data"]["failed"] == 2, (status, body))
+
     # ══ races ══════════════════════════════════════════════════════════════
     d = learn("ctrl-a", "44bb44bb", button="MUTE")
     real_get = subs.get

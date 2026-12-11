@@ -63,6 +63,7 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lambda"))
+sys.path.insert(0, ROOT)
 
 TABLES = {
     "codes": [("catalog_key", "HASH"), ("sk", "RANGE")],
@@ -86,6 +87,7 @@ ROUTES = {
     ("GET", "/api/v1/ir/submissions/{submission_id}"): ("review", "cognito"),
     ("POST", "/api/v1/ir/submissions/{submission_id}/approve"): ("review", "cognito"),
     ("POST", "/api/v1/ir/submissions/{submission_id}/reject"): ("review", "cognito"),
+    ("POST", "/api/v1/ir/submissions/bulk"): ("review", "cognito"),
 }
 
 
@@ -205,6 +207,69 @@ def seed(resource, client, *, verify):
     return certificates
 
 
+def seed_demo(handlers, certificates, count):
+    """Create `count` pending submissions through the real learn and review
+    handlers, so the review page has something to show: a spread of
+    manufacturers and device types, repeat submissions, a few approved master
+    codes, and some submissions that differ from their master."""
+    import random
+
+    rng = random.Random(7)
+    catalog = [("Samsung", "TV"), ("LG", "TV"), ("Sony", "TV"), ("Panasonic", "TV"),
+               ("Daikin", "AC"), ("Voltas", "AC"), ("Blue Star", "AC"),
+               ("Tata Play", "STB"), ("Airtel", "STB"), ("Philips", "TV")]
+    buttons = ["POWER_ON", "POWER_OFF", "POWER_TOGGLE", "VOLUME_UP", "VOLUME_DOWN",
+               "MUTE_TOGGLE", "OK", "BACK", "HOME", "MENU", "NAV_UP", "NAV_DOWN"]
+
+    def event(method, path, resource, params, body, context):
+        return {"httpMethod": method, "path": path, "resource": resource,
+                "pathParameters": params, "headers": {"Content-Type": "application/json",
+                                                      "Idempotency-Key": "demo-" + uuid.uuid4().hex},
+                "queryStringParameters": None, "body": json.dumps(body),
+                "isBase64Encoded": False,
+                "requestContext": {"requestId": str(uuid.uuid4()), **context}}
+
+    def controller(name):
+        session = certificates[name]
+        return {"identity": {
+            "userArn": f"arn:aws:sts::{ACCOUNT_ID}:assumed-role/{CONTROLLER_ROLE}/{session}",
+            "caller": f"AROALOCALEXAMPLE:{session}", "accountId": ACCOUNT_ID}}
+
+    reviewer = {"authorizer": {"claims": {"sub": "demo-reviewer", "cognito:username": "demo-reviewer",
+                                          "cognito:groups": "admin"}}}
+
+    def learn(mfr, dev, model, button, data, who):
+        body = {"manufacturer": mfr, "device_type": dev, "model_number": model,
+                "button_id": button,
+                "button_code": {"format": "DECODED", "protocol": "NEC", "frequency_hz": 38000,
+                                "bit_length": 32, "data": data}}
+        out = handlers["learn"](event("POST", "/api/v1/ir/codes/learn", "/api/v1/ir/codes/learn",
+                                      None, body, controller(who)), None)
+        return json.loads(out["body"]).get("data") or {}
+
+    def approve(sid):
+        path = f"/api/v1/ir/submissions/{sid}/approve"
+        handlers["review"](event("POST", path, "/api/v1/ir/submissions/{submission_id}/approve",
+                                 {"submission_id": sid}, {"note": "demo"}, reviewer), None)
+
+    made = []
+    while len(made) < count:
+        mfr, dev = rng.choice(catalog)
+        model = f"{mfr[:2].upper()}-{rng.randint(100, 999)}"
+        for button in rng.sample(buttons, rng.randint(2, 5)):
+            data = f"{rng.getrandbits(32):08X}"
+            who = rng.choice(CONTROLLERS)
+            made.append((mfr, dev, model, button, data, learn(mfr, dev, model, button, data, who)))
+            for _ in range(rng.choice([0, 0, 0, 1, 3])):   # repeats raise submission_count
+                learn(mfr, dev, model, button, data, rng.choice(CONTROLLERS))
+            if len(made) >= count:
+                break
+    # Approve a few, then learn a different code for them: "differs from master".
+    for mfr, dev, model, button, data, result in made[:max(1, count // 8)]:
+        approve(result["submission_id"])
+        learn(mfr, dev, model, button, f"{rng.getrandbits(32):08X}", "other-controller")
+
+
 def boto3_client(service):
     import boto3
     return boto3.client(service, region_name=os.environ["AWS_DEFAULT_REGION"])
@@ -243,8 +308,29 @@ class Handler(BaseHTTPRequestHandler):
             "caller": f"AROALOCALEXAMPLE:{session}",
             "accountId": ACCOUNT_ID}}
 
+    def _review_page(self):
+        """GET /review: the review web page, signing in as X-Local-Sub."""
+        from review_ui.render import logo_data_uri, render
+        with open(os.path.join(ROOT, "config", "dev.json")) as fh:
+            dev = json.load(fh)
+        html, csp = render({"authMode": "local", "region": "local",
+                            "clientId": "", "reviewerGroup": "admin",
+                            "logo": logo_data_uri(dev.get("reviewUiLogoFile")),
+                            "logoAlt": dev.get("reviewUiLogoAlt", "Digilux")})
+        data = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Security-Policy", csp)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def _dispatch(self, method):
         parsed = urlparse(self.path)
+        if method == "GET" and parsed.path.rstrip("/") == "/review":
+            self._review_page()
+            return
         length = int(self.headers.get("Content-Length") or 0)
         # Always drain the body: on a keep-alive connection unread bytes would
         # be parsed as the next request and corrupt the stream.
@@ -312,6 +398,8 @@ def main():
                         help="enable IoT + subscription controller verification")
     parser.add_argument("--rate-limit", action="store_true",
                         help="enable the token-bucket limiter")
+    parser.add_argument("--demo-submissions", type=int, default=0, metavar="N",
+                        help="seed about N pending submissions for the review page")
     parser.add_argument("--log-level", default="WARN")
     args = parser.parse_args()
 
@@ -337,6 +425,8 @@ def main():
     Handler.modules = {"catalog": catalog_h.handler, "codes": codes_h.handler,
                        "learn": learn_h.handler, "review": review_h.handler}
     Handler.certificates = certificates
+    if args.demo_submissions:
+        seed_demo(Handler.modules, certificates, args.demo_submissions)
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     # flush=True: when redirected to a file stdout is block-buffered, and an
@@ -348,6 +438,7 @@ def main():
     print("  controller : POST /api/v1/ir/codes/learn     (X-Local-Certificate = signer)", flush=True)
     print("               POST /api/v1/ir/codes/download", flush=True)
     print("  reviewer   : GET/POST /api/v1/ir/submissions... (X-Local-Groups: admin)", flush=True)
+    print(f"  review page: http://127.0.0.1:{args.port}/review", flush=True)
     print(f"  controllers: {', '.join(CONTROLLERS)}", flush=True)
     print("  Ctrl-C to stop\n", flush=True)
     try:

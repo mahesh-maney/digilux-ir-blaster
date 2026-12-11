@@ -13,6 +13,9 @@ Two kinds of caller, one authorizer per route:
               pool; any signed-in user may read.
   reviewer    GET/POST /submissions… on the same authorizer; the Lambda
               admits only the platform's existing reviewer group ("admin").
+  page        GET /review: the review web page, read from the private
+              ReviewUiStack bucket by an API role. No authorizer: the page is
+              static and holds no data; every call it makes is authorized.
   controller  POST /codes/learn + POST /codes/download. AWS_IAM: the
               controller trades its X.509 certificate for short-lived
               credentials at the IoT credentials provider (role alias below)
@@ -32,6 +35,7 @@ from aws_cdk import (
     aws_iam as iam,
     aws_iot as iot,
     aws_lambda as lambda_,
+    aws_s3 as s3,
 )
 from constructs import Construct
 
@@ -47,6 +51,8 @@ class ApiStack(Stack):
         codes_fn: lambda_.Function,
         learn_fn: lambda_.Function,
         review_fn: lambda_.Function,
+        review_ui_bucket: s3.IBucket | None = None,
+        review_ui_key: str = "review/index.html",
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -123,6 +129,13 @@ class ApiStack(Stack):
         submission.add_method("GET", review_integration, **auth_kwargs)
         submission.add_resource("approve").add_method("POST", review_integration, **auth_kwargs)
         submission.add_resource("reject").add_method("POST", review_integration, **auth_kwargs)
+        # A static segment outranks {submission_id}, so /submissions/bulk
+        # never reaches the per-submission routes.
+        submissions.add_resource("bulk").add_method("POST", review_integration, **auth_kwargs)
+
+        # ── the review web page (private S3, same origin as the API) ───────
+        if review_ui_bucket is not None:
+            self._review_page(review_ui_bucket, review_ui_key)
 
         # ── controller routes (AWS signature) ─────────────────────────────
         controller_auth = dict(authorization_type=apigw.AuthorizationType.IAM)
@@ -153,7 +166,66 @@ class ApiStack(Stack):
             credential_duration_seconds=duration,
         )
 
+        CfnOutput(self, "ReviewPageUrl", value=f"{self.rest_api.url}review",
+                  description="Review web page (HTTPS, served from the private S3 bucket)")
         CfnOutput(self, "ControllerRoleAliasName", value=config["controllerRoleAlias"],
                   description="Role alias controllers request credentials for")
         CfnOutput(self, "ControllerRoleAliasArn", value=role_alias.attr_role_alias_arn,
                   description="Grant iot:AssumeRoleWithCertificate on this in the device IoT policy")
+
+    def _review_page(self, bucket: s3.IBucket, key: str) -> None:
+        """GET /review -> the page object, read with a role that can read only it.
+
+        Content-Type and the Content-Security-Policy come from the object itself
+        (its content type and `x-amz-meta-csp`): a policy contains single quotes,
+        which an API Gateway static header value cannot carry.
+        """
+        role = iam.Role(
+            self, "ReviewPageReadRole",
+            assumed_by=iam.ServicePrincipal("apigateway.amazonaws.com"),
+            description="IR API: read the review page from its private bucket",
+        )
+        bucket.grant_read(role, key)
+
+        headers = {
+            "Content-Type": "integration.response.header.Content-Type",
+            "Cache-Control": "'no-cache'",
+            "Content-Security-Policy": "integration.response.header.x-amz-meta-csp",
+            "X-Content-Type-Options": "'nosniff'",
+            "X-Frame-Options": "'DENY'",
+            "Referrer-Policy": "'no-referrer'",
+            "Strict-Transport-Security": "'max-age=31536000'",
+        }
+        integration = apigw.AwsIntegration(
+            service="s3",
+            integration_http_method="GET",
+            path=f"{bucket.bucket_name}/{key}",
+            options=apigw.IntegrationOptions(
+                credentials_role=role,
+                integration_responses=[
+                    apigw.IntegrationResponse(
+                        status_code="200",
+                        response_parameters={f"method.response.header.{k}": v
+                                             for k, v in headers.items()},
+                    ),
+                    apigw.IntegrationResponse(
+                        status_code="404", selection_pattern=r"4\d{2}",
+                        response_templates={"application/json": '{"message":"Not found"}'},
+                    ),
+                    apigw.IntegrationResponse(
+                        status_code="502", selection_pattern=r"5\d{2}",
+                        response_templates={"application/json": '{"message":"Page unavailable"}'},
+                    ),
+                ],
+            ),
+        )
+        self.rest_api.root.add_resource("review").add_method(
+            "GET", integration,
+            authorization_type=apigw.AuthorizationType.NONE,
+            method_responses=[
+                apigw.MethodResponse(status_code="200", response_parameters={
+                    f"method.response.header.{k}": True for k in headers}),
+                apigw.MethodResponse(status_code="404"),
+                apigw.MethodResponse(status_code="502"),
+            ],
+        )

@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Digilux IR · Code review</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #fff; --ink: #1d2330; --muted: #667085; --line: #e3e6eb;
+  --accent: #2357d8; --accent-ink: #fff; --ok: #12805c; --ok-bg: #e7f6ef;
+  --bad: #c0362c; --bad-bg: #fdeceb; --warn: #9a6200; --warn-bg: #fff4dc;
+  --sel: #eef3ff; --radius: 8px; --brand: #11151c;
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: var(--ink); background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 12px; }
+button:hover:not(:disabled) { border-color: #c4c9d2; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+button.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+button.link { border: 0; background: none; padding: 0; color: var(--accent); }
+input[type=text], input[type=password], input[type=email], input[type=number], input[type=date], select, textarea {
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: #fff; }
+input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid #9db6f5; outline-offset: 1px; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+
+/* brand */
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand img { display: block; height: 22px; width: auto; }
+.brand .title { color: #fff; font-weight: 600; font-size: 15px; padding-left: 14px; border-left: 1px solid rgba(255,255,255,.3); }
+.brand .wordmark { color: #fff; font-weight: 700; letter-spacing: .08em; }
+
+/* login */
+.login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.login { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 28px; overflow: hidden; }
+.login .login-brand { margin: -28px -28px 22px; padding: 22px 28px; background: var(--brand); }
+.login .login-brand img { height: 26px; }
+.login h1 { font-size: 20px; margin: 0 0 4px; }
+.login p.sub { margin: 0 0 20px; color: var(--muted); }
+.field { display: grid; gap: 4px; margin-bottom: 14px; }
+.field label { font-weight: 600; font-size: 13px; }
+.field input, .field textarea, .field select { width: 100%; }
+.msg { border-radius: 6px; padding: 8px 10px; margin-bottom: 14px; }
+.msg.error { background: var(--bad-bg); color: var(--bad); }
+.msg.info { background: var(--sel); color: var(--accent); }
+
+/* app shell */
+header.top { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--brand); }
+header.top h1 { font-size: 16px; margin: 0; }
+header.top .who { margin-left: auto; color: #c3c9d4; }
+header.top button { background: transparent; color: #fff; border-color: rgba(255,255,255,.35); }
+main { padding: 16px 20px 40px; }
+.tabs { display: flex; gap: 4px; margin-bottom: 12px; }
+.tabs button { border-radius: 999px; }
+.tabs button[aria-selected=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.toolbar .search { flex: 1 1 280px; max-width: 420px; }
+.toolbar .search input { width: 100%; }
+.toolbar .count { color: var(--muted); }
+.toolbar .updated { color: var(--muted); margin-left: auto; }
+.toolbar .updated.stale { color: var(--warn); background: var(--warn-bg); border-radius: 999px; padding: 1px 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; background: var(--sel); color: var(--accent); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 13px; }
+.chip button { border: 0; background: none; padding: 0 6px; color: inherit; }
+.bulkbar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; background: var(--ink); color: #fff; border-radius: var(--radius); padding: 8px 12px; margin-bottom: 10px; }
+.bulkbar .spacer { flex: 1; }
+.bulkbar button.link { color: #c9d6ff; }
+
+/* table */
+.table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+thead th { white-space: normal; vertical-align: bottom; }
+th .label { text-align: left; white-space: nowrap; }
+th.wrap .label { white-space: normal; max-width: 92px; }
+th.num .head { justify-content: flex-end; }
+thead th { position: sticky; top: 0; background: #fafbfc; z-index: 1; font-size: 12.5px; color: #3b4252; }
+th .head { display: flex; align-items: center; gap: 4px; }
+th .label { border: 0; background: none; padding: 2px 4px; font-weight: 600; border-radius: 4px; }
+th button.label:hover { background: #eef0f3; }
+th .label.plain { display: inline-block; font-weight: 600; cursor: default; }
+th .label.active { color: var(--accent); }
+th .sort { border: 0; background: none; padding: 0 4px; color: #a0a7b4; font-size: 11px; line-height: 1; }
+th .sort.on { color: var(--accent); }
+th .filter { margin-top: 6px; font-weight: 400; }
+th .filter input[type=text] { width: 150px; }
+th .filter .hint { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+td.num, th.num { text-align: right; }
+td.sel, th.sel { width: 34px; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: #f8f9fb; }
+tbody tr.selected { background: var(--sel); }
+tbody tr.failed td { background: var(--bad-bg); }
+.empty { padding: 40px; text-align: center; color: var(--muted); }
+.badge { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 600; }
+.badge.new { background: var(--sel); color: var(--accent); }
+.badge.same { background: var(--ok-bg); color: var(--ok); }
+.badge.differs { background: var(--warn-bg); color: var(--warn); }
+.badge.err { background: var(--bad-bg); color: var(--bad); }
+.muted { color: var(--muted); }
+.pager { display: flex; align-items: center; gap: 10px; justify-content: flex-end; padding: 10px 0; color: var(--muted); }
+
+/* drawer and dialogs */
+.scrim { position: fixed; inset: 0; background: rgba(16, 24, 40, .35); z-index: 10; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100%); background: var(--panel); z-index: 11; display: flex; flex-direction: column; box-shadow: -8px 0 24px rgba(16,24,40,.12); }
+.drawer header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.drawer header h2 { font-size: 16px; margin: 0; }
+.drawer header .close { margin-left: auto; }
+.drawer .body { padding: 16px 18px; overflow: auto; flex: 1; }
+.drawer footer { padding: 12px 18px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+.drawer footer .actions { display: flex; justify-content: flex-end; gap: 8px; }
+.kv { display: grid; grid-template-columns: 170px 1fr; gap: 6px 12px; margin-bottom: 16px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; word-break: break-word; }
+.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+.codes h3 { font-size: 13px; margin: 0 0 6px; }
+.codes pre { margin: 0; background: #f6f7f9; border: 1px solid var(--line); border-radius: 6px; padding: 10px; overflow: auto; max-height: 260px; font-size: 12px; }
+.dialog { position: fixed; z-index: 21; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100% - 32px)); background: var(--panel); border-radius: 12px; padding: 20px; box-shadow: 0 16px 40px rgba(16,24,40,.2); }
+.dialog h2 { font-size: 17px; margin: 0 0 10px; }
+.dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.dialog textarea { min-height: 90px; resize: vertical; }
+.dialog .counter { text-align: right; color: var(--muted); font-size: 12px; }
+.scrim.top { z-index: 20; }
+.results { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-top: 8px; }
+.results div { padding: 2px 0; }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 30; max-width: calc(100% - 40px); }
+.progress { color: var(--muted); }
+.check { display: flex; gap: 8px; align-items: flex-start; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+"use strict";
+const CONFIG = /*__REVIEW_CONFIG__*/null;
+
+// ── tiny DOM helper: data only ever goes in through textContent ─────────────
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (k === "text") node.textContent = v;
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+const $root = document.getElementById("root");
+function mount(...nodes) { $root.replaceChildren(...nodes); }
+
+// The logo comes from the environment config (reviewUiLogoFile), embedded as a
+// data: URI. Without one, the page shows the name as text.
+function brand(title) {
+  const mark = CONFIG.logo
+    ? el("img", { src: CONFIG.logo, alt: CONFIG.logoAlt || "Logo" })
+    : el("span", { class: "wordmark" }, CONFIG.logoAlt || "DIGILUX");
+  return el("div", { class: "brand" }, mark, title ? el("h1", { class: "title" }, title) : null);
+}
+
+// ── settings and API location ───────────────────────────────────────────────
+// The page is served at <stage>/review on the IR API, so the API is the same
+// origin: no cross-origin access is needed.
+const API_BASE = location.pathname.replace(/\/review(\/(index\.html)?)?$/, "") + "/api/v1/ir";
+const GROUP = CONFIG.reviewerGroup || "admin";
+const BULK_CHUNK = 50;
+const MIN_CHARS = 3;
+const REJECT_PRESETS = [
+  "Corrupt or incomplete capture",
+  "Wrong model or device type",
+  "Wrong button",
+  "Duplicate of an existing code",
+];
+
+// ── session ────────────────────────────────────────────────────────────────
+const store = window.sessionStorage;
+const session = {
+  get idToken() { return store.getItem("ir.idToken"); },
+  get refreshToken() { return store.getItem("ir.refreshToken"); },
+  get expiresAt() { return Number(store.getItem("ir.expiresAt") || 0); },
+  get username() { return store.getItem("ir.username"); },
+  save(result, username) {
+    if (result.IdToken) store.setItem("ir.idToken", result.IdToken);
+    if (result.RefreshToken) store.setItem("ir.refreshToken", result.RefreshToken);
+    store.setItem("ir.expiresAt", String(Date.now() + (result.ExpiresIn || 3600) * 1000));
+    if (username) store.setItem("ir.username", username);
+  },
+  clear() { ["ir.idToken", "ir.refreshToken", "ir.expiresAt", "ir.username"].forEach(k => store.removeItem(k)); },
+};
+
+function claims() {
+  const token = session.idToken;
+  if (!token) return {};
+  try {
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(decodeURIComponent(escape(atob(part + "=".repeat((4 - part.length % 4) % 4)))));
+  } catch (e) { return {}; }
+}
+function groups() {
+  const g = claims()["cognito:groups"];
+  if (Array.isArray(g)) return g;
+  return typeof g === "string" ? g.replace(/[\[\]]/g, "").split(/[\s,]+/).filter(Boolean) : [];
+}
+function displayName() { const c = claims(); return c.email || c["cognito:username"] || session.username || ""; }
+
+async function cognito(target, body) {
+  const res = await fetch(`https://cognito-idp.${CONFIG.region}.amazonaws.com/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-amz-json-1.1",
+               "X-Amz-Target": `AWSCognitoIdentityProviderService.${target}` },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.message || data.__type || `Sign-in failed (${res.status})`);
+    err.type = (data.__type || "").split("#").pop();
+    throw err;
+  }
+  return data;
+}
+
+async function refreshSession() {
+  if (CONFIG.authMode !== "cognito" || !session.refreshToken) return false;
+  try {
+    const data = await cognito("InitiateAuth", {
+      AuthFlow: "REFRESH_TOKEN_AUTH", ClientId: CONFIG.clientId,
+      AuthParameters: { REFRESH_TOKEN: session.refreshToken } });
+    session.save(data.AuthenticationResult || {});
+    return true;
+  } catch (e) { return false; }
+}
+
+// ── API calls ──────────────────────────────────────────────────────────────
+class ApiError extends Error {
+  constructor(status, body) {
+    const e = (body && body.error) || {};
+    super(e.message || (body && body.message) || `Request failed (${status})`);
+    this.status = status; this.code = e.error_code || ""; this.details = e.details || {};
+  }
+}
+
+async function api(method, path, body, retried) {
+  if (CONFIG.authMode === "cognito" && session.expiresAt - Date.now() < 60000) await refreshSession();
+  const headers = { "Content-Type": "application/json" };
+  if (CONFIG.authMode === "local") {
+    headers["X-Local-Sub"] = session.username || "local-reviewer";
+    headers["X-Local-Groups"] = store.getItem("ir.localGroups") || GROUP;
+  } else {
+    headers["Authorization"] = session.idToken || "";
+  }
+  const res = await fetch(API_BASE + path, { method, headers,
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !retried && await refreshSession()) return api(method, path, body, true);
+  if (res.status === 401) { signOut("Your session has expired. Please sign in again."); throw new ApiError(401, data); }
+  if (!res.ok || data.success === false) {
+    const err = new ApiError(res.status, data);
+    if (res.status === 429) err.message = "Too many requests. Wait a moment and try again.";
+    throw err;
+  }
+  return data.data;
+}
+
+// ── state ──────────────────────────────────────────────────────────────────
+const STATUSES = [["PENDING", "Pending"], ["APPROVED", "Approved"], ["REJECTED", "Rejected"], ["SUPERSEDED", "Superseded"]];
+const COMPARISON = { NO_MASTER: ["New", "new"], SAME_AS_MASTER: ["Same as master", "same"], DIFFERS_FROM_MASTER: ["Differs from master", "differs"] };
+
+const state = {
+  status: "PENDING", rows: [], loading: false, loadError: "",
+  search: "", filters: {}, openFilter: null, sort: { key: "first_submitted_at", dir: "asc" },
+  selected: new Set(), rowErrors: {}, page: 1, pageSize: 50, loadedAt: null,
+};
+
+const fmtDate = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+};
+
+// Column definitions. `search: true` = click the label for a text box that
+// filters from MIN_CHARS characters (or the column's own `minChars`). Every
+// column sorts; `num` sorts numerically.
+const COLUMNS = [
+  { key: "manufacturer", label: "Manufacturer", search: true },
+  // Device types are 2-3 letters (TV, AC, STB), so this one filters from 2.
+  { key: "device_type", label: "Device type", search: true, minChars: 2 },
+  { key: "model_number", label: "Model number", search: true },
+  { key: "button_name", label: "Button name", search: true },
+  { key: "submitted_by", label: "Submitted by", search: true,
+    render: r => [r.submitted_by || "", r.controller_count > 1 ? el("span", { class: "muted" }, ` +${r.controller_count - 1} more`) : null] },
+  { key: "first_submitted_at", label: "Submitted on",
+    render: r => el("span", { title: r.last_submitted_at ? "Latest: " + fmtDate(r.last_submitted_at) : null }, fmtDate(r.first_submitted_at)) },
+  { key: "master_comparison", label: "Compared with master",
+    render: r => { const [t, c] = COMPARISON[r.master_comparison] || [r.master_comparison, "new"]; return el("span", { class: "badge " + c }, t); } },
+  { key: "reviewed_by", label: "Reviewed by", search: true, history: true },
+  { key: "reviewed_at", label: "Reviewed on", history: true, render: r => fmtDate(r.reviewed_at) },
+];
+const visibleColumns = () => COLUMNS.filter(c => !c.history || state.status !== "PENDING");
+
+const minChars = (col) => col.minChars || MIN_CHARS;
+
+function filterActive(col, f) {
+  return !!(col.search && f && (f.text || "").trim().length >= minChars(col));
+}
+
+function matches(row, col, f) {
+  return String(row[col.key] ?? "").toLowerCase().includes(f.text.trim().toLowerCase());
+}
+
+function viewRows() {
+  const cols = visibleColumns();
+  const q = state.search.trim().toLowerCase();
+  let rows = state.rows.filter(r => {
+    for (const col of cols) {
+      const f = state.filters[col.key];
+      if (filterActive(col, f) && !matches(r, col, f)) return false;
+    }
+    if (q.length >= MIN_CHARS) {
+      // The submission ID is not a column (it is the row tooltip), but a
+      // pasted ID still finds its row.
+      return r.submission_id.toLowerCase().includes(q)
+        || cols.some(c => c.search && String(r[c.key] ?? "").toLowerCase().includes(q));
+    }
+    return true;
+  });
+  const { key, dir } = state.sort;
+  if (key) {
+    const col = COLUMNS.find(c => c.key === key) || {};
+    const mul = dir === "desc" ? -1 : 1;
+    rows = rows.slice().sort((a, b) => {
+      let x = a[key], y = b[key];
+      if (col.num) return (Number(x || 0) - Number(y || 0)) * mul;
+      x = String(x ?? ""); y = String(y ?? "");
+      return x.localeCompare(y, undefined, { sensitivity: "base", numeric: true }) * mul;
+    });
+  }
+  return rows;
+}
+
+// ── loading ────────────────────────────────────────────────────────────────
+let loadSeq = 0;
+async function loadAll() {
+  const seq = ++loadSeq;
+  state.loading = true; state.loadError = ""; state.rows = []; render();
+  try {
+    let token = null, rows = [];
+    do {
+      const qs = new URLSearchParams({ status: state.status, limit: "100" });
+      if (token) qs.set("next_token", token);
+      const data = await api("GET", "/submissions?" + qs);
+      if (seq !== loadSeq) return;
+      rows = rows.concat(data.submissions || []);
+      token = data.next_token;
+      state.rows = rows; render();
+    } while (token);
+  } catch (e) {
+    if (seq !== loadSeq) return;
+    state.loadError = e.code === "REVIEWER_NOT_AUTHORIZED"
+      ? "Your account is not in the reviewer group, so it cannot see submissions."
+      : e.message;
+  }
+  if (seq === loadSeq) {
+    state.loading = false;
+    if (!state.loadError) state.loadedAt = Date.now();
+    const ids = new Set(state.rows.map(r => r.submission_id));
+    state.selected = new Set([...state.selected].filter(id => ids.has(id)));
+    render();
+  }
+}
+
+// "Last updated 14:32": when the list was last loaded. Other reviewers may act in
+// the meantime, so past STALE_MINUTES it turns amber and counts the minutes.
+const STALE_MINUTES = 15;
+function updatedText() {
+  if (!state.loadedAt) return null;
+  const mins = Math.floor((Date.now() - state.loadedAt) / 60000);
+  const at = new Date(state.loadedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const stale = mins >= STALE_MINUTES;
+  return { stale, text: stale ? `Last updated ${mins} min ago` : `Last updated ${at}`,
+           title: `List loaded at ${new Date(state.loadedAt).toLocaleString("en-GB")}` + (stale ? " — press Refresh for the latest" : "") };
+}
+// Refresh only the label each minute: a full re-render would interrupt typing.
+setInterval(() => {
+  const node = document.getElementById("updated");
+  const u = updatedText();
+  if (!node || !u) return;
+  node.textContent = u.text; node.title = u.title;
+  node.className = "updated" + (u.stale ? " stale" : "");
+}, 30000);
+
+// ── login ──────────────────────────────────────────────────────────────────
+function signOut(message) {
+  session.clear();
+  showLogin(message);
+}
+
+function showLogin(message, challenge) {
+  const err = el("div", { class: "msg error", hidden: !message || undefined }, message || "");
+  const user = el("input", { type: CONFIG.authMode === "local" ? "text" : "email", id: "u", autocomplete: "username", required: true });
+  const pass = el("input", { type: "password", id: "p", autocomplete: "current-password", required: CONFIG.authMode !== "local" || undefined });
+  const newPass = el("input", { type: "password", id: "np", autocomplete: "new-password" });
+  const submit = el("button", { class: "primary", type: "submit" }, challenge ? "Set password and sign in" : "Sign in");
+  const localGroups = el("input", { type: "text", id: "g", value: GROUP });
+
+  const form = el("form", { class: "login", onsubmit: async (ev) => {
+    ev.preventDefault();
+    err.hidden = true; submit.disabled = true;
+    try {
+      if (CONFIG.authMode === "local") {
+        store.setItem("ir.username", user.value.trim() || "local-reviewer");
+        store.setItem("ir.localGroups", localGroups.value.trim());
+        store.setItem("ir.idToken", "local");
+        return showApp();
+      }
+      if (challenge) {
+        const data = await cognito("RespondToAuthChallenge", {
+          ChallengeName: "NEW_PASSWORD_REQUIRED", ClientId: CONFIG.clientId, Session: challenge.session,
+          ChallengeResponses: { USERNAME: challenge.username, NEW_PASSWORD: newPass.value } });
+        session.save(data.AuthenticationResult, challenge.username);
+        return showApp();
+      }
+      const username = user.value.trim();
+      const data = await cognito("InitiateAuth", {
+        AuthFlow: "USER_PASSWORD_AUTH", ClientId: CONFIG.clientId,
+        AuthParameters: { USERNAME: username, PASSWORD: pass.value } });
+      if (data.ChallengeName === "NEW_PASSWORD_REQUIRED") {
+        return showLogin("", { session: data.Session, username });
+      }
+      if (data.ChallengeName) throw new Error(`This account needs "${data.ChallengeName}", which this page does not support yet.`);
+      session.save(data.AuthenticationResult, username);
+      showApp();
+    } catch (e) {
+      err.textContent = e.type === "NotAuthorizedException" ? "Incorrect email or password." : e.message;
+      err.hidden = false;
+    } finally { submit.disabled = false; }
+  } },
+    el("div", { class: "login-brand" }, brand()),
+    el("h1", {}, "IR code review"),
+    el("p", { class: "sub" }, challenge ? "Choose a new password to finish signing in." :
+      CONFIG.authMode === "local" ? "Local harness: any name signs in." : "Sign in with your Digilux admin account."),
+    err,
+    challenge ? el("div", { class: "field" }, el("label", { for: "np" }, "New password"), newPass) : [
+      el("div", { class: "field" }, el("label", { for: "u" }, CONFIG.authMode === "local" ? "Name" : "Email"), user),
+      CONFIG.authMode === "local"
+        ? el("div", { class: "field" }, el("label", { for: "g" }, "Groups (comma-separated)"), localGroups)
+        : el("div", { class: "field" }, el("label", { for: "p" }, "Password"), pass),
+    ],
+    submit);
+  mount(el("div", { class: "login-wrap" }, form));
+  (challenge ? newPass : user).focus();
+}
+
+// ── app ────────────────────────────────────────────────────────────────────
+function showApp() {
+  if (CONFIG.authMode === "cognito" && !groups().includes(GROUP)) {
+    return mount(el("div", { class: "login-wrap" }, el("div", { class: "login" },
+      el("div", { class: "login-brand" }, brand()),
+      el("h1", {}, "No reviewer access"),
+      el("p", { class: "sub" }, `Signed in as ${displayName()}. Reviewing IR codes needs membership of the "${GROUP}" group.`),
+      el("button", { onclick: () => signOut() }, "Sign out"))));
+  }
+  state.selected.clear(); state.rowErrors = {};
+  loadAll();
+}
+
+let toastTimer;
+function toast(text) {
+  document.querySelectorAll(".toast").forEach(n => n.remove());
+  const t = el("div", { class: "toast", role: "status" }, text);
+  document.body.append(t);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), 6000);
+}
+
+let pendingFocus = null;
+function render() {
+  const rows = viewRows();
+  const cols = visibleColumns();
+  const pages = Math.max(1, Math.ceil(rows.length / state.pageSize));
+  state.page = Math.min(state.page, pages);
+  const start = (state.page - 1) * state.pageSize;
+  const pageRows = rows.slice(start, start + state.pageSize);
+  const pending = state.status === "PENDING";
+
+  const header = el("header", { class: "top" },
+    brand("IR code review"),
+    el("span", { class: "who" }, displayName()),
+    el("button", { onclick: () => signOut() }, "Sign out"));
+
+  const tabs = el("div", { class: "tabs", role: "tablist" }, STATUSES.map(([key, label]) =>
+    el("button", { role: "tab", "aria-selected": String(state.status === key), onclick: () => {
+      if (state.status === key) return;
+      // A new tab starts unfiltered: a filter chosen for pending rows would
+      // otherwise silently hide history rows.
+      state.status = key; state.selected.clear(); state.rowErrors = {}; state.page = 1;
+      state.filters = {}; state.search = ""; state.openFilter = null;
+      loadAll();
+    } }, label)));
+
+  const searchInput = el("input", { type: "text", id: "global-search", placeholder: "Search all columns or a submission ID (3+ characters)",
+    value: state.search, "aria-label": "Search all columns",
+    oninput: (e) => { state.search = e.target.value; state.page = 1; pendingFocus = "global-search"; render(); } });
+  const toolbar = el("div", { class: "toolbar" },
+    el("div", { class: "search" }, searchInput),
+    el("span", { class: "count" }, state.loading
+      ? `Loading… ${state.rows.length} so far`
+      : `${rows.length} of ${state.rows.length} ${state.status.toLowerCase()}`),
+    el("button", { onclick: loadAll, disabled: state.loading || undefined }, "Refresh"),
+    (() => { const u = !state.loading && updatedText();
+             return u ? el("span", { id: "updated", class: "updated" + (u.stale ? " stale" : ""), title: u.title }, u.text) : null; })());
+
+  // active filter chips
+  const chips = [];
+  if (state.search.trim().length >= MIN_CHARS) chips.push(["Search: " + state.search.trim(), () => { state.search = ""; }]);
+  for (const col of cols) {
+    const f = state.filters[col.key];
+    if (!filterActive(col, f)) continue;
+    const text = col.label + ": " + f.text.trim();
+    chips.push([text, () => { delete state.filters[col.key]; }]);
+  }
+  const chipBar = chips.length ? el("div", { class: "chips" },
+    chips.map(([text, clear]) => el("span", { class: "chip" }, text,
+      el("button", { "aria-label": "Remove filter " + text, onclick: () => { clear(); state.page = 1; render(); } }, "✕"))),
+    el("button", { class: "link", onclick: () => { state.filters = {}; state.search = ""; state.page = 1; render(); } }, "Clear all")) : null;
+
+  // bulk bar
+  const selectedRows = state.rows.filter(r => state.selected.has(r.submission_id));
+  const bulk = pending && selectedRows.length ? el("div", { class: "bulkbar" },
+    el("strong", {}, `${selectedRows.length} selected`),
+    el("button", { class: "link", onclick: () => { state.selected.clear(); render(); } }, "Clear selection"),
+    el("span", { class: "spacer" }),
+    el("button", { class: "ok", onclick: () => bulkApprove(selectedRows) }, `Approve (${selectedRows.length})`),
+    el("button", { class: "danger", onclick: () => rejectDialog(selectedRows) }, `Reject (${selectedRows.length})`)) : null;
+
+  // table
+  const allFilteredSelected = rows.length > 0 && rows.every(r => state.selected.has(r.submission_id));
+  const headRow = el("tr", {},
+    pending ? el("th", { class: "sel" }, el("input", { type: "checkbox", "aria-label": "Select all filtered rows",
+      checked: allFilteredSelected || undefined, disabled: !rows.length || undefined,
+      onchange: (e) => { rows.forEach(r => e.target.checked ? state.selected.add(r.submission_id) : state.selected.delete(r.submission_id)); render(); } })) : null,
+    el("th", { class: "num" }, "S.No"),
+    cols.map(col => headerCell(col)));
+
+  const body = pageRows.map((r, i) => {
+    const err = state.rowErrors[r.submission_id];
+    const tr = el("tr", { class: [state.selected.has(r.submission_id) ? "selected" : "", err ? "failed" : ""].join(" ").trim() || null,
+      onclick: (e) => { if (!e.target.closest("input")) openDetail(r.submission_id); } },
+      pending ? el("td", { class: "sel" }, el("input", { type: "checkbox", "aria-label": "Select " + r.submission_id,
+        checked: state.selected.has(r.submission_id) || undefined,
+        onchange: (e) => { e.target.checked ? state.selected.add(r.submission_id) : state.selected.delete(r.submission_id); render(); } })) : null,
+      el("td", { class: "num muted" }, start + i + 1),
+      cols.map(col => el("td", { class: col.num ? "num" : null }, col.render ? col.render(r) : (r[col.key] ?? ""))));
+    tr.title = "Submission ID: " + r.submission_id + (err ? "\n" + err : "");
+    return tr;
+  });
+
+  let tableBody;
+  if (state.loadError) tableBody = el("div", { class: "empty" }, el("div", { class: "msg error" }, state.loadError));
+  else if (!state.loading && !rows.length) tableBody = el("div", { class: "empty" },
+    state.rows.length ? "No submissions match these filters." : `No ${state.status.toLowerCase()} submissions.`);
+
+  const table = el("div", { class: "table-wrap" },
+    el("table", {}, el("thead", {}, headRow), el("tbody", {}, body)), tableBody);
+
+  const pager = rows.length > 0 ? el("div", { class: "pager" },
+    el("span", {}, `Rows ${start + 1}–${start + pageRows.length} of ${rows.length}`),
+    el("select", { "aria-label": "Rows per page", onchange: (e) => { state.pageSize = Number(e.target.value); state.page = 1; render(); } },
+      [25, 50, 100, 200].map(n => el("option", { value: n, selected: n === state.pageSize || undefined }, `${n} per page`))),
+    el("button", { disabled: state.page <= 1 || undefined, onclick: () => { state.page--; render(); } }, "‹ Prev"),
+    el("span", {}, `Page ${state.page} of ${pages}`),
+    el("button", { disabled: state.page >= pages || undefined, onclick: () => { state.page++; render(); } }, "Next ›")) : null;
+
+  mount(header, el("main", {}, tabs, toolbar, chipBar, bulk, table, pager));
+  if (pendingFocus) {
+    const node = document.getElementById(pendingFocus);
+    if (node) { node.focus(); if (node.setSelectionRange && node.type === "text") node.setSelectionRange(node.value.length, node.value.length); }
+    pendingFocus = null;
+  }
+}
+
+function headerCell(col) {
+  const f = state.filters[col.key] || {};
+  const active = filterActive(col, f);
+  const sorted = state.sort.key === col.key ? state.sort.dir : null;
+  const th = el("th", { class: [col.num ? "num" : "", col.wrap ? "wrap" : ""].join(" ").trim() || null,
+    "aria-sort": sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none" });
+  const label = col.search
+    ? el("button", { class: "label" + (active ? " active" : ""), title: "Search " + col.label,
+        "aria-expanded": String(state.openFilter === col.key),
+        onclick: () => { state.openFilter = state.openFilter === col.key ? null : col.key;
+                         pendingFocus = state.openFilter ? "f-" + col.key : null; render(); } }, col.label)
+    : el("span", { class: "label plain" }, col.label);
+  const sort = el("button", { class: "sort" + (sorted ? " on" : ""), "aria-label": `Sort by ${col.label}`,
+    title: sorted === "asc" ? "Sorted ascending — click for descending" : sorted === "desc" ? "Sorted descending — click to clear" : "Sort ascending",
+    onclick: () => {
+      state.sort = sorted === "asc" ? { key: col.key, dir: "desc" } : sorted === "desc" ? { key: null, dir: null } : { key: col.key, dir: "asc" };
+      render();
+    } }, sorted === "asc" ? "▲" : sorted === "desc" ? "▼" : "▲▼");
+  th.append(el("div", { class: "head" }, label, sort));
+  if (col.search && state.openFilter === col.key) th.append(filterEditor(col, f));
+  return th;
+}
+
+function setFilter(col, patch, focusId) {
+  state.filters[col.key] = { ...(state.filters[col.key] || {}), ...patch };
+  state.page = 1; pendingFocus = focusId || null; render();
+}
+
+function filterEditor(col, f) {
+  const id = "f-" + col.key;
+  const need = minChars(col);
+  const len = (f.text || "").trim().length;
+  return el("div", { class: "filter" },
+    el("input", { type: "text", id, value: f.text || "", placeholder: `Type ${need}+ characters`,
+      "aria-label": "Search " + col.label,
+      oninput: (e) => setFilter(col, { text: e.target.value }, id),
+      onkeydown: (e) => { if (e.key === "Escape") { state.openFilter = null; render(); } } }),
+    len > 0 && len < need ? el("span", { class: "hint" }, `${need - len} more character${need - len > 1 ? "s" : ""}…`) : null);
+}
+
+// ── bulk actions ───────────────────────────────────────────────────────────
+function overlay(content, onClose) {
+  const scrim = el("div", { class: "scrim top", onclick: () => close() });
+  const box = el("div", { class: "dialog", role: "dialog", "aria-modal": "true" }, content);
+  function close() { scrim.remove(); box.remove(); document.removeEventListener("keydown", esc); if (onClose) onClose(); }
+  function esc(e) { if (e.key === "Escape") close(); }
+  document.addEventListener("keydown", esc);
+  document.body.append(scrim, box);
+  return { box, close };
+}
+
+async function runBulk(action, ids, extra, progress) {
+  const results = [];
+  for (let i = 0; i < ids.length; i += BULK_CHUNK) {
+    const chunk = ids.slice(i, i + BULK_CHUNK);
+    progress.textContent = `Processing ${Math.min(i + chunk.length, ids.length)} of ${ids.length}…`;
+    try {
+      const data = await api("POST", "/submissions/bulk", { action, submission_ids: chunk, ...extra });
+      results.push(...data.results);
+    } catch (e) {
+      chunk.forEach(id => results.push({ submission_id: id, ok: false, code: e.code || "ERROR", message: e.message }));
+    }
+  }
+  return results;
+}
+
+function describeFailure(r) {
+  if (r.code === "MASTER_CODE_EXISTS") return "differs from the master code — review it on its own";
+  if (r.code === "SUBMISSION_ALREADY_REVIEWED") {
+    const d = r.details || {};
+    return `already ${String(d.review_status || "reviewed").toLowerCase()}${d.reviewed_by ? " by " + d.reviewed_by : ""}`;
+  }
+  return r.message || r.code;
+}
+
+function showResults(action, results, skipped) {
+  const ok = results.filter(r => r.ok);
+  const bad = results.filter(r => !r.ok);
+  state.rowErrors = {};
+  bad.forEach(r => { state.rowErrors[r.submission_id] = describeFailure(r); });
+  state.selected = new Set(bad.map(r => r.submission_id));
+  const lines = [];
+  if (skipped.length) lines.push(`${skipped.length} skipped: they differ from the master code and must be reviewed one at a time.`);
+  const { box, close } = overlay([
+    el("h2", {}, `${ok.length} ${action === "approve" ? "approved" : "rejected"}` + (bad.length ? `, ${bad.length} failed` : "")),
+    lines.map(t => el("p", {}, t)),
+    bad.length ? [el("p", {}, "These stay selected so you can retry or review them:"),
+      el("div", { class: "results" }, bad.map(r => el("div", {}, el("span", { class: "mono" }, r.submission_id.slice(0, 8) + "… "), describeFailure(r))))] : null,
+    el("div", { class: "actions" }, el("button", { class: "primary", onclick: () => close() }, "Done")),
+  ], () => loadAll());
+  box.querySelector("button.primary").focus();
+}
+
+function bulkApprove(rows) {
+  const skipped = rows.filter(r => r.master_comparison === "DIFFERS_FROM_MASTER");
+  const toApprove = rows.filter(r => r.master_comparison !== "DIFFERS_FROM_MASTER");
+  const note = el("textarea", { id: "approve-note", maxlength: "500", placeholder: "Optional note, saved with each approval" });
+  const progress = el("div", { class: "progress" });
+  const go = el("button", { class: "ok", disabled: !toApprove.length || undefined }, `Approve ${toApprove.length}`);
+  const { close } = overlay([
+    el("h2", {}, `Approve ${toApprove.length} submission${toApprove.length === 1 ? "" : "s"}?`),
+    el("p", {}, "Each approved code becomes the master code for its button and is served to controllers."),
+    skipped.length ? el("div", { class: "msg info" },
+      `${skipped.length} selected submission${skipped.length === 1 ? " differs" : "s differ"} from the existing master code and will be skipped. Open ${skipped.length === 1 ? "it" : "each one"} to decide individually.`) : null,
+    el("div", { class: "field" }, el("label", { for: "approve-note" }, "Note (optional)"), note),
+    progress,
+    el("div", { class: "actions" }, el("button", { onclick: () => close() }, "Cancel"), go),
+  ]);
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    const results = await runBulk("approve", toApprove.map(r => r.submission_id),
+      note.value.trim() ? { note: note.value.trim() } : {}, progress);
+    close();
+    showResults("approve", results, skipped);
+  });
+}
+
+function reasonField(idSuffix) {
+  const text = el("textarea", { id: "reason-" + idSuffix, maxlength: "500", required: true,
+    placeholder: "Why is this code being rejected? The reason is stored with the submission." });
+  const counter = el("div", { class: "counter" }, "0 / 500");
+  const presets = el("select", { "aria-label": "Common reasons", onchange: (e) => {
+    if (e.target.value) { text.value = e.target.value; text.dispatchEvent(new Event("input")); }
+    e.target.value = ""; } },
+    el("option", { value: "" }, "Pick a common reason…"), REJECT_PRESETS.map(p => el("option", { value: p }, p)));
+  text.addEventListener("input", () => { counter.textContent = `${text.value.length} / 500`; });
+  return { text, node: el("div", { class: "field" },
+    el("label", { for: "reason-" + idSuffix }, "Reason for rejection (required)"), presets, text, counter) };
+}
+
+function rejectDialog(rows) {
+  const reason = reasonField("bulk");
+  const progress = el("div", { class: "progress" });
+  const err = el("div", { class: "msg error", hidden: true });
+  const go = el("button", { class: "danger", disabled: true }, `Reject ${rows.length}`);
+  reason.text.addEventListener("input", () => { go.disabled = reason.text.value.trim().length < 5; });
+  const { close } = overlay([
+    el("h2", {}, `Reject ${rows.length} submission${rows.length === 1 ? "" : "s"}?`),
+    el("p", {}, "The same reason is saved on every selected submission. Rejected codes are never served."),
+    err, reason.node, progress,
+    el("div", { class: "actions" }, el("button", { onclick: () => close() }, "Cancel"), go),
+  ]);
+  reason.text.focus();
+  go.addEventListener("click", async () => {
+    const text = reason.text.value.trim();
+    if (text.length < 5) { err.textContent = "Please give a reason of at least 5 characters."; err.hidden = false; return; }
+    go.disabled = true;
+    const results = await runBulk("reject", rows.map(r => r.submission_id), { reason: text }, progress);
+    close();
+    showResults("reject", results, []);
+  });
+}
+
+// ── detail drawer ──────────────────────────────────────────────────────────
+async function openDetail(sid) {
+  const scrim = el("div", { class: "scrim", onclick: () => close() });
+  const bodyNode = el("div", { class: "body" }, el("p", { class: "muted" }, "Loading…"));
+  const footer = el("footer", { hidden: true });
+  const drawer = el("aside", { class: "drawer", role: "dialog", "aria-modal": "true", "aria-label": "Submission details" },
+    el("header", {}, el("h2", {}, "Submission"), el("span", { class: "mono muted" }, sid),
+      el("button", { class: "close", onclick: () => close() }, "Close")),
+    bodyNode, footer);
+  let changed = false;
+  function close() { scrim.remove(); drawer.remove(); document.removeEventListener("keydown", esc); if (changed) loadAll(); }
+  function esc(e) { if (e.key === "Escape" && !document.querySelector(".dialog")) close(); }
+  document.addEventListener("keydown", esc);
+  document.body.append(scrim, drawer);
+
+  let d;
+  try { d = await api("GET", "/submissions/" + encodeURIComponent(sid)); }
+  catch (e) { bodyNode.replaceChildren(el("div", { class: "msg error" }, e.message)); return; }
+
+  const [cmpText, cmpClass] = COMPARISON[d.master_comparison] || [d.master_comparison || "—", "new"];
+  const rows = [
+    ["Status", d.review_status], ["Manufacturer", d.manufacturer], ["Device type", d.device_type],
+    ["Model number", d.model_number], ["Button name", `${d.button_name} (operation ${d.operation_id})`],
+    ["Compared with master", el("span", { class: "badge " + cmpClass }, cmpText)],
+    ["Submitted by", d.submitted_by], ["Controllers", `${d.controller_count} (${(d.controllers_sample || []).join(", ")})`],
+    ["Submission count", d.submission_count], ["First submitted", fmtDate(d.first_submitted_at)],
+    ["Last submitted", fmtDate(d.last_submitted_at)],
+    d.reviewed_by ? ["Reviewed by", `${d.reviewed_by} · ${fmtDate(d.reviewed_at)}`] : null,
+    d.review_note ? ["Review note", d.review_note] : null,
+    d.last_rejection ? ["Last rejection", typeof d.last_rejection === "object" ? (d.last_rejection.reason || JSON.stringify(d.last_rejection)) : d.last_rejection] : null,
+  ].filter(Boolean);
+  const pretty = (v) => el("pre", {}, v ? JSON.stringify(v, null, 2) : "—");
+  bodyNode.replaceChildren(
+    el("dl", { class: "kv" }, rows.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v ?? "")])),
+    el("div", { class: "codes" },
+      el("div", {}, el("h3", {}, "Submitted code"), pretty(d.button_code)),
+      el("div", {}, el("h3", {}, d.master ? `Current master (approved by ${d.master.approved_by || "—"})` : "Current master"),
+        d.master ? pretty(d.master.button_code) : el("p", { class: "muted" }, "No master code yet for this button."))));
+
+  if (d.review_status !== "PENDING") return;
+  const differs = d.master_comparison === "DIFFERS_FROM_MASTER";
+  const err = el("div", { class: "msg error", hidden: true });
+  const replace = el("input", { type: "checkbox", id: "replace" });
+  const note = el("input", { type: "text", maxlength: "500", placeholder: "Optional note", "aria-label": "Approval note" });
+  const approve = el("button", { class: "ok", disabled: differs || undefined }, differs ? "Replace master and approve" : "Approve");
+  const reject = el("button", { class: "danger" }, "Reject…");
+  replace.addEventListener("change", () => { approve.disabled = !replace.checked; });
+  footer.replaceChildren(err,
+    differs ? el("label", { class: "check" }, replace,
+      el("span", {}, "Replace the existing master code with this one. Controllers will receive the new code from now on.")) : null,
+    note,
+    el("div", { class: "actions" }, reject, approve));
+  footer.hidden = false;
+
+  approve.addEventListener("click", async () => {
+    approve.disabled = true; err.hidden = true;
+    try {
+      const body = { replace_master: differs && replace.checked };
+      if (note.value.trim()) body.note = note.value.trim();
+      const r = await api("POST", `/submissions/${encodeURIComponent(sid)}/approve`, body);
+      changed = true; close();
+      toast(r.master_action === "REPLACED" ? "Approved. The master code was replaced." : "Approved.");
+    } catch (e) {
+      err.textContent = e.code === "MASTER_CODE_EXISTS" ? "A different master code exists. Tick the box to replace it." : e.message;
+      err.hidden = false; approve.disabled = differs && !replace.checked;
+    }
+  });
+  reject.addEventListener("click", () => {
+    const reason = reasonField("one");
+    const go = el("button", { class: "danger", disabled: true }, "Reject");
+    const derr = el("div", { class: "msg error", hidden: true });
+    reason.text.addEventListener("input", () => { go.disabled = reason.text.value.trim().length < 5; });
+    const dlg = overlay([el("h2", {}, "Reject this submission?"), derr, reason.node,
+      el("div", { class: "actions" }, el("button", { onclick: () => dlg.close() }, "Cancel"), go)]);
+    reason.text.focus();
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      try {
+        await api("POST", `/submissions/${encodeURIComponent(sid)}/reject`, { reason: reason.text.value.trim() });
+        dlg.close(); changed = true; close(); toast("Rejected.");
+      } catch (e) { derr.textContent = e.message; derr.hidden = false; go.disabled = false; }
+    });
+  });
+}
+
+// ── start ──────────────────────────────────────────────────────────────────
+if (!CONFIG) {
+  document.body.textContent = "This page was not configured.";
+} else if (session.idToken) {
+  showApp();
+} else {
+  showLogin();
+}
+</script>
+</body>
+</html>

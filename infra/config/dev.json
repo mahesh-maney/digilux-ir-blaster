@@ -54,7 +54,7 @@
     },
     "review": {
       "memory": 256,
-      "timeout": 15,
+      "timeout": 28,
       "rateLimitEnabled": true
     }
   },
@@ -72,6 +72,9 @@
   "controllerRoleAlias": "digilux-ir-controller",
   "controllerCredentialSeconds": 3600,
   "reviewerGroup": "admin",
+  "reviewUiCognitoClientId": "q7189jitfkk4ttesepkgls491",
+  "reviewUiLogoFile": "review_ui/assets/digilux-logo.png",
+  "reviewUiLogoAlt": "Digilux",
   "submissionRetentionDays": {
     "APPROVED": null,
     "REJECTED": 90,

@@ -8,7 +8,13 @@ DynamoDB, SNS, Secrets Manager and IoT. No AWS account, no deploy, no Docker.
 ./.venv/bin/python tools/local_api.py --verify              # IoT + subscription checks
 ./.venv/bin/python tools/local_api.py --rate-limit          # token bucket on
 ./.venv/bin/python tools/local_api.py --verify --rate-limit --port 8000
+./.venv/bin/python tools/local_api.py --demo-submissions 120   # data for the review page
 ```
+
+The review web page is served at `http://127.0.0.1:8000/review`. Locally any
+name signs in; the groups box sets `X-Local-Groups` (leave `admin` to review).
+`--demo-submissions N` learns about N codes through the real handlers, with
+repeats, a few approved masters and some codes that differ from them.
 
 The server binds `127.0.0.1` only and seeds itself on start: the full button
 dictionary, the pagination secret, and two registered

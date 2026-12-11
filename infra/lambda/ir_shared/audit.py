@@ -14,6 +14,7 @@ A failed audit write must not lose the business outcome, but it must be
 visible — logged as ERROR plus an AuditWriteFailure metric.
 """
 import os
+import secrets
 import time
 
 import boto3
@@ -39,7 +40,10 @@ def record(record_type: str, action: str, outcome: str, *, actor: str,
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     item = {
         "record_type": str(record_type).upper(),
-        "sk": f"{ts}#{request_id or '-'}",
+        # The random suffix keeps two records of one request in the same second
+        # apart (a bulk review audits every submission under one request id);
+        # without it the second put would overwrite the first.
+        "sk": f"{ts}#{request_id or '-'}#{secrets.token_hex(4)}",
         "action": action,
         "outcome": outcome,
         "actor": actor,

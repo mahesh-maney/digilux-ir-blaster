@@ -24,7 +24,8 @@ python tests/run_all.py                # every test suite, no AWS needed
 |---|---|
 | `digilux-ir-storage` | KMS key `alias/digilux-ir-data` and 7 DynamoDB tables (below) |
 | `digilux-ir-lambda` | 6 Lambdas with their own roles and log groups, SNS topic `digilux-ir-alerts`, the conflict stream consumer and its failure queue |
-| `digilux-ir-api` | REST API `/api/v1/ir/...` (stage `dev`), the Cognito authorizer, controller role `digilux-ir-controller-role` and IoT role alias `digilux-ir-controller` |
+| `digilux-ir-review-ui` | Private S3 bucket (no public access, HTTPS only) holding the review page `review/index.html` |
+| `digilux-ir-api` | REST API `/api/v1/ir/...` (stage `dev`), the Cognito authorizer, controller role `digilux-ir-controller-role` and IoT role alias `digilux-ir-controller`; `GET /review` serves the review page from the bucket |
 | `digilux-ir-alarms` | 22 CloudWatch alarms, all notifying `digilux-ir-alerts` |
 
 ### Tables
@@ -92,6 +93,8 @@ run by `tests/test_stacks.py`.
 | GET | `/api/v1/ir/submissions/{submission_id}` | reviewer | review |
 | POST | `/api/v1/ir/submissions/{submission_id}/approve` | reviewer | review |
 | POST | `/api/v1/ir/submissions/{submission_id}/reject` | reviewer | review |
+| POST | `/api/v1/ir/submissions/bulk` | reviewer | review |
+| GET | `/review` | anyone (static page) | S3, read by an API role |
 
 Request and response examples, status codes and error codes:
 `../IR_Blaster_Architecture.md` section 8.
@@ -166,6 +169,23 @@ and emits metrics.
 - **Rollback.** Every Lambda publishes a version behind alias `live`; rolling
   back is repointing the alias.
 
+## Review web page
+
+`review_ui/index.html` is the whole page: sign-in, the pending list with
+search, column filters and sorting, bulk approve/reject, and a detail panel.
+`review_ui/render.py` fills in the settings (Cognito client, reviewer group,
+logo) at synth time and computes a Content-Security-Policy that allows only
+the page's own script and style, calls to itself and Cognito, and `data:`
+images. The policy is stored as object metadata and returned by the API.
+
+- **URL:** the `ReviewPageUrl` output of `digilux-ir-api` (`https://<api>/dev/review`).
+- **Who:** any user in `reviewerGroup`; others see "No reviewer access".
+- **Bulk:** the page sends up to 50 ids per `/submissions/bulk` call. Approving
+  skips codes that differ from their master; those are approved one at a time
+  from the detail panel with "Replace the existing master code".
+- **Locally:** `./.venv/bin/python tools/local_api.py --demo-submissions 120`,
+  then open `http://127.0.0.1:8000/review` (any name signs in).
+
 ## Button dictionary
 
 `lambda/ir_shared/button_dictionary.py` is the seed; at runtime the API reads
@@ -179,6 +199,8 @@ to a different button**, because that ID is a firmware contract.
 | Key | Meaning |
 |---|---|
 | `reviewerGroup` | Cognito group allowed to review (`admin`) |
+| `reviewUiCognitoClientId` | Cognito app client the review page signs in with (`digilux`; password sign-in, no secret) |
+| `reviewUiLogoFile`, `reviewUiLogoAlt` | Logo shown on the review page (path relative to `infra/`; png/jpg/svg/webp, under 200 KB), embedded into the page at deploy |
 | `submissionRetentionDays` | Days kept per final status; `null` = keep (`APPROVED: null`, `REJECTED: 90`, `SUPERSEDED: 90`) |
 | `auditRetentionDays` | Days audit rows are kept (90) |
 | `verifyController`, `subscriptionsTable`, `controllerThingTypes` | Controller registration checks |
@@ -211,6 +233,6 @@ to a different button**, because that ID is a firmware contract.
 
 ## Tests
 
-`tests/run_all.py` runs all 16 suites (594 checks) against moto, plus the
+`tests/run_all.py` runs all 16 suites (638 checks) against moto, plus the
 synthesized stacks; details in `README_tests.md`. Local end-to-end runs:
 `tools/local_api.py` with the collections in `postman/`.

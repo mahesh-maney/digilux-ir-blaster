@@ -19,6 +19,7 @@ from stacks.storage_stack import StorageStack
 from stacks.lambda_stack import LambdaStack
 from stacks.api_stack import ApiStack
 from stacks.alarms_stack import AlarmsStack
+from stacks.review_ui_stack import ReviewUiStack
 
 CONFIG_DIR = os.path.join(os.path.dirname(__file__), "config")
 
@@ -63,6 +64,10 @@ lambdas = LambdaStack(
     **stack_kwargs,
 )
 
+review_ui = ReviewUiStack(
+    app, f"{prefix}-review-ui", stack_name=f"{prefix}-review-ui", **stack_kwargs
+)
+
 api = ApiStack(
     app,
     f"{prefix}-api",
@@ -71,6 +76,8 @@ api = ApiStack(
     codes_fn=lambdas.codes_fn,
     learn_fn=lambdas.learn_fn,
     review_fn=lambdas.review_fn,
+    review_ui_bucket=review_ui.bucket,
+    review_ui_key=review_ui.page_key,
     **stack_kwargs,
 )
 

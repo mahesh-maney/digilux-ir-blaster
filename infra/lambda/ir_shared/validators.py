@@ -295,3 +295,35 @@ def validate_approve(payload: dict) -> dict:
 
 def validate_reject(payload: dict) -> dict:
     return {"reason": _review_text(payload, "reason", True)}
+
+
+def validate_bulk(payload: dict, max_ids: int) -> dict:
+    """Bulk review body: an action, 1..max_ids unique submission ids, and the
+    reason (reject, required) or note (approve, optional) for the whole batch."""
+    payload = payload or {}
+    action = str(payload.get("action") or "").strip().lower()
+    if action not in ("approve", "reject"):
+        raise errors.AppError("INVALID_REQUEST", "action must be approve or reject",
+                              details={"field": "action"})
+    ids = payload.get("submission_ids")
+    if not isinstance(ids, list) or not ids:
+        raise errors.AppError("INVALID_REQUEST", "submission_ids must be a non-empty list",
+                              details={"field": "submission_ids"})
+    if len(ids) > max_ids:
+        raise errors.AppError("INVALID_REQUEST",
+                              f"at most {max_ids} submission_ids per request",
+                              details={"field": "submission_ids", "max": max_ids})
+    clean = []
+    for value in ids:
+        sid = validate_submission_id(value)
+        if sid not in clean:
+            clean.append(sid)
+    if action == "reject":
+        return {"action": action, "submission_ids": clean,
+                "reason": _review_text(payload, "reason", True), "note": None}
+    if payload.get("replace_master"):
+        raise errors.AppError("INVALID_REQUEST",
+                              "replace_master is not allowed in bulk; approve that "
+                              "submission on its own", details={"field": "replace_master"})
+    return {"action": action, "submission_ids": clean,
+            "reason": None, "note": _review_text(payload, "note", False)}
