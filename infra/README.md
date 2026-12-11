@@ -62,10 +62,12 @@ run by `tests/test_stacks.py`.
 |---|---|---|
 | App user | Cognito ID token from pool `ap-south-1_h1o8s7257` | read the catalog and `GET /codes` |
 | Reviewer | the same token, with the existing group `admin` in `cognito:groups` (`reviewerGroup` in config) | everything an app user may, plus list, approve and reject submissions |
+| Viewer | the same token, for a user whose Cognito `sub` is in `reviewViewers` in config | everything an app user may, plus list and open submissions (read-only) |
 | Controller | AWS signature (SigV4) with 1-hour credentials the IoT credentials provider issues for its device certificate | learn and download |
 
 - IR creates no Cognito groups. A user outside the reviewer group gets
-  `403 REVIEWER_NOT_AUTHORIZED` on the review routes.
+  `403 REVIEWER_NOT_AUTHORIZED` on the review routes; a viewer gets it only on
+  approve, reject and bulk.
 - A user token can never learn or bulk-download. A controller can never review:
   the controller role may invoke only learn and download.
 - The controller ID is the IoT thing its certificate is attached to, never a
@@ -179,12 +181,15 @@ the page's own script and style, calls to itself and Cognito, and `data:`
 images. The policy is stored as object metadata and returned by the API.
 
 - **URL:** the `ReviewPageUrl` output of `digilux-ir-api` (`https://<api>/dev/review`).
-- **Who:** any user in `reviewerGroup`; others see "No reviewer access".
+- **Who:** any user in `reviewerGroup` reviews. Users listed in
+  `reviewViewers` see the same page marked "View only", with no selection,
+  bulk bar or Approve/Reject. Everyone else sees "No access".
 - **Bulk:** the page sends up to 50 ids per `/submissions/bulk` call. Approving
   skips codes that differ from their master; those are approved one at a time
   from the detail panel with "Replace the existing master code".
-- **Locally:** `./.venv/bin/python tools/local_api.py --demo-submissions 120`,
-  then open `http://127.0.0.1:8000/review` (any name signs in).
+- **Locally:** `./.venv/bin/python tools/local_api.py --demo-submissions 120 --review-viewer tester`,
+  then open `http://127.0.0.1:8000/review` (any name signs in; `tester` with
+  Groups empty is view-only).
 
 ## Button dictionary
 
@@ -199,6 +204,7 @@ to a different button**, because that ID is a firmware contract.
 | Key | Meaning |
 |---|---|
 | `reviewerGroup` | Cognito group allowed to review (`admin`) |
+| `reviewViewers` | read-only viewers: `[{"email": ..., "sub": ...}]`. Only the Cognito `sub` (UUID) is used, since users can change their email; the email is a label. A malformed sub fails synth. Find a sub with `aws cognito-idp admin-get-user`. |
 | `reviewUiCognitoClientId` | Cognito app client the review page signs in with (`digilux`; password sign-in, no secret) |
 | `reviewUiLogoFile`, `reviewUiLogoAlt` | Logo shown on the review page (path relative to `infra/`; png/jpg/svg/webp, under 200 KB), embedded into the page at deploy |
 | `submissionRetentionDays` | Days kept per final status; `null` = keep (`APPROVED: null`, `REJECTED: 90`, `SUPERSEDED: 90`) |
@@ -233,6 +239,6 @@ to a different button**, because that ID is a firmware contract.
 
 ## Tests
 
-`tests/run_all.py` runs all 16 suites (638 checks) against moto, plus the
+`tests/run_all.py` runs all 16 suites (655 checks) against moto, plus the
 synthesized stacks; details in `README_tests.md`. Local end-to-end runs:
 `tools/local_api.py` with the collections in `postman/`.

@@ -54,6 +54,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 header.top { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--brand); }
 header.top h1 { font-size: 16px; margin: 0; }
 header.top .who { margin-left: auto; color: #c3c9d4; }
+header.top .viewonly { background: #2b3445; color: #ffd98a; border: 1px solid #4a5568; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; }
 header.top button { background: transparent; color: #fff; border-color: rgba(255,255,255,.35); }
 main { padding: 16px 20px 40px; }
 .tabs { display: flex; gap: 4px; margin-bottom: 12px; }
@@ -211,6 +212,14 @@ function groups() {
   if (Array.isArray(g)) return g;
   return typeof g === "string" ? g.replace(/[\[\]]/g, "").split(/[\s,]+/).filter(Boolean) : [];
 }
+// Reviewers (the GROUP) can approve and reject. Anyone else who signs in may
+// still be a read-only viewer (listed in the API's config): the API decides,
+// so the page just tries to load and hides every action for non-reviewers.
+function canReview() {
+  const g = CONFIG.authMode === "cognito" ? groups()
+    : (store.getItem("ir.localGroups") ?? GROUP).split(/[\s,]+/).filter(Boolean);
+  return g.includes(GROUP);
+}
 function displayName() { const c = claims(); return c.email || c["cognito:username"] || session.username || ""; }
 
 async function cognito(target, body) {
@@ -254,7 +263,8 @@ async function api(method, path, body, retried) {
   const headers = { "Content-Type": "application/json" };
   if (CONFIG.authMode === "local") {
     headers["X-Local-Sub"] = session.username || "local-reviewer";
-    headers["X-Local-Groups"] = store.getItem("ir.localGroups") || GROUP;
+    const localGroups = store.getItem("ir.localGroups") ?? GROUP;
+    if (localGroups) headers["X-Local-Groups"] = localGroups;
   } else {
     headers["Authorization"] = session.idToken || "";
   }
@@ -365,9 +375,8 @@ async function loadAll() {
     } while (token);
   } catch (e) {
     if (seq !== loadSeq) return;
-    state.loadError = e.code === "REVIEWER_NOT_AUTHORIZED"
-      ? "Your account is not in the reviewer group, so it cannot see submissions."
-      : e.message;
+    if (e.code === "REVIEWER_NOT_AUTHORIZED") return showNoAccess();
+    state.loadError = e.message;
   }
   if (seq === loadSeq) {
     state.loading = false;
@@ -461,14 +470,17 @@ function showLogin(message, challenge) {
 }
 
 // ── app ────────────────────────────────────────────────────────────────────
+function showNoAccess() {
+  mount(el("div", { class: "login-wrap" }, el("div", { class: "login" },
+    el("div", { class: "login-brand" }, brand()),
+    el("h1", {}, "No access"),
+    el("p", { class: "sub" }, `Signed in as ${displayName()}. This account can neither review nor view IR submissions. ` +
+      `Reviewing needs the "${GROUP}" group; view-only access is granted per account by the IR team.`),
+    el("button", { onclick: () => signOut() }, "Sign out"))));
+}
+
 function showApp() {
-  if (CONFIG.authMode === "cognito" && !groups().includes(GROUP)) {
-    return mount(el("div", { class: "login-wrap" }, el("div", { class: "login" },
-      el("div", { class: "login-brand" }, brand()),
-      el("h1", {}, "No reviewer access"),
-      el("p", { class: "sub" }, `Signed in as ${displayName()}. Reviewing IR codes needs membership of the "${GROUP}" group.`),
-      el("button", { onclick: () => signOut() }, "Sign out"))));
-  }
+  state.canReview = canReview();
   state.selected.clear(); state.rowErrors = {};
   loadAll();
 }
@@ -490,11 +502,13 @@ function render() {
   state.page = Math.min(state.page, pages);
   const start = (state.page - 1) * state.pageSize;
   const pageRows = rows.slice(start, start + state.pageSize);
-  const pending = state.status === "PENDING";
+  // Selection and bulk actions exist only for reviewers on the Pending tab.
+  const pending = state.status === "PENDING" && state.canReview;
 
   const header = el("header", { class: "top" },
     brand("IR code review"),
     el("span", { class: "who" }, displayName()),
+    state.canReview ? null : el("span", { class: "badge viewonly", title: "You can browse submissions but not approve or reject them." }, "View only"),
     el("button", { onclick: () => signOut() }, "Sign out"));
 
   const tabs = el("div", { class: "tabs", role: "tablist" }, STATUSES.map(([key, label]) =>
@@ -780,7 +794,7 @@ async function openDetail(sid) {
       el("div", {}, el("h3", {}, d.master ? `Current master (approved by ${d.master.approved_by || "—"})` : "Current master"),
         d.master ? pretty(d.master.button_code) : el("p", { class: "muted" }, "No master code yet for this button."))));
 
-  if (d.review_status !== "PENDING") return;
+  if (d.review_status !== "PENDING" || !state.canReview) return;
   const differs = d.master_comparison === "DIFFERS_FROM_MASTER";
   const err = el("div", { class: "msg error", hidden: true });
   const replace = el("input", { type: "checkbox", id: "replace" });

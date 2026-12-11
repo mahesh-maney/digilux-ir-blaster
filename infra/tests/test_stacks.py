@@ -158,6 +158,17 @@ check("review Lambda gets the retention config",
       json.loads(env_vars.get("SUBMISSION_RETENTION_DAYS", "{}"))
       == config["submissionRetentionDays"], env_vars.get("SUBMISSION_RETENTION_DAYS"))
 check("review Lambda is rate limited", env_vars.get("RATE_LIMIT_ENABLED") == "true")
+check("review Lambda gets the read-only viewers' Cognito subs from config",
+      env_vars.get("REVIEW_VIEWERS") == ",".join(v["sub"] for v in config.get("reviewViewers", []))
+      and "@" not in env_vars.get("REVIEW_VIEWERS", ""), env_vars.get("REVIEW_VIEWERS"))
+from stacks.lambda_stack import _review_viewer_subs  # noqa: E402
+for bad in ([{"email": "a@b.c"}], [{"sub": "a@b.c"}], [{"sub": "not-a-uuid"}]):
+    try:
+        _review_viewer_subs({"reviewViewers": bad}); ok = False
+    except ValueError:
+        ok = True
+    check(f"reviewViewers {bad!r} fails synth", ok)
+check("reviewViewers is optional", _review_viewer_subs({}) == [])
 check("every IR Lambda gets the audit retention from config",
       all(f.get("Environment", {}).get("Variables", {}).get("AUDIT_RETENTION_DAYS")
           == str(config["auditRetentionDays"])

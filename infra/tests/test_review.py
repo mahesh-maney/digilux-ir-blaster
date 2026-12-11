@@ -700,6 +700,38 @@ with mock_aws():
           status == 200 and all(r["code"] == "SERVICE_UNAVAILABLE" for r in body["data"]["results"])
           and body["data"]["failed"] == 2, (status, body))
 
+    # ══ read-only viewers (REVIEW_VIEWERS) ═════════════════════════════════
+    os.environ["REVIEW_VIEWERS"] = "Viewer-1, viewer-2"
+    v = learn("ctrl-v", "0a0b0c0d", button="MENU")
+    sid_v = v["submission_id"]
+    status, body = call("GET", "/api/v1/ir/submissions", groups=None, sub="viewer-1")
+    check("viewer: list -> 200", status == 200, (status, body))
+    status, body = call("GET", f"/api/v1/ir/submissions/{sid_v}", groups=None, sub="viewer-1", sid=sid_v)
+    check("viewer: detail -> 200 with the code", status == 200 and body["data"]["button_code"], (status, body))
+    for label, method, path, payload in (
+            ("approve", "POST", f"/api/v1/ir/submissions/{sid_v}/approve", {}),
+            ("reject", "POST", f"/api/v1/ir/submissions/{sid_v}/reject", {"reason": "not mine"}),
+            ("bulk approve", "POST", "/api/v1/ir/submissions/bulk",
+             {"action": "approve", "submission_ids": [sid_v]}),
+            ("bulk with a bad body", "POST", "/api/v1/ir/submissions/bulk", {"action": "nuke"})):
+        status, body = call(method, path, groups="sub-user", sub="viewer-1", body=payload,
+                            sid=sid_v if "{" not in path and sid_v in path else None)
+        check(f"viewer: {label} -> 403 REVIEWER_NOT_AUTHORIZED",
+              status == 403 and body["error"]["error_code"] == "REVIEWER_NOT_AUTHORIZED"
+              and body["error"]["details"]["required"] == "review", (status, body))
+    check("viewer: nothing was reviewed", row(sid_v)["review_status"] == "PENDING", row(sid_v))
+    status, _ = call("GET", "/api/v1/ir/submissions", groups=None, sub="viewer-3")
+    check("a user not in the viewer list is still refused", status == 403, status)
+    ident = validators.user_identity({"sub": "viewer-2", "cognito:groups": "admin"})
+    check("a reviewer listed as viewer keeps full review", "review" in ident["roles"], ident)
+    ident = validators.user_identity({"sub": "viewer-2", "email": "viewer-1"})
+    check("viewers match on sub, never on email", ident["roles"] == {"read", "review:view"}, ident)
+    ident = validators.user_identity({"sub": "someone", "email": "Viewer-1"})
+    check("an email equal to a viewer sub grants nothing", ident["roles"] == {"read"}, ident)
+    os.environ["REVIEW_VIEWERS"] = ""
+    status, _ = call("GET", "/api/v1/ir/submissions", groups=None, sub="viewer-1")
+    check("removing a viewer from config takes their access away", status == 403, status)
+
     # ══ races ══════════════════════════════════════════════════════════════
     d = learn("ctrl-a", "44bb44bb", button="MUTE")
     real_get = subs.get

@@ -17,6 +17,7 @@ per route class rather than shared across the API.
 """
 import json
 import os
+import re
 
 from aws_cdk import (
     Duration,
@@ -39,6 +40,22 @@ from constructs import Construct
 ARCHITECTURE = lambda_.Architecture.X86_64
 
 LAMBDA_ROOT = os.path.join(os.path.dirname(os.path.dirname(__file__)), "lambda")
+
+
+_SUB = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _review_viewer_subs(config) -> list:
+    """`reviewViewers`: [{"email": ..., "sub": ...}]. Only the Cognito sub is
+    used (it cannot change; an email can). The email is for people reading
+    the config. A malformed sub fails synth rather than silently matching no one."""
+    subs = []
+    for entry in config.get("reviewViewers") or []:
+        sub = str((entry or {}).get("sub", "")).strip().lower()
+        if not _SUB.match(sub):
+            raise ValueError(f"reviewViewers entry needs a Cognito sub (UUID), got {entry!r}")
+        subs.append(sub)
+    return subs
 
 
 def _import_subscriptions(scope, config):
@@ -144,6 +161,7 @@ class LambdaStack(Stack):
             "CONFLICTS_TABLE": conflicts_table.table_name,
             "SUBMISSIONS_TABLE": submissions_table.table_name,
             "REVIEWER_GROUP": config.get("reviewerGroup", "admin"),
+            "REVIEW_VIEWERS": ",".join(_review_viewer_subs(config)),
             "SUBMISSION_RETENTION_DAYS": json.dumps(
                 config.get("submissionRetentionDays")
                 or {"APPROVED": None, "REJECTED": 90, "SUPERSEDED": 90}),

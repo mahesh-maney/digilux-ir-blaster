@@ -10,17 +10,19 @@
          Bulk approve never replaces a master: a submission that differs from
          its master comes back as MASTER_CODE_EXISTS for individual review.
 
-Cognito-authenticated. The middleware refuses any caller without the `review`
-permission — a user outside the reviewer group (REVIEWER_GROUP, default
-"admin") gets 403 REVIEWER_NOT_AUTHORIZED, and controllers cannot reach these
-routes at all (their IAM role may invoke only learn and download).
+Cognito-authenticated. Reading (the two GETs) needs `review:view`: the reviewer
+group (REVIEWER_GROUP, default "admin") or a user whose sub is listed in
+REVIEW_VIEWERS (read-only viewers). Approve, reject and bulk need `review`,
+which only the reviewer group has. Anyone else gets 403
+REVIEWER_NOT_AUTHORIZED, and controllers cannot reach these routes at all
+(their IAM role may invoke only learn and download).
 
 Unapproved codes are visible only here: download, GET /codes and the catalog
 read the master table, which only an approval writes.
 """
 from ir_shared import (
     applog, audit, device_types, errors, metrics, middleware, pagination, repository,
-    submissions,
+    submissions, validators,
 )
 from ir_shared.validators import (
     validate_approve,
@@ -235,6 +237,10 @@ def _bulk(request):
 
 
 def _dispatch(request):
+    # Every write is reviewer-only; viewers get here with review:view and may
+    # only read. Checked before any body is parsed.
+    if request.method != "GET":
+        validators.require(request.identity, "review")
     params = request.event.get("pathParameters") or {}
     resource = (request.event.get("resource") or request.event.get("path") or "").rstrip("/")
     if resource.endswith("/submissions/bulk"):
@@ -256,5 +262,5 @@ def _dispatch(request):
     raise errors.AppError("INVALID_REQUEST", "Unsupported method")
 
 
-handler = middleware.handle(_dispatch, permission="review", route_class="review",
+handler = middleware.handle(_dispatch, permission="review:view", route_class="review",
                             limit=20, burst=40)

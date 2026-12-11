@@ -129,6 +129,8 @@ def configure(args):
         "SUBSCRIPTIONS_TABLE": "subs",
         "SUBMISSIONS_TABLE": "submissions",
         "REVIEWER_GROUP": "admin",
+        # Read-only viewers, matched on the local sign-in name (X-Local-Sub).
+        "REVIEW_VIEWERS": ",".join(args.review_viewer),
         "SUBMISSION_RETENTION_DAYS": json.dumps(
             {"APPROVED": None, "REJECTED": 90, "SUPERSEDED": 90}),
         "LOG_LEVEL": args.log_level,
@@ -400,6 +402,9 @@ def main():
                         help="enable the token-bucket limiter")
     parser.add_argument("--demo-submissions", type=int, default=0, metavar="N",
                         help="seed about N pending submissions for the review page")
+    parser.add_argument("--review-viewer", action="append", default=[], metavar="NAME",
+                        help="a local sign-in name that may view the review page "
+                             "read-only (repeatable); sign in with Groups empty")
     parser.add_argument("--log-level", default="WARN")
     args = parser.parse_args()
 

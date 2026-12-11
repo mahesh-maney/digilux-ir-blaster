@@ -13,6 +13,8 @@ DynamoDB, SNS, Secrets Manager and IoT. No AWS account, no deploy, no Docker.
 
 The review web page is served at `http://127.0.0.1:8000/review`. Locally any
 name signs in; the groups box sets `X-Local-Groups` (leave `admin` to review).
+`--review-viewer NAME` (repeatable) makes NAME a read-only viewer: sign in as
+NAME with the groups box empty.
 `--demo-submissions N` learns about N codes through the real handlers, with
 repeats, a few approved masters and some codes that differ from them.
 

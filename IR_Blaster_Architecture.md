@@ -44,6 +44,7 @@ flowchart LR
 ## 3. Who can call what
 - **App user:** a Cognito ID token from the existing pool (`ap-south-1_h1o8s7257`) and existing groups. Read-only: the five GET routes.
 - **Reviewer:** an app user in the existing Cognito group **`admin`** ("Application administrators"; the group name is `reviewerGroup` in `infra/config/<env>.json`). Only reviewers may list, approve or reject submissions. Anyone else gets **403 `REVIEWER_NOT_AUTHORIZED`**.
+- **Viewer:** an app user whose Cognito `sub` is listed in `reviewViewers` in `infra/config/<env>.json`. Viewers may list and open submissions but not approve, reject or bulk-review (403 `REVIEWER_NOT_AUTHORIZED`). No Cognito group is involved; adding a viewer is a config change and a deploy.
 - **Controller:** its IoT device certificate, the same one it uses for MQTT. No Cognito, no new secret.
   1. It calls the IoT credentials provider with mutual TLS, role alias `digilux-ir-controller`.
   2. It receives 1-hour AWS credentials for `digilux-ir-controller-role`. That role may call only learn and download.

@@ -25,16 +25,26 @@ MAX_STRING_BYTES = 8 * 1024
 #   user        any signed-in user of the platform pool (mobile app) -> read
 #   reviewer    a user in the platform's existing reviewer group
 #               (REVIEWER_GROUP, "admin" by default)          -> read + review
+#   viewer      a user whose Cognito sub is in REVIEW_VIEWERS  -> read +
+#               review:view (sees submissions, cannot approve or reject).
+#               Matched on `sub`, never email: users can edit their email.
 #   controller  a device proven by its IoT certificate (AWS-signed)  -> read+learn
 # A user token can never learn or bulk-download, whatever groups it carries,
 # and a controller can never review.
 USER_PERMISSIONS = frozenset({"read"})
-REVIEWER_PERMISSIONS = frozenset({"read", "review"})
+VIEWER_PERMISSIONS = frozenset({"read", "review:view"})
+REVIEWER_PERMISSIONS = frozenset({"read", "review", "review:view"})
 CONTROLLER_PERMISSIONS = frozenset({"read", "learn"})
 
 
 def reviewer_group() -> str:
     return os.environ.get("REVIEWER_GROUP", "admin").strip()
+
+
+def review_viewers() -> set:
+    """Cognito subs allowed to view submissions read-only (REVIEW_VIEWERS)."""
+    raw = os.environ.get("REVIEW_VIEWERS", "")
+    return {s.strip().lower() for s in raw.split(",") if s.strip()}
 
 
 def token_groups(claims: dict) -> set:
@@ -75,12 +85,14 @@ def user_identity(claims: dict) -> dict:
     if not principal:
         raise errors.AppError("AUTHENTICATION_FAILED")
     reviewer = reviewer_group() in token_groups(claims) if reviewer_group() else False
+    viewer = str(claims.get("sub") or "").lower() in review_viewers()
+    roles = REVIEWER_PERMISSIONS if reviewer else VIEWER_PERMISSIONS if viewer else USER_PERMISSIONS
     return {
         "kind": "user",
         "principal": principal,
         "username": claims.get("cognito:username") or principal,
         "email": claims.get("email"),
-        "roles": set(REVIEWER_PERMISSIONS if reviewer else USER_PERMISSIONS),
+        "roles": set(roles),
         "controller_id": None,
     }
 
@@ -101,9 +113,10 @@ def require(identity_ctx: dict, permission: str) -> None:
     """Deny unless the identity carries the permission."""
     if permission not in identity_ctx["roles"]:
         code = {"learn": "CONTROLLER_NOT_AUTHORIZED",
-                "review": "REVIEWER_NOT_AUTHORIZED"}.get(permission, "ACCESS_DENIED")
+                "review": "REVIEWER_NOT_AUTHORIZED",
+                "review:view": "REVIEWER_NOT_AUTHORIZED"}.get(permission, "ACCESS_DENIED")
         details = {"required": permission, "identity": identity_ctx.get("kind")}
-        if permission == "review":
+        if permission in ("review", "review:view"):
             details["required_group"] = reviewer_group()
         raise errors.AppError(code, details=details)
 

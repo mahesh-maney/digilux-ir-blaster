@@ -72,6 +72,9 @@
   "controllerRoleAlias": "digilux-ir-controller",
   "controllerCredentialSeconds": 3600,
   "reviewerGroup": "admin",
+  "reviewViewers": [
+    {"email": "ir-postman-test@digilux.co.in", "sub": "81430daa-50f1-70a6-b50e-b479e4fa22a1"}
+  ],
   "reviewUiCognitoClientId": "q7189jitfkk4ttesepkgls491",
   "reviewUiLogoFile": "review_ui/assets/digilux-logo.png",
   "reviewUiLogoAlt": "Digilux",
