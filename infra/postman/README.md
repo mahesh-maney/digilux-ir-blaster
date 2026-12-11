@@ -71,6 +71,7 @@ After an hour, run `postman-env` again and re-import.
 | 3. Controller: download | 3 | model, cursor, unknown model 404 |
 | 4. App: catalog | 7 | manufacturers, manufacturers for a device type, device types, models, buttons, next page, GET codes |
 | 5. Security and errors | 8 | no token → 401, app token on learn/download → 403, non-reviewer on `/submissions` → 403 `REVIEWER_NOT_AUTHORIZED`, 4 validation errors |
+| 6. Namespaces | 12 | learn tagged `acme` → ACME, untagged → GENERAL; detail shows the tag; approve keeps it, approve with `"namespace": "beta"` re-tags; GET codes and download return ACME / BETA / GENERAL; older codes read GENERAL; invalid tag → 400; same key + other tag → 409. Needs controller and reviewer set up. Each run learns into a new test model `IR-NS-<time>` under `DigiluxTest` / `TV` |
 
 Learn no longer writes the master table: a learned code reaches download only after
 folder 2 approves it. Folder 2 can be re-run: an approval made by an earlier run

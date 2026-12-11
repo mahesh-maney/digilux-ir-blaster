@@ -2225,6 +2225,989 @@
           ]
         }
       ]
+    },
+    {
+      "name": "6. Namespaces (learn and approve tags)",
+      "description": "Code namespaces: GENERAL by default, a custom tag from learn, overridden by approve. Run the folder in order (Run folder). Each run uses a new test model under {{manufacturer}}/{{deviceType}}.",
+      "item": [
+        {
+          "name": "Learn, tagged acme  [202, ACME]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Learn with \"namespace\": \"acme\". The tag is stored upper-case. The first request of this folder picks a new test model ({{nsModel}}) so the folder can be run again and again.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"acme\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// New model per run: every learn below starts from a clean slate.",
+                  "pm.collectionVariables.set('nsModel', 'IR-NS-' + Date.now());",
+                  "// A fresh Idempotency-Key every run (kept for the 409 check below).",
+                  "const k = 'pm-ns-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.collectionVariables.set('nsKey:' + pm.info.requestName, k);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
+                  "pm.test('tagged ACME', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.namespace).to.eql('ACME');",
+                  "    pm.collectionVariables.set('nsSid1', d.submission_id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learn, no tag  [202, GENERAL]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "No namespace in the body: the code is GENERAL.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"POWER_ON\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E09966\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh Idempotency-Key every run (kept for the 409 check below).",
+                  "const k = 'pm-ns-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.collectionVariables.set('nsKey:' + pm.info.requestName, k);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
+                  "pm.test('defaults to GENERAL', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.namespace).to.eql('GENERAL');",
+                  "    pm.collectionVariables.set('nsSid2', d.submission_id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learn, no tag  [202, GENERAL]  (second button)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Another untagged code; it is approved without a tag and stays GENERAL.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"VOLUME_UP\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0E01F\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh Idempotency-Key every run (kept for the 409 check below).",
+                  "const k = 'pm-ns-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.collectionVariables.set('nsKey:' + pm.info.requestName, k);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
+                  "pm.test('defaults to GENERAL', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.namespace).to.eql('GENERAL');",
+                  "    pm.collectionVariables.set('nsSid3', d.submission_id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submission detail shows the tag  [ACME]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{nsSid1}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{nsSid1}}"
+              ]
+            },
+            "description": "The reviewer sees the learned tag before approving."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('shows namespace ACME', () => pm.expect(pm.response.json().data.namespace).to.eql('ACME'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve, no tag  [keeps ACME]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{nsSid1}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{nsSid1}}",
+                "approve"
+              ]
+            },
+            "description": "Approve without a namespace: the master gets the learned tag.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"namespace test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('approved (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('master tagged ACME', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.review_status).to.eql('APPROVED');",
+                  "    pm.expect(d.master_action).to.eql('INSERTED');",
+                  "    pm.expect(d.namespace).to.eql('ACME');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve with \"beta\"  [reviewer re-tags: BETA]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{nsSid2}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{nsSid2}}",
+                "approve"
+              ]
+            },
+            "description": "The approve body's namespace overrides the learned one (GENERAL here).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"namespace test\",\n  \"namespace\": \"beta\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('approved (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('master tagged BETA', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.review_status).to.eql('APPROVED');",
+                  "    pm.expect(d.master_action).to.eql('INSERTED');",
+                  "    pm.expect(d.namespace).to.eql('BETA');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve, no tag  [stays GENERAL]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerIdToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{nsSid3}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{nsSid3}}",
+                "approve"
+              ]
+            },
+            "description": "Untagged learn, untagged approve: GENERAL.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"namespace test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('approved (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('master tagged GENERAL', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.review_status).to.eql('APPROVED');",
+                  "    pm.expect(d.master_action).to.eql('INSERTED');",
+                  "    pm.expect(d.namespace).to.eql('GENERAL');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App: get codes  [ACME / BETA / GENERAL]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturer}}&device_type={{deviceType}}&model_number={{nsModel}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "model_number",
+                  "value": "{{nsModel}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "The app sees every code with its namespace. Namespaces don't restrict reads yet."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('each code carries its namespace', () => {",
+                  "    const got = {};",
+                  "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.namespace; });",
+                  "    pm.expect(got).to.eql({POWER_TOGGLE: 'ACME', POWER_ON: 'BETA', VOLUME_UP: 'GENERAL'});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Controller: download  [ACME / BETA / GENERAL]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "The controller download returns the same tags.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('each code carries its namespace', () => {",
+                  "    const got = {};",
+                  "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.namespace; });",
+                  "    pm.expect(got).to.eql({POWER_TOGGLE: 'ACME', POWER_ON: 'BETA', VOLUME_UP: 'GENERAL'});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App: codes learned before namespaces  [GENERAL]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{idToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturer}}&device_type={{deviceType}}&model_number={{modelNumber}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturer}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "{{deviceType}}",
+                  "description": null
+                },
+                {
+                  "key": "model_number",
+                  "value": "{{modelNumber}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "Codes stored before this feature have no tag and read as GENERAL."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('every code is GENERAL', () => {",
+                  "    const codes = pm.response.json().data.codes;",
+                  "    pm.expect(codes.length).to.be.above(0);",
+                  "    codes.forEach(c => pm.expect(c.namespace).to.eql('GENERAL'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learn with an invalid tag  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Tags are 1-64 characters of A-Z, 0-9, '_' or '-'.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"has space\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh Idempotency-Key every run (kept for the 409 check below).",
+                  "const k = 'pm-ns-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.collectionVariables.set('nsKey:' + pm.info.requestName, k);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('points at the namespace field', () =>",
+                  "    pm.expect(pm.response.json().error.details.field).to.eql('namespace'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same Idempotency-Key, other tag  [expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "X-Amz-Security-Token",
+                "value": "{{sessionToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Same key and body as 'Learn, tagged acme' but tagged OTHER: a different request, so it is refused instead of replayed.",
+            "auth": {
+              "type": "awsv4",
+              "awsv4": [
+                {
+                  "key": "accessKey",
+                  "value": "{{accessKeyId}}",
+                  "type": "string"
+                },
+                {
+                  "key": "secretKey",
+                  "value": "{{secretAccessKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "{{sessionToken}}",
+                  "type": "string"
+                },
+                {
+                  "key": "region",
+                  "value": "{{region}}",
+                  "type": "string"
+                },
+                {
+                  "key": "service",
+                  "value": "execute-api",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"other\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reuse the key of 'Learn, tagged acme  [202, ACME]' on purpose.",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get('nsKey:Learn, tagged acme  [202, ACME]') || 'no-prior-key');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409, not a replay', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ],
   "event": [
@@ -2411,6 +3394,22 @@
       "key": "modelNumber",
       "value": "IR-POSTMAN-1",
       "type": "string"
+    },
+    {
+      "key": "nsModel",
+      "value": ""
+    },
+    {
+      "key": "nsSid1",
+      "value": ""
+    },
+    {
+      "key": "nsSid2",
+      "value": ""
+    },
+    {
+      "key": "nsSid3",
+      "value": ""
     }
   ]
 }
