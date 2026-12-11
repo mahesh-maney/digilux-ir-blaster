@@ -14,6 +14,8 @@ Item (table {prefix}-submissions, PK submission_id)
     catalog_key, sk the master-table key the code would be written to
     manufacturer, device_type, model_number, button_id, operation_id
     button_code, code_hash
+    namespace       GENERAL or a custom tag from the learn; on approval, the
+                    namespace written to the master code
     raw_signature   RAW codes only (absent for DECODED): timings rounded to
                     100 us, so capture jitter is the same code
     submission_count    every accepted learn, retries by one device included
@@ -54,6 +56,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
 from . import applog, errors, repository
+from .validators import GENERAL_NAMESPACE
 
 STATUS_INDEX = "status-index"
 STATUSES = ("PENDING", "APPROVED", "REJECTED", "SUPERSEDED")
@@ -128,8 +131,13 @@ def _cancelled(exc: ClientError) -> bool:
 
 def record(controller_id: str, manufacturer: str, device_type: str,
            model_number: str, button_id: str, button_code, operation_id: int,
-           idem: dict | None = None, completion=None) -> dict:
+           idem: dict | None = None, completion=None,
+           namespace: str = GENERAL_NAMESPACE) -> dict:
     """Record a learned code. Never reads or writes the master table.
+
+    `namespace` is taken from the learn that creates the row, or reopens it
+    after a rejection; repeat learns of a pending or approved row leave it as
+    it is. A reviewer can change it when approving.
 
     `completion(result) -> idempotency payload` builds the outcome stored for
     the Idempotency-Key; it is written in the same transaction as the
@@ -183,6 +191,7 @@ def record(controller_id: str, manufacturer: str, device_type: str,
                 "model_number": model_number, "button_id": button_id,
                 "operation_id": operation_id, "button_code": stored_code,
                 "code_hash": repository.code_hash(button_code),
+                "namespace": namespace,
                 "first_submitted_by": controller_id, "first_submitted_at": now,
                 "queued_at": now,
             })
@@ -199,6 +208,9 @@ def record(controller_id: str, manufacturer: str, device_type: str,
             condition = "#s = :prev"
             if result["reopened"]:
                 sets.append("queued_at = :t")
+                values[":ns"] = namespace
+                names["#ns"] = "namespace"
+                sets.append("#ns = :ns")
                 removes += ["reviewed_by", "reviewed_by_name", "reviewed_at",
                             "review_note", "master_action", "expires_at",
                             "superseded_by", "superseded_at"]
@@ -306,8 +318,13 @@ def compare(item: dict, master: dict | None) -> str:
 
 # ── review writes ─────────────────────────────────────────────────────────────
 
+def namespace_of(item: dict | None) -> str:
+    """A code's namespace; rows written before namespaces existed are GENERAL."""
+    return (item or {}).get("namespace") or GENERAL_NAMESPACE
+
+
 def _master_item(item: dict, reviewer: dict, now: str, sid: str,
-                 replacing: dict | None) -> dict:
+                 replacing: dict | None, namespace: str) -> dict:
     master = {
         "catalog_key": item["catalog_key"], "sk": item["sk"],
         "manufacturer": item["manufacturer"], "device_type": item["device_type"],
@@ -315,6 +332,7 @@ def _master_item(item: dict, reviewer: dict, now: str, sid: str,
         "button_id": item["button_id"], "operation_id": item["operation_id"],
         "code_hash": item["code_hash"],
         "button_code": item["button_code"],
+        "namespace": namespace,
         "first_learned_by": item["first_submitted_by"],
         "last_learned_by": item["last_submitted_by"],
         "submission_count": item.get("submission_count", 1),
@@ -329,8 +347,14 @@ def _master_item(item: dict, reviewer: dict, now: str, sid: str,
     return master
 
 
-def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool) -> dict:
+def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
+            namespace: str | None = None) -> dict:
     """PENDING -> APPROVED and write the master, in one transaction.
+
+    The master code's namespace is `namespace` when the reviewer gives one;
+    otherwise the submission's (INSERTED, REPLACED) or the master's own
+    (ALREADY_MASTER: approving the same code again doesn't re-tag it).
+    The applied namespace is also recorded on the submission.
 
     Returns {"master_action": INSERTED | ALREADY_MASTER | REPLACED,
              "previous_master": item or None, "submission": updated item}.
@@ -358,13 +382,15 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool) ->
 
     action = {"NO_MASTER": "INSERTED", "SAME_AS_MASTER": "ALREADY_MASTER",
               "DIFFERS_FROM_MASTER": "REPLACED"}[relation]
+    applied = namespace or namespace_of(master if action == "ALREADY_MASTER" else item)
     now = repository._now()
-    names = {"#s": "review_status"}
+    names = {"#s": "review_status", "#ns": "namespace"}
     values = {":pending": "PENDING", ":approved": "APPROVED",
               ":by": reviewer["principal"], ":name": reviewer.get("email") or reviewer.get("username", ""),
-              ":t": now, ":note": note or "", ":action": action}
+              ":t": now, ":note": note or "", ":action": action, ":ns": applied}
     sets = ["#s = :approved", "reviewed_by = :by", "reviewed_by_name = :name",
-            "reviewed_at = :t", "review_note = :note", "master_action = :action"]
+            "reviewed_at = :t", "review_note = :note", "master_action = :action",
+            "#ns = :ns"]
     expires = _expiry("APPROVED")
     if expires:
         values[":exp"] = expires
@@ -379,7 +405,7 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool) ->
     if action == "INSERTED":
         transact.append({"Put": {
             "TableName": repository.CODES_TABLE,
-            "Item": _master_item(item, reviewer, now, sid, None),
+            "Item": _master_item(item, reviewer, now, sid, None, applied),
             "ConditionExpression": "attribute_not_exists(catalog_key)"}})
         for marker_key, marker in repository._catalog_markers(
                 item["manufacturer"], item["device_type"], item["model_number"]):
@@ -390,13 +416,14 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool) ->
             "TableName": repository.CODES_TABLE, "Key": key,
             "UpdateExpression": "SET updated_at = :t, last_learned_by = :c,"
                                 " approved_by = :by, approved_at = :t,"
-                                " approved_submission_id = :sid",
+                                " approved_submission_id = :sid, #ns = :ns",
             "ConditionExpression": "code_hash = :h",
+            "ExpressionAttributeNames": {"#ns": "namespace"},
             "ExpressionAttributeValues": {":t": now, ":c": item["last_submitted_by"],
                                           ":by": reviewer["principal"], ":sid": sid,
-                                          ":h": master["code_hash"]}}})
+                                          ":h": master["code_hash"], ":ns": applied}}})
     else:
-        replacement = _master_item(item, reviewer, now, sid, master)
+        replacement = _master_item(item, reviewer, now, sid, master, applied)
         replacement["created_at"] = master.get("created_at", now)
         transact.append({"Put": {
             "TableName": repository.CODES_TABLE, "Item": replacement,

@@ -784,6 +784,122 @@ with mock_aws():
     check("learn gives up with 503 after repeated races",
           outcome == "SERVICE_UNAVAILABLE", outcome)
 
+    # ══ code namespaces ═════════════════════════════════════════════════════
+    def ns_learn(data, model, namespace=None, controller="ctrl-ns", button="POWER_ON"):
+        kw = {} if namespace is None else {"namespace": namespace}
+        return subs.record(controller_id=controller, manufacturer="Acme", device_type="TV",
+                           model_number=model, button_id=button, button_code=code(data),
+                           operation_id=1, **kw)["submission_id"]
+
+    def served_ns(model):
+        status, body = app_get(codes_h, "/api/v1/ir/codes",
+                               {"manufacturer": "Acme", "device_type": "TV",
+                                "model_number": model})
+        return {c["button_name"]: c["namespace"] for c in body["data"]["codes"]} \
+            if status == 200 else status
+
+    sid = ns_learn("ns000001", "NS-1")
+    check("namespace: learn without one records GENERAL", row(sid)["namespace"] == "GENERAL")
+    status, body = approve(sid)
+    check("namespace: approve keeps GENERAL", status == 200
+          and body["data"]["namespace"] == "GENERAL" and master(model="NS-1")["namespace"] == "GENERAL",
+          body)
+    check("namespace: GET codes returns it", served_ns("NS-1") == {"POWER_ON": "GENERAL"})
+
+    sid = ns_learn("ns000002", "NS-2", namespace="ACME")
+    status, body = call("GET", f"/api/v1/ir/submissions/{sid}", sid=sid)
+    check("namespace: submission detail shows the learned tag",
+          status == 200 and body["data"]["namespace"] == "ACME", body)
+    listed, query = [], {"status": "PENDING", "limit": "100"}
+    while True:
+        page = call("GET", "/api/v1/ir/submissions", query=query)[1]["data"]
+        listed += page["submissions"]
+        if not page.get("next_token"):
+            break
+        query = {**query, "next_token": page["next_token"]}
+    check("namespace: submission list shows it",
+          [i["namespace"] for i in listed if i["submission_id"] == sid] == ["ACME"], listed)
+    approve(sid)
+    check("namespace: approve without one keeps the learned tag",
+          master(model="NS-2")["namespace"] == "ACME" and served_ns("NS-2") == {"POWER_ON": "ACME"})
+    check("namespace: approval audit records it",
+          any(a["details"].get("submission_id") == sid and a["details"].get("namespace") == "ACME"
+              for a in audits("APPROVED")))
+
+    sid = ns_learn("ns000003", "NS-3", namespace="ACME")
+    status, body = approve(sid, namespace="general")
+    check("namespace: reviewer can re-tag on approve (normalised)",
+          status == 200 and master(model="NS-3")["namespace"] == "GENERAL"
+          and row(sid)["namespace"] == "GENERAL", body)
+    sid = ns_learn("ns000004", "NS-4")
+    approve(sid, namespace="Beta-2")
+    check("namespace: reviewer can tag an untagged code", master(model="NS-4")["namespace"] == "BETA-2")
+
+    sid = ns_learn("ns000005", "NS-5")
+    for bad in ("has space", "a#b", "x" * 65, 7, "ä"):
+        status, body = approve(sid, namespace=bad)
+        check(f"namespace: approve refuses {bad!r}", status == 400
+              and body["error"]["details"].get("field") == "namespace", body)
+    check("namespace: refused approvals leave the row pending",
+          row(sid)["review_status"] == "PENDING" and master(model="NS-5") is None)
+
+    # A master written without a namespace (before this feature) reads as GENERAL.
+    res.Table("codes").put_item(Item={
+        "catalog_key": repo.catalog_key("Acme", "TV", "NS-OLD"), "sk": repo.item_sk("POWER_ON"),
+        "manufacturer": "Acme", "device_type": "TV", "brand": "ACME", "model_number": "NS-OLD",
+        "button_id": "POWER_ON", "operation_id": 1, "button_code": code("ns0000aa"),
+        "code_hash": repo.code_hash(code("ns0000aa"))})
+    check("namespace: legacy master codes read as GENERAL", served_ns("NS-OLD") == {"POWER_ON": "GENERAL"})
+
+    # ALREADY_MASTER: approving the same code again doesn't re-tag the master...
+    res.Table("codes").update_item(
+        Key={"catalog_key": repo.catalog_key("Acme", "TV", "NS-OLD"), "sk": repo.item_sk("POWER_ON")},
+        UpdateExpression="SET #n = :n", ExpressionAttributeNames={"#n": "namespace"},
+        ExpressionAttributeValues={":n": "ACME"})
+    sid = ns_learn("ns0000aa", "NS-OLD")
+    status, body = approve(sid)
+    check("namespace: same code approved again keeps the master's tag",
+          body["data"]["master_action"] == "ALREADY_MASTER"
+          and master(model="NS-OLD")["namespace"] == "ACME" and row(sid)["namespace"] == "ACME", body)
+    # ...unless the reviewer gives one.
+    sid = ns_learn("ns0000aa", "NS-OLD", button="POWER_OFF")
+    res.Table("codes").put_item(Item={**master(model="NS-OLD"), "sk": repo.item_sk("POWER_OFF"),
+                                      "button_id": "POWER_OFF"})
+    approve(sid, namespace="GENERAL")
+    check("namespace: an explicit tag re-tags an existing master",
+          master("POWER_OFF", "NS-OLD")["namespace"] == "GENERAL")
+
+    # REPLACED takes the new submission's tag.
+    first = ns_learn("ns000006", "NS-6", namespace="ACME")
+    approve(first)
+    second = ns_learn("ns000007", "NS-6", namespace="BETA")
+    status, body = approve(second, replace_master=True)
+    check("namespace: a replacement takes the new code's tag",
+          body["data"]["master_action"] == "REPLACED" and master(model="NS-6")["namespace"] == "BETA",
+          body)
+
+    # The tag comes from the learn that creates or reopens the row.
+    sid = ns_learn("ns000008", "NS-8", namespace="ACME")
+    ns_learn("ns000008", "NS-8", namespace="BETA", controller="ctrl-other")
+    ns_learn("ns000008", "NS-8", controller="ctrl-third")
+    check("namespace: repeat learns of a pending row don't change it", row(sid)["namespace"] == "ACME")
+    reject(sid)
+    check("namespace: reopened row takes the new learn's tag",
+          ns_learn("ns000008", "NS-8", namespace="BETA") == sid and row(sid)["namespace"] == "BETA"
+          and row(sid)["review_status"] == "PENDING")
+
+    # Bulk approve tags every approved code; a bad tag refuses the whole batch.
+    ids = [ns_learn("ns00009a", "NS-9"), ns_learn("ns00009b", "NS-9", button="POWER_OFF")]
+    status, body = call("POST", "/api/v1/ir/submissions/bulk",
+                        body={"action": "approve", "submission_ids": ids, "namespace": "a b"})
+    check("namespace: bulk refuses a bad tag before touching anything",
+          status == 400 and all(row(i)["review_status"] == "PENDING" for i in ids), body)
+    status, body = call("POST", "/api/v1/ir/submissions/bulk",
+                        body={"action": "approve", "submission_ids": ids, "namespace": "acme"})
+    check("namespace: bulk approve tags every code", status == 200
+          and body["data"]["succeeded"] == 2
+          and served_ns("NS-9") == {"POWER_ON": "ACME", "POWER_OFF": "ACME"}, body)
+
     # ══ retention configuration ════════════════════════════════════════════
     check("APPROVED null keeps forever", subs.retention_days("APPROVED") is None)
     check("PENDING never expires", subs.retention_days("PENDING") is None)

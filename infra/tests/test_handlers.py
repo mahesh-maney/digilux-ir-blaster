@@ -369,6 +369,33 @@ with mock_aws():
           [i["submission_count"] for i in res.Table("submissions").scan()["Items"]
            if "review_status" in i] == [1])
 
+    check("learn without a namespace is GENERAL (response and submission)",
+          json.loads(r["body"])["data"]["namespace"] == "GENERAL"
+          and [i["namespace"] for i in res.Table("submissions").scan()["Items"]
+               if "review_status" in i] == ["GENERAL"])
+    tagged = {**good, "button_code": {**good["button_code"], "data": "e0e0807f"},
+              "namespace": " acme "}
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              headers={"Idempotency-Key": "learn-key-ns"}, body=tagged), None)
+    check("learn with a namespace stores it upper-case", r["statusCode"] == 202
+          and json.loads(r["body"])["data"]["namespace"] == "ACME"
+          and any(i.get("namespace") == "ACME" for i in res.Table("submissions").scan()["Items"]),
+          r["body"])
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              headers={"Idempotency-Key": "learn-key-ns"},
+                              body={**tagged, "namespace": "BETA"}), None)
+    check("same idempotency key with another namespace is not replayed",
+          r["statusCode"] == 409, (r["statusCode"], r["body"]))
+    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
+                              headers={"Idempotency-Key": "learn-key-1"},
+                              body={**good, "namespace": "GENERAL"}), None)
+    check("an explicit GENERAL replays an untagged learn (same fingerprint)",
+          r["statusCode"] == 202, (r["statusCode"], r["body"]))
+    for bad in ("has space", "a#b", "x" * 65, 12):
+        r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
+                                  headers={"Idempotency-Key": "learn-key-bad"},
+                                  body={**good, "namespace": bad}), None)
+        check(f"learn refuses namespace {bad!r}", r["statusCode"] == 400, r["body"])
     r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               body=good), None)
     check("learn without an idempotency key is 400", r["statusCode"] == 400)

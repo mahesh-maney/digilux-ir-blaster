@@ -26,6 +26,8 @@ def _shape(items):
             "operation_id": int(item["operation_id"]),
             "button_code": item["button_code"],
             "code_hash": item.get("code_hash"),
+            # GENERAL for codes stored before namespaces existed.
+            "namespace": item.get("namespace") or "GENERAL",
         }
         for item in items
     ]

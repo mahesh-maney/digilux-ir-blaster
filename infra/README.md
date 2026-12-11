@@ -122,6 +122,21 @@ A REJECTED or SUPERSEDED code learned again returns to PENDING at the back of
 the queue. Retention per final status is `submissionRetentionDays` in config
 (TTL on `expires_at`; `null` keeps the row).
 
+### Code namespace
+
+Every code has a `namespace`: `GENERAL` by default, or a custom tag (1–64
+characters of `A-Z 0-9 _ -`, stored upper-case) for codes that are specific to
+one customer.
+
+| Where | How the tag is set |
+|---|---|
+| Learn body `"namespace"` (optional) | Recorded on the submission. Absent or empty means `GENERAL`. It is taken from the learn that creates the row or reopens it after a rejection; repeat learns of a pending or approved code don't change it. A different tag under the same `Idempotency-Key` is a new request (409), not a replay. |
+| Approve body `"namespace"` (optional; bulk approve too) | Overrides the submission's tag. Without it, the master gets the submission's tag (`INSERTED`, `REPLACED`), or keeps its own (`ALREADY_MASTER`). The applied tag is also stored on the submission and in the approval audit row. |
+
+GET `/codes` and download return `namespace` on every code. Master codes stored
+before this feature have no attribute and read as `GENERAL`. Namespaces don't
+restrict who can read a code yet; that rule is still to be decided.
+
 Code: `lambda/ir_shared/submissions.py`, `lambda/learn/handler.py`,
 `lambda/review/handler.py`.
 

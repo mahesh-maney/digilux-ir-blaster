@@ -2,10 +2,11 @@
 
     GET  /api/v1/ir/submissions[?status=PENDING&manufacturer=&device_type=&limit=&next_token=]
     GET  /api/v1/ir/submissions/{submission_id}
-    POST /api/v1/ir/submissions/{submission_id}/approve   {"note"?, "replace_master"?}
+    POST /api/v1/ir/submissions/{submission_id}/approve   {"note"?, "replace_master"?, "namespace"?}
     POST /api/v1/ir/submissions/{submission_id}/reject    {"reason"}
     POST /api/v1/ir/submissions/bulk
-         {"action": "approve"|"reject", "submission_ids": [...], "note"?, "reason"?}
+         {"action": "approve"|"reject", "submission_ids": [...], "note"?, "reason"?,
+          "namespace"? (approve: tags every approved code)}
          Up to BULK_MAX ids; each is reviewed on its own (no all-or-nothing).
          Bulk approve never replaces a master: a submission that differs from
          its master comes back as MASTER_CODE_EXISTS for individual review.
@@ -47,6 +48,7 @@ def _summary(item: dict, relation: str) -> dict:
         "model_number": item["model_number"],
         "button_name": item["button_id"],
         "operation_id": int(item["operation_id"]),
+        "namespace": submissions.namespace_of(item),
         "master_comparison": relation,
         "submitted_by": item.get("first_submitted_by"),
         "last_submitted_by": item.get("last_submitted_by"),
@@ -149,7 +151,7 @@ def _approve(request, sid):
 def _approve_one(request, sid, fields):
     try:
         result = submissions.approve(sid, request.identity, fields["note"],
-                                     fields["replace_master"])
+                                     fields["replace_master"], fields.get("namespace"))
     except errors.AppError as exc:
         if exc.code in _STATE_REFUSALS:
             _refused(request, sid, "APPROVE", exc,
@@ -158,7 +160,8 @@ def _approve_one(request, sid, fields):
     item = result["submission"]
     previous = result["previous_master"]
     details = {"submission_id": sid, "master_action": result["master_action"],
-               "code_hash": item.get("code_hash"), "note": fields["note"]}
+               "code_hash": item.get("code_hash"), "note": fields["note"],
+               "namespace": submissions.namespace_of(item)}
     if previous:
         # The replaced code survives only here and on its own submission row.
         details.update({"previous_code_hash": previous.get("code_hash"),
@@ -213,7 +216,8 @@ def _bulk(request):
             if fields["action"] == "approve":
                 # Never a master replacement in bulk: that is a per-code decision.
                 data, code, _, _ = _approve_one(
-                    request, sid, {"note": fields["note"], "replace_master": False})
+                    request, sid, {"note": fields["note"], "replace_master": False,
+                                   "namespace": fields["namespace"]})
             else:
                 data, code, _, _ = _reject_one(request, sid, {"reason": fields["reason"]})
             results.append({"submission_id": sid, "ok": True, "code": code,

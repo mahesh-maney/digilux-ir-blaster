@@ -18,6 +18,23 @@ _IDENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/&()+,]{0,127}$")
 _BUTTON = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-/&()+,]{0,63}$")
 
+# Code namespace: GENERAL (the default, every code that isn't tagged) or a
+# custom tag set by the learn or approve request. Stored upper-case.
+GENERAL_NAMESPACE = "GENERAL"
+_NAMESPACE = re.compile(r"^[A-Z0-9][A-Z0-9_\-]{0,63}$")
+
+
+def validate_namespace(payload: dict):
+    """Optional `namespace`: None when absent or empty, else its upper-case form."""
+    value = (payload or {}).get("namespace")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if not isinstance(value, str) or not _NAMESPACE.match(value.strip().upper()):
+        raise errors.AppError("INVALID_REQUEST",
+                              "namespace must be 1-64 characters of A-Z, 0-9, '_' or '-'",
+                              details={"field": "namespace"})
+    return value.strip().upper()
+
 MAX_CODE_BYTES = 64 * 1024
 MAX_STRING_BYTES = 8 * 1024
 
@@ -205,6 +222,7 @@ def validate_learn(payload: dict) -> dict:
     else:
         raise errors.AppError("INVALID_BUTTON_CODE", "button_code must be a string or object")
     validated["button_code"] = code
+    validated["namespace"] = validate_namespace(payload) or GENERAL_NAMESPACE
     return validated
 
 
@@ -303,7 +321,8 @@ def validate_approve(payload: dict) -> dict:
     if not isinstance(replace, bool):
         raise errors.AppError("INVALID_REQUEST", "replace_master must be true or false",
                               details={"field": "replace_master"})
-    return {"note": _review_text(payload, "note", False), "replace_master": replace}
+    return {"note": _review_text(payload, "note", False), "replace_master": replace,
+            "namespace": validate_namespace(payload)}
 
 
 def validate_reject(payload: dict) -> dict:
@@ -333,10 +352,12 @@ def validate_bulk(payload: dict, max_ids: int) -> dict:
             clean.append(sid)
     if action == "reject":
         return {"action": action, "submission_ids": clean,
-                "reason": _review_text(payload, "reason", True), "note": None}
+                "reason": _review_text(payload, "reason", True), "note": None,
+                "namespace": None}
     if payload.get("replace_master"):
         raise errors.AppError("INVALID_REQUEST",
                               "replace_master is not allowed in bulk; approve that "
                               "submission on its own", details={"field": "replace_master"})
     return {"action": action, "submission_ids": clean,
-            "reason": None, "note": _review_text(payload, "note", False)}
+            "reason": None, "note": _review_text(payload, "note", False),
+            "namespace": validate_namespace(payload)}

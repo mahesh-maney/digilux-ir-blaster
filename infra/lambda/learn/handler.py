@@ -11,7 +11,8 @@ Flow (mirrors the required learning order):
                       subscription ACTIVE/not expired              (LRN-01/02)
   3 rate limiting     middleware, per identity and route class
   4 payload validation schema, size, permitted values              (LRN-10/16/17)
-  5 normalisation     identifiers, then IR code canonicalisation   (LRN-11/13)
+  5 normalisation     identifiers, then IR code canonicalisation   (LRN-11/13);
+                      optional `namespace` tag, GENERAL when absent
   6 idempotency       durable, fingerprint-compared                 (LRN-05…08)
   7 dictionary        button exists and applies to the device type  (LRN-12)
   8 record            a submission for review, never the master table:
@@ -24,6 +25,7 @@ from ir_shared import (
     registry, repository, submissions,
 )
 from ir_shared.validators import (
+    GENERAL_NAMESPACE,
     validate_button_for_device,
     validate_idempotency_key,
     validate_learn,
@@ -50,6 +52,13 @@ def _dispatch(request):
         fields["manufacturer"], fields["device_type"], fields["model_number"],
         button_id, canonical_code,
     )
+    namespace = fields["namespace"]
+    if namespace != GENERAL_NAMESPACE:
+        # Same key + different namespace is a different request. GENERAL keeps
+        # the original fingerprint, so stored outcomes of untagged learns match.
+        import hashlib
+
+        fingerprint = hashlib.sha256(f"{fingerprint}|namespace={namespace}".encode()).hexdigest()
 
     claimed = idempotency.claim(request.actor, ROUTE, idem_key, fingerprint)
     # #4: credentials are checked before any replay. Returning a stored outcome
@@ -84,6 +93,7 @@ def _dispatch(request):
         "model_number": fields["model_number"],
         "button_name": button_id,
         "operation_id": op_id,
+        "namespace": namespace,
     }
 
     def response_data(result):
@@ -109,6 +119,7 @@ def _dispatch(request):
             button_id=button_id,
             button_code=canonical_code,
             operation_id=op_id,
+            namespace=namespace,
             idem=idem_ctx,
             completion=completion,
         )
