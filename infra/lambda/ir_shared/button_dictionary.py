@@ -157,6 +157,12 @@ def for_category(category: str):
 
 # ── validation (DIC-02, DIC-07) ───────────────────────────────────────────────
 
+# Buttons a reviewer adds get operation_ids from here up (to 65535), so a seed
+# button can never collide with one.
+REVIEW_OPERATION_ID_BASE = 10000
+REVIEW_OPERATION_ID_MAX = 65535
+
+
 def validate_definition(buttons: dict | None = None) -> None:
     """Enforce the one-to-one operation_id mapping at import and seed time.
 
@@ -169,8 +175,10 @@ def validate_definition(buttons: dict | None = None) -> None:
     for button_id, (op_id, display, category) in buttons.items():
         if not isinstance(op_id, int) or isinstance(op_id, bool):
             raise ValueError(f"{button_id}: operation_id must be an integer")
-        if not 1 <= op_id <= 65535:
-            raise ValueError(f"{button_id}: operation_id {op_id} outside 1-65535")
+        if not 1 <= op_id < REVIEW_OPERATION_ID_BASE:
+            raise ValueError(f"{button_id}: operation_id {op_id} outside 1-"
+                             f"{REVIEW_OPERATION_ID_BASE - 1} (higher ids are assigned "
+                             "to buttons added in review)")
         if op_id in seen_ids:
             raise ValueError(
                 f"operation_id {op_id} assigned to both {seen_ids[op_id]} and {button_id}"

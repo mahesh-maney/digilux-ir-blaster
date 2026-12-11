@@ -12,7 +12,14 @@ Item (table {prefix}-submissions, PK submission_id)
     review_status   PENDING | APPROVED | REJECTED | SUPERSEDED
     queued_at       when the row last entered PENDING (GSI sort key)
     catalog_key, sk the master-table key the code would be written to
-    manufacturer, device_type, model_number, button_id, operation_id
+    manufacturer, device_type, model_number
+    button_id       the dictionary button; until approval this is the learned
+                    name (or the button its alias maps to)
+    learned_button_id   the name the controller sent, kept for the audit trail
+    button_status   KNOWN | NEW_BUTTON at learn time (approve re-checks it)
+    operation_id    absent while the button is NEW_BUTTON
+    button_decision on approval: AS_LEARNED | CORRECTED | DEVICE_TYPE_ADDED |
+                    NEW_BUTTON_CREATED
     button_code, code_hash
     namespace       GENERAL or a custom tag from the learn; on approval, the
                     namespace written to the master code
@@ -132,7 +139,8 @@ def _cancelled(exc: ClientError) -> bool:
 def record(controller_id: str, manufacturer: str, device_type: str,
            model_number: str, button_id: str, button_code, operation_id: int,
            idem: dict | None = None, completion=None,
-           namespace: str = GENERAL_NAMESPACE) -> dict:
+           namespace: str = GENERAL_NAMESPACE, learned_button_id: str | None = None,
+           button_status: str = "KNOWN") -> dict:
     """Record a learned code. Never reads or writes the master table.
 
     `namespace` is taken from the learn that creates the row, or reopens it
@@ -192,9 +200,13 @@ def record(controller_id: str, manufacturer: str, device_type: str,
                 "operation_id": operation_id, "button_code": stored_code,
                 "code_hash": repository.code_hash(button_code),
                 "namespace": namespace,
+                "learned_button_id": learned_button_id or button_id,
+                "button_status": button_status,
                 "first_submitted_by": controller_id, "first_submitted_at": now,
                 "queued_at": now,
             })
+            if operation_id is None:
+                del fields["operation_id"]  # NEW_BUTTON: assigned on approval
             signature = repository.raw_signature(button_code)
             if signature:
                 fields["raw_signature"] = signature
@@ -347,8 +359,82 @@ def _master_item(item: dict, reviewer: dict, now: str, sid: str,
     return master
 
 
+def _button_decision(item: dict, button_id: str | None, new_button: dict | None,
+                     add_device_type: bool, reviewer: dict, sid: str, now: str):
+    """The dictionary button an approval writes the code under.
+
+    Returns (button_id, operation_id, decision, buttons-table writes). The
+    writes join the approval transaction, so a new button, an alias or an
+    added device type exists exactly when the master code does.
+    """
+    from . import dictionary
+
+    learned = item.get("learned_button_id") or item["button_id"]
+    device_type = item["device_type"]
+    principal = reviewer["principal"]
+    alias = []
+
+    def remember(target):
+        # Map the learned name only when it isn't itself a dictionary button.
+        if learned != target and dictionary.lookup(learned) is None:
+            return [dictionary.alias_write(learned, target, principal, sid, now)]
+        return []
+
+    if new_button:
+        name = new_button.get("button_id") or item["button_id"]
+        if device_type not in new_button["device_types"]:
+            raise errors.AppError(
+                "INVALID_REQUEST",
+                f"new_button.device_types must include this code's device type {device_type}",
+                details={"field": "new_button.device_types", "device_type": device_type})
+        op_id, writes = dictionary.new_button_writes(
+            name, new_button["display_name"], new_button["device_types"], principal, sid, now)
+        return name, op_id, "NEW_BUTTON_CREATED", writes + remember(name)
+
+    if button_id:
+        entry = dictionary.lookup(button_id)
+        if entry is None:
+            raise errors.AppError("INVALID_BUTTON_ID", f"Unknown button_id: {button_id}",
+                                  details={"button_id": button_id,
+                                           "hint": "Use new_button to add it"})
+        writes = []
+        decision = "CORRECTED" if entry["button_id"] != learned else "AS_LEARNED"
+        if not dictionary._applies(entry, device_type):
+            if not add_device_type:
+                raise errors.AppError(
+                    "INVALID_BUTTON_ID",
+                    f"{button_id} is not for device type {device_type}",
+                    details={"button_id": button_id, "device_type": device_type,
+                             "applicable_device_types": entry.get("applicable_device_types"),
+                             "hint": "Approve with add_device_type=true to extend it"})
+            writes.append({"Update": {
+                "TableName": repository.BUTTONS_TABLE, "Key": {"button_id": entry["button_id"]},
+                "UpdateExpression": "SET applicable_device_types = list_append("
+                                    "applicable_device_types, :dt), updated_by = :by,"
+                                    " updated_at = :t",
+                "ConditionExpression": "operation_id = :op AND "
+                                       "NOT contains(applicable_device_types, :d)",
+                "ExpressionAttributeValues": {":dt": [device_type], ":d": device_type,
+                                              ":by": principal, ":t": now,
+                                              ":op": entry["operation_id"]}}})
+            decision = "DEVICE_TYPE_ADDED"
+        return (entry["button_id"], int(entry["operation_id"]), decision,
+                writes + remember(entry["button_id"]))
+
+    known = dictionary.classify(item["button_id"], device_type)
+    if known["status"] != dictionary.KNOWN:
+        raise errors.AppError("BUTTON_DECISION_REQUIRED", details={
+            "submission_id": sid, "learned_button_name": learned,
+            "device_type": device_type,
+            "hint": "Approve with button_id (an existing button), button_id plus "
+                    "add_device_type=true, or new_button {display_name, device_types}"})
+    decision = "AS_LEARNED" if known["button_id"] == learned else "CORRECTED"
+    return known["button_id"], known["operation_id"], decision, []
+
+
 def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
-            namespace: str | None = None) -> dict:
+            namespace: str | None = None, button_id: str | None = None,
+            new_button: dict | None = None, add_device_type: bool = False) -> dict:
     """PENDING -> APPROVED and write the master, in one transaction.
 
     The master code's namespace is `namespace` when the reviewer gives one;
@@ -367,6 +453,13 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
                                        "reviewed_by": item.get("reviewed_by"),
                                        "reviewed_at": item.get("reviewed_at")})
 
+    now = repository._now()
+    target, op_id, decision, button_writes = _button_decision(
+        item, button_id, new_button, add_device_type, reviewer, sid, now)
+    # From here on the submission is the code under its approved button.
+    item = {**item, "button_id": target, "sk": repository.item_sk(target),
+            "operation_id": op_id}
+
     key = {"catalog_key": item["catalog_key"], "sk": item["sk"]}
     master = repository.codes_table().get_item(Key=key, ConsistentRead=True).get("Item")
     relation = compare(item, master)
@@ -383,14 +476,16 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
     action = {"NO_MASTER": "INSERTED", "SAME_AS_MASTER": "ALREADY_MASTER",
               "DIFFERS_FROM_MASTER": "REPLACED"}[relation]
     applied = namespace or namespace_of(master if action == "ALREADY_MASTER" else item)
-    now = repository._now()
-    names = {"#s": "review_status", "#ns": "namespace"}
+    names = {"#s": "review_status", "#ns": "namespace", "#sk": "sk"}
     values = {":pending": "PENDING", ":approved": "APPROVED",
               ":by": reviewer["principal"], ":name": reviewer.get("email") or reviewer.get("username", ""),
-              ":t": now, ":note": note or "", ":action": action, ":ns": applied}
+              ":t": now, ":note": note or "", ":action": action, ":ns": applied,
+              ":b": target, ":sk": item["sk"], ":op": op_id, ":known": "KNOWN",
+              ":dec": decision}
     sets = ["#s = :approved", "reviewed_by = :by", "reviewed_by_name = :name",
             "reviewed_at = :t", "review_note = :note", "master_action = :action",
-            "#ns = :ns"]
+            "#ns = :ns", "button_id = :b", "#sk = :sk", "operation_id = :op",
+            "button_status = :known", "button_decision = :dec"]
     expires = _expiry("APPROVED")
     if expires:
         values[":exp"] = expires
@@ -400,7 +495,7 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
         "UpdateExpression": "SET " + ", ".join(sets),
         "ConditionExpression": "#s = :pending",
         "ExpressionAttributeNames": names, "ExpressionAttributeValues": values,
-    }}]
+    }}] + button_writes
 
     if action == "INSERTED":
         transact.append({"Put": {
@@ -454,7 +549,7 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
 
     return {"master_action": action,
             "previous_master": master if action == "REPLACED" else None,
-            "submission": get(sid)}
+            "button_decision": decision, "submission": get(sid)}
 
 
 def _explain_lost_race(sid: str, exc: ClientError):
@@ -470,7 +565,8 @@ def _explain_lost_race(sid: str, exc: ClientError):
     applog.warn("approve lost a race on the master", submission_id=sid,
                 error=str(exc))
     raise errors.AppError("SERVICE_UNAVAILABLE",
-                          "The master code changed during approval; review and retry")
+                          "The master code or the button dictionary changed during "
+                          "approval; review and retry")
 
 
 def reject(sid: str, reviewer: dict, reason: str) -> dict:

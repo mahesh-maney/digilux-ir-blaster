@@ -15,6 +15,11 @@ from . import device_types, errors, repository
 
 CACHE_SECONDS = int(os.environ.get("DICTIONARY_CACHE_SECONDS", "300"))
 CONTROL_PK = "~DICTIONARY~"
+# Rows in the buttons table that are not buttons (button names can't contain '~').
+ALIAS_PREFIX = "~ALIAS~#"          # learned name -> dictionary button, from review
+COUNTER_PK = "~NEXT-OPERATION-ID~"  # next operation_id for a button added in review
+KNOWN = "KNOWN"
+NEW_BUTTON = "NEW_BUTTON"
 _cache: dict[str, tuple[float, list[dict]]] = {}
 
 
@@ -122,3 +127,87 @@ def resolve(button_id: str, device_type: str) -> dict:
     return {"button_id": item["button_id"],
             "operation_id": int(item["operation_id"]),
             "display_name": item.get("display_name", item["button_id"])}
+
+
+# ── learned names and review-time additions ──────────────────────────────────
+
+def _applies(item: dict, device_type: str) -> bool:
+    applies = item.get("applicable_device_types")
+    canonical = device_types.canonical(device_type)
+    return isinstance(applies, list) and (canonical in applies or "COMMON" in applies)
+
+
+def alias_target(name: str) -> str | None:
+    item = repository.buttons_table().get_item(
+        Key={"button_id": ALIAS_PREFIX + name}, ConsistentRead=True).get("Item")
+    return item.get("target_button_id") if item else None
+
+
+def classify(button_id: str, device_type: str) -> dict:
+    """What a learned button name means. Never refuses: learn accepts any name.
+
+    KNOWN       an active dictionary button for this device type, directly or
+                through an alias a reviewer created; operation_id is set.
+    NEW_BUTTON  anything else (unknown name, inactive, or not for this device
+                type). operation_id is None until a reviewer decides.
+    """
+    item = lookup(button_id)
+    if item is not None and _applies(item, device_type):
+        return {"button_id": item["button_id"], "operation_id": int(item["operation_id"]),
+                "status": KNOWN, "via_alias": False}
+    if item is None:
+        target = alias_target(button_id)
+        if target:
+            mapped = lookup(target)
+            if mapped is not None and _applies(mapped, device_type):
+                return {"button_id": mapped["button_id"],
+                        "operation_id": int(mapped["operation_id"]),
+                        "status": KNOWN, "via_alias": True}
+    return {"button_id": button_id, "operation_id": None, "status": NEW_BUTTON,
+            "via_alias": False}
+
+
+def new_button_writes(name: str, display_name: str, device_types_: list[str],
+                      reviewer: str, submission_id: str, now: str) -> tuple[int, list[dict]]:
+    """TransactWriteItems entries that add `name` to the dictionary with the
+    next review operation_id. Raises BUTTON_ALREADY_EXISTS if the name is taken."""
+    from .button_dictionary import REVIEW_OPERATION_ID_BASE, REVIEW_OPERATION_ID_MAX
+
+    table = repository.buttons_table()
+    if table.get_item(Key={"button_id": name}, ConsistentRead=True).get("Item"):
+        raise errors.AppError("BUTTON_ALREADY_EXISTS", details={"button_id": name})
+    counter = table.get_item(Key={"button_id": COUNTER_PK}, ConsistentRead=True).get("Item")
+    op_id = int(counter["next_operation_id"]) if counter else REVIEW_OPERATION_ID_BASE
+    if op_id > REVIEW_OPERATION_ID_MAX:
+        raise errors.AppError("SERVICE_UNAVAILABLE", "No operation_ids left for new buttons")
+    if counter:
+        counter_cond = {"ConditionExpression": "next_operation_id = :n",
+                        "ExpressionAttributeValues": {":n": op_id, ":next": op_id + 1}}
+    else:
+        counter_cond = {"ConditionExpression": "attribute_not_exists(button_id)",
+                        "ExpressionAttributeValues": {":next": op_id + 1}}
+    name_table = repository.BUTTONS_TABLE
+    return op_id, [
+        {"Update": {"TableName": name_table, "Key": {"button_id": COUNTER_PK},
+                    "UpdateExpression": "SET next_operation_id = :next",
+                    **counter_cond}},
+        {"Put": {"TableName": name_table, "Item": {
+            "button_id": name, "operation_id": op_id, "display_name": display_name,
+            "category": device_types_[0] if len(device_types_) == 1 else "MULTI",
+            "applicable_device_types": list(device_types_), "is_active": True,
+            # Added in review, not by the seed: the bootstrap never deactivates it.
+            "origin": "REVIEW", "created_by": reviewer, "created_at": now,
+            "created_from_submission": submission_id},
+            "ConditionExpression": "attribute_not_exists(button_id)"}},
+    ]
+
+
+def alias_write(learned: str, target: str, reviewer: str, submission_id: str, now: str) -> dict:
+    """Remember a reviewer's correction so the next learn of `learned` maps itself."""
+    return {"Put": {"TableName": repository.BUTTONS_TABLE, "Item": {
+        "button_id": ALIAS_PREFIX + learned, "target_button_id": target,
+        "created_by": reviewer, "created_at": now, "created_from_submission": submission_id}}}
+
+
+def forget_cache() -> None:
+    _cache.clear()

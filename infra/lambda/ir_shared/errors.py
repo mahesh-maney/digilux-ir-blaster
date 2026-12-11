@@ -26,6 +26,9 @@ ERRORS: dict[str, ErrorSpec] = {
     "SUBMISSION_NOT_FOUND": ErrorSpec(404, "No IR code submission with this id"),
     "SUBMISSION_ALREADY_REVIEWED": ErrorSpec(409, "This submission has already been reviewed"),
     "MASTER_CODE_EXISTS": ErrorSpec(409, "A different master code already exists for this button"),
+    "BUTTON_DECISION_REQUIRED": ErrorSpec(409, "This button is not in the dictionary; approve with "
+                                               "button_id (an existing button) or new_button"),
+    "BUTTON_ALREADY_EXISTS": ErrorSpec(409, "A button with this name is already in the dictionary"),
     "IR_CODE_CONFLICT": ErrorSpec(409, "A conflicting authoritative code already exists"),
     "IDEMPOTENCY_KEY_CONFLICT": ErrorSpec(409, "Idempotency-Key reused with a different payload"),
     "PAYLOAD_TOO_LARGE": ErrorSpec(413, "Request payload exceeds the permitted size"),

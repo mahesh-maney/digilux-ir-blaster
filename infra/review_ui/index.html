@@ -104,6 +104,12 @@ tbody tr.failed td { background: var(--bad-bg); }
 .badge.same { background: var(--ok-bg); color: var(--ok); }
 .badge.differs { background: var(--warn-bg); color: var(--warn); }
 .badge.err { background: var(--bad-bg); color: var(--bad); }
+.badge.newbtn { background: var(--warn-bg); color: var(--warn); margin-left: 6px; }
+.decision { display: grid; gap: 8px; border: 1px solid var(--line, #dde3ea); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.decision > label.opt { display: flex; gap: 8px; align-items: center; }
+.decision .sub { display: grid; gap: 6px; padding-left: 26px; }
+.decision .types { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.decision .types label { display: inline-flex; gap: 4px; align-items: center; }
 .muted { color: var(--muted); }
 .pager { display: flex; align-items: center; gap: 10px; justify-content: flex-end; padding: 10px 0; color: var(--muted); }
 
@@ -283,6 +289,9 @@ async function api(method, path, body, retried) {
 
 // ── state ──────────────────────────────────────────────────────────────────
 const STATUSES = [["PENDING", "Pending"], ["APPROVED", "Approved"], ["REJECTED", "Rejected"], ["SUPERSEDED", "Superseded"]];
+const DEVICE_TYPES = ["TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA"];
+const isNewButton = (r) => r.button_status === "NEW_BUTTON";
+const titleCase = (name) => name.toLowerCase().split("_").filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
 const COMPARISON = { NO_MASTER: ["New", "new"], SAME_AS_MASTER: ["Same as master", "same"], DIFFERS_FROM_MASTER: ["Differs from master", "differs"] };
 
 const state = {
@@ -305,7 +314,10 @@ const COLUMNS = [
   // Device types are 2-3 letters (TV, AC, STB), so this one filters from 2.
   { key: "device_type", label: "Device type", search: true, minChars: 2 },
   { key: "model_number", label: "Model number", search: true },
-  { key: "button_name", label: "Button name", search: true },
+  { key: "button_name", label: "Button name", search: true,
+    render: r => [r.button_name,
+      isNewButton(r) && r.review_status === "PENDING" ? el("span", { class: "badge newbtn", title: "Not in the button dictionary: open it to correct or add the button" }, "New button") : null,
+      r.learned_button_name && r.learned_button_name !== r.button_name ? el("span", { class: "muted" }, ` (learned as ${r.learned_button_name})`) : null] },
   { key: "submitted_by", label: "Submitted by", search: true,
     render: r => [r.submitted_by || "", r.controller_count > 1 ? el("span", { class: "muted" }, ` +${r.controller_count - 1} more`) : null] },
   { key: "first_submitted_at", label: "Submitted on",
@@ -670,6 +682,7 @@ async function runBulk(action, ids, extra, progress) {
 
 function describeFailure(r) {
   if (r.code === "MASTER_CODE_EXISTS") return "differs from the master code — review it on its own";
+  if (r.code === "BUTTON_DECISION_REQUIRED") return "its button isn't in the dictionary — open it to choose one";
   if (r.code === "SUBMISSION_ALREADY_REVIEWED") {
     const d = r.details || {};
     return `already ${String(d.review_status || "reviewed").toLowerCase()}${d.reviewed_by ? " by " + d.reviewed_by : ""}`;
@@ -684,7 +697,7 @@ function showResults(action, results, skipped) {
   bad.forEach(r => { state.rowErrors[r.submission_id] = describeFailure(r); });
   state.selected = new Set(bad.map(r => r.submission_id));
   const lines = [];
-  if (skipped.length) lines.push(`${skipped.length} skipped: they differ from the master code and must be reviewed one at a time.`);
+  if (skipped.length) lines.push(`${skipped.length} skipped: they differ from the master code or have a new button, and must be reviewed one at a time.`);
   const { box, close } = overlay([
     el("h2", {}, `${ok.length} ${action === "approve" ? "approved" : "rejected"}` + (bad.length ? `, ${bad.length} failed` : "")),
     lines.map(t => el("p", {}, t)),
@@ -696,8 +709,9 @@ function showResults(action, results, skipped) {
 }
 
 function bulkApprove(rows) {
-  const skipped = rows.filter(r => r.master_comparison === "DIFFERS_FROM_MASTER");
-  const toApprove = rows.filter(r => r.master_comparison !== "DIFFERS_FROM_MASTER");
+  const needsOwn = (r) => r.master_comparison === "DIFFERS_FROM_MASTER" || isNewButton(r);
+  const skipped = rows.filter(needsOwn);
+  const toApprove = rows.filter(r => !needsOwn(r));
   const note = el("textarea", { id: "approve-note", maxlength: "500", placeholder: "Optional note, saved with each approval" });
   const progress = el("div", { class: "progress" });
   const go = el("button", { class: "ok", disabled: !toApprove.length || undefined }, `Approve ${toApprove.length}`);
@@ -705,7 +719,7 @@ function bulkApprove(rows) {
     el("h2", {}, `Approve ${toApprove.length} submission${toApprove.length === 1 ? "" : "s"}?`),
     el("p", {}, "Each approved code becomes the master code for its button and is served to controllers."),
     skipped.length ? el("div", { class: "msg info" },
-      `${skipped.length} selected submission${skipped.length === 1 ? " differs" : "s differ"} from the existing master code and will be skipped. Open ${skipped.length === 1 ? "it" : "each one"} to decide individually.`) : null,
+      `${skipped.length} selected submission${skipped.length === 1 ? "" : "s"} will be skipped: ${skipped.length === 1 ? "it differs" : "they differ"} from the master code or ${skipped.length === 1 ? "has a button" : "have buttons"} not in the dictionary. Open ${skipped.length === 1 ? "it" : "each one"} to decide individually.`) : null,
     el("div", { class: "field" }, el("label", { for: "approve-note" }, "Note (optional)"), note),
     progress,
     el("div", { class: "actions" }, el("button", { onclick: () => close() }, "Cancel"), go),
@@ -755,6 +769,67 @@ function rejectDialog(rows) {
   });
 }
 
+// ── button decision (approve) ──────────────────────────────────────────────
+// A learned name that isn't in the dictionary (NEW_BUTTON) must be corrected to
+// an existing button or added as a new one; a known one may still be corrected.
+function buttonDecision(d) {
+  const isNew = isNewButton(d);
+  const learned = d.learned_button_name || d.button_name;
+  const group = "btn-decision";
+  const radio = (value, checked) => el("input", { type: "radio", name: group, value, checked: checked || undefined });
+  const keep = radio("keep", !isNew), existing = radio("existing", isNew), add = radio("new", false);
+
+  const listId = "btn-options";
+  const datalist = el("datalist", { id: listId });
+  const existingName = el("input", { type: "text", list: listId, placeholder: "Button name, e.g. POWER_TOGGLE", "aria-label": "Existing button" });
+  const extend = el("input", { type: "checkbox" });
+  const extendLabel = el("label", { class: "check", hidden: true }, extend, el("span", {}, `Also use it for ${d.device_type}`));
+  api("GET", "/buttons?device_type=" + encodeURIComponent(d.device_type)).then(data => {
+    datalist.replaceChildren(...(data.buttons || []).map(b => el("option", { value: b.button_name }, b.display_name)));
+  }).catch(() => {});
+
+  const newName = el("input", { type: "text", value: learned, maxlength: "64", "aria-label": "New button name" });
+  const display = el("input", { type: "text", value: titleCase(learned), maxlength: "64", "aria-label": "Display name" });
+  const types = DEVICE_TYPES.map(t => el("input", { type: "checkbox", value: t,
+    checked: t === d.device_type || undefined, disabled: t === d.device_type || undefined }));
+
+  const subExisting = el("div", { class: "sub" }, existingName, datalist, extendLabel);
+  const subNew = el("div", { class: "sub" },
+    el("label", {}, "Button name"), newName, el("label", {}, "Display name"), display,
+    el("label", {}, "Device types it applies to"),
+    el("div", { class: "types" }, types.map(c => el("label", {}, c, c.value))));
+  const sync = () => { subExisting.hidden = !existing.checked; subNew.hidden = !add.checked; };
+  [keep, existing, add].forEach(r => r.addEventListener("change", sync));
+  sync();
+
+  const node = el("div", { class: "decision" },
+    el("strong", {}, isNew ? `Button "${learned}" is not in the dictionary` : "Button"),
+    isNew ? null : el("label", { class: "opt" }, keep, el("span", {}, `Keep ${d.button_name}`)),
+    el("label", { class: "opt" }, existing, el("span", {}, isNew ? "Correct it to an existing button" : "Correct it to another button")),
+    subExisting,
+    el("label", { class: "opt" }, add, el("span", {}, "Add it as a new button")),
+    subNew);
+
+  return {
+    node,
+    offerExtend() { extendLabel.hidden = false; },
+    body() {
+      if (existing.checked) {
+        if (!existingName.value.trim()) throw new Error("Enter the existing button to use.");
+        const b = { button_id: existingName.value.trim() };
+        if (extend.checked) b.add_device_type = true;
+        return b;
+      }
+      if (add.checked) {
+        if (!newName.value.trim() || !display.value.trim()) throw new Error("Give the new button a name and a display name.");
+        return { new_button: { button_id: newName.value.trim(), display_name: display.value.trim(),
+          device_types: types.filter(c => c.checked).map(c => c.value) } };
+      }
+      return {};
+    },
+  };
+}
+
 // ── detail drawer ──────────────────────────────────────────────────────────
 async function openDetail(sid) {
   const scrim = el("div", { class: "scrim", onclick: () => close() });
@@ -777,7 +852,10 @@ async function openDetail(sid) {
   const [cmpText, cmpClass] = COMPARISON[d.master_comparison] || [d.master_comparison || "—", "new"];
   const rows = [
     ["Status", d.review_status], ["Manufacturer", d.manufacturer], ["Device type", d.device_type],
-    ["Model number", d.model_number], ["Button name", `${d.button_name} (operation ${d.operation_id})`],
+    ["Model number", d.model_number], ["Button name", [`${d.button_name} `, d.operation_id != null ? el("span", { class: "muted" }, `(operation ${d.operation_id})`) : null,
+      isNewButton(d) && d.review_status === "PENDING" ? el("span", { class: "badge newbtn" }, "New button") : null]],
+    d.learned_button_name && d.learned_button_name !== d.button_name ? ["Learned as", d.learned_button_name] : null,
+    d.button_decision && d.button_decision !== "AS_LEARNED" ? ["Button decision", { CORRECTED: "Corrected to an existing button", DEVICE_TYPE_ADDED: `Existing button, extended to ${d.device_type}`, NEW_BUTTON_CREATED: "Added to the dictionary" }[d.button_decision] || d.button_decision] : null,
     ["Compared with master", el("span", { class: "badge " + cmpClass }, cmpText)],
     ["Submitted by", d.submitted_by], ["Controllers", `${d.controller_count} (${(d.controllers_sample || []).join(", ")})`],
     ["Submission count", d.submission_count], ["First submitted", fmtDate(d.first_submitted_at)],
@@ -802,24 +880,39 @@ async function openDetail(sid) {
   const approve = el("button", { class: "ok", disabled: differs || undefined }, differs ? "Replace master and approve" : "Approve");
   const reject = el("button", { class: "danger" }, "Reject…");
   replace.addEventListener("change", () => { approve.disabled = !replace.checked; });
-  footer.replaceChildren(err,
+  const decision = buttonDecision(d);
+  footer.replaceChildren(...[err, decision.node,
     differs ? el("label", { class: "check" }, replace,
       el("span", {}, "Replace the existing master code with this one. Controllers will receive the new code from now on.")) : null,
     note,
-    el("div", { class: "actions" }, reject, approve));
+    el("div", { class: "actions" }, reject, approve)].filter(Boolean));
   footer.hidden = false;
 
   approve.addEventListener("click", async () => {
     approve.disabled = true; err.hidden = true;
     try {
-      const body = { replace_master: differs && replace.checked };
+      const body = { replace_master: differs && replace.checked, ...decision.body() };
       if (note.value.trim()) body.note = note.value.trim();
       const r = await api("POST", `/submissions/${encodeURIComponent(sid)}/approve`, body);
       changed = true; close();
-      toast(r.master_action === "REPLACED" ? "Approved. The master code was replaced." : "Approved.");
+      const where = r.button_name !== d.button_name ? ` as ${r.button_name}` : "";
+      toast((r.master_action === "REPLACED" ? "Approved. The master code was replaced" : "Approved") + where +
+        (r.button_decision === "NEW_BUTTON_CREATED" ? ` (new button, operation ${r.operation_id}).` : "."));
     } catch (e) {
-      err.textContent = e.code === "MASTER_CODE_EXISTS" ? "A different master code exists. Tick the box to replace it." : e.message;
-      err.hidden = false; approve.disabled = differs && !replace.checked;
+      err.textContent = e.code === "MASTER_CODE_EXISTS" ? "A different master code exists for that button. Tick the box to replace it."
+        : e.code === "BUTTON_DECISION_REQUIRED" ? "This button isn't in the dictionary. Choose an existing button or add it as a new one."
+        : e.code === "BUTTON_ALREADY_EXISTS" ? "A button with that name already exists. Choose it under \u201cUse an existing button\u201d."
+        : e.message;
+      if (e.code === "INVALID_BUTTON_ID" && e.details && e.details.applicable_device_types) {
+        err.textContent = `${e.details.button_id} isn't for ${d.device_type} yet. Tick \u201cAlso use it for ${d.device_type}\u201d to extend it.`;
+        decision.offerExtend();
+      }
+      if (e.code === "MASTER_CODE_EXISTS" && !differs && !replace.isConnected) {
+        // The master clash is at the corrected button: offer the replace box.
+        footer.insertBefore(el("label", { class: "check" }, replace,
+          el("span", {}, "Replace the existing master code with this one.")), note);
+      }
+      err.hidden = false; approve.disabled = (differs || e.code === "MASTER_CODE_EXISTS") && !replace.checked;
     }
   });
   reject.addEventListener("click", () => {

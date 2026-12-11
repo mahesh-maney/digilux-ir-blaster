@@ -215,6 +215,44 @@ with mock_aws():
     check("defined-but-inactive button is reactivated",
           out["Data"]["reactivated"] == "1", out["Data"])
 
+    # ── rows added in review survive a deploy ────────────────────────────
+    buttons.put_item(Item={"button_id": "HOTSTAR", "operation_id": 10000,
+                           "display_name": "Hotstar", "category": "TV",
+                           "applicable_device_types": ["TV"], "is_active": True,
+                           "origin": "REVIEW"})
+    buttons.put_item(Item={"button_id": "~ALIAS~#PWR", "target_button_id": "POWER_TOGGLE"})
+    buttons.put_item(Item={"button_id": "~NEXT-OPERATION-ID~", "next_operation_id": 10001})
+    out = h.handler(event("Update", 1, h.PHYSICAL_ID), None)
+    check("a deploy deactivates no review button, alias or counter",
+          out["Data"]["deactivated"] == "0" and out["Data"]["inserted"] == "0", out["Data"])
+    check("the review button stays active",
+          buttons.get_item(Key={"button_id": "HOTSTAR"})["Item"]["is_active"] is True)
+    check("the alias and counter rows are untouched",
+          buttons.get_item(Key={"button_id": "~ALIAS~#PWR"})["Item"] ==
+          {"button_id": "~ALIAS~#PWR", "target_button_id": "POWER_TOGGLE"}
+          and buttons.get_item(Key={"button_id": "~NEXT-OPERATION-ID~"})["Item"]
+          ["next_operation_id"] == 10001)
+
+    # A seed button may not take a name a reviewer already numbered.
+    import ir_shared.button_dictionary as bd
+    bd.BUTTONS["HOTSTAR"] = (150, "Hotstar", "TV")
+    try:
+        exc = raises(lambda: h.handler(event("Update", 2, h.PHYSICAL_ID), None))
+    finally:
+        del bd.BUTTONS["HOTSTAR"]
+    check("seed renumbering a review button aborts",
+          isinstance(exc, h.MigrationError) and "HOTSTAR" in str(exc), repr(exc))
+    check("the review button keeps its operation_id",
+          buttons.get_item(Key={"button_id": "HOTSTAR"})["Item"]["operation_id"] == 10000)
+
+    # Seed operation_ids stay below the review range.
+    from ir_shared.button_dictionary import REVIEW_OPERATION_ID_BASE, validate_definition
+    try:
+        validate_definition({"X": (REVIEW_OPERATION_ID_BASE, "X", "TV")})
+        check("a seed operation_id in the review range is refused", False)
+    except ValueError as err:
+        check("a seed operation_id in the review range is refused", "review" in str(err), err)
+
     # ── delete removes nothing ───────────────────────────────────────────
     before = len(buttons.scan()["Items"])
     out = h.handler(event("Delete", 1, h.PHYSICAL_ID), None)

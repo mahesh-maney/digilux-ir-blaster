@@ -103,6 +103,7 @@ def table_logical(name):
 
 CODES = table_logical("digilux-ir-codes")
 SUBS = table_logical("digilux-ir-submissions")
+BUTTONS = table_logical("digilux-ir-buttons")
 WRITE = {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem",
          "dynamodb:BatchWriteItem"}
 
@@ -117,7 +118,7 @@ def role_access(role_prefix):
         for stmt in policy["Properties"]["PolicyDocument"]["Statement"]:
             actions = stmt["Action"] if isinstance(stmt["Action"], list) else [stmt["Action"]]
             resource = json.dumps(stmt.get("Resource"))
-            for table in (CODES, SUBS):
+            for table in (CODES, SUBS, BUTTONS):
                 if table in resource:
                     access.setdefault(table, set()).update(actions)
     return access
@@ -137,6 +138,15 @@ check("catalog role cannot write the master",
 check("codes role cannot write the master", not (WRITE & codes.get(CODES, set())), codes)
 check("review role can write the master", WRITE & review.get(CODES, set()), review)
 check("review role can write submissions", WRITE & review.get(SUBS, set()), review)
+
+check("review role can add to the button dictionary (put, update)",
+      {"dynamodb:PutItem", "dynamodb:UpdateItem"} <= review.get(BUTTONS, set()), review)
+check("review role can never delete a button",
+      not ({"dynamodb:DeleteItem", "dynamodb:BatchWriteItem"} & review.get(BUTTONS, set())),
+      review)
+for name, acc in (("learn", learn), ("catalog", catalog), ("codes", codes)):
+    check(f"{name} role cannot write the button dictionary",
+          not (WRITE & acc.get(BUTTONS, set())), acc)
 
 writers = {name for name, acc in (("learn", learn), ("review", review),
                                   ("catalog", catalog), ("codes", codes))

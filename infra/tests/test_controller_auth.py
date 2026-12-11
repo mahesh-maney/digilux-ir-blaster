@@ -268,7 +268,9 @@ with mock_aws():
     check("learn without Idempotency-Key -> 400", status == 400, (status, body))
     status, body = parse(learn(signed("POST", LEARN_PATH, {**LEARN, "button_id": "NOPE_X"},
                                       certs["ctrl-a"], idem="learn-0004"), None))
-    check("learn with an unknown button -> 4xx", 400 <= status < 500, (status, body))
+    check("learn with an unknown button -> 202 NEW_BUTTON for the reviewer",
+          status == 202 and body["data"]["button_status"] == "NEW_BUTTON"
+          and body["data"]["operation_id"] is None, (status, body))
 
     # ══ several things on one certificate ════════════════════════════════
     iot.attach_thing_principal(thingName="ctrl-c", principal=cert_arns["ctrl-a"])
@@ -321,8 +323,9 @@ with mock_aws():
 
     status, body = review_call("GET", "/api/v1/ir/submissions")
     pending = body["data"]["submissions"]
-    check("reviewer lists 8 pending submissions",
-          status == 200 and len(pending) == 8, (status, body))
+    check("reviewer lists 9 pending submissions (one NEW_BUTTON)",
+          status == 200 and len(pending) == 9
+          and sum(r["button_status"] == "NEW_BUTTON" for r in pending) == 1, (status, body))
     check("submission list uses button_name, not button_id",
           all("button_name" in r and "button_id" not in r for r in pending), pending[:1])
     by_button = {}
@@ -333,6 +336,16 @@ with mock_aws():
         if row["submission_id"] == conflicting_sid:
             continue
         sid = row["submission_id"]
+        if row["button_status"] == "NEW_BUTTON":
+            # Approving it needs a button decision (covered in test_review).
+            status, body = review_call("POST", f"/api/v1/ir/submissions/{sid}/approve",
+                                       body={"note": "checked"}, sid=sid)
+            check("approve NEW_BUTTON without a decision -> 409",
+                  status == 409 and body["code"] == "BUTTON_DECISION_REQUIRED", (status, body))
+            status, body = review_call("POST", f"/api/v1/ir/submissions/{sid}/reject",
+                                       body={"reason": "not a real button"}, sid=sid)
+            check("reject the NEW_BUTTON submission", status == 200, (status, body))
+            continue
         status, body = review_call("POST", f"/api/v1/ir/submissions/{sid}/approve",
                                    body={"note": "checked"}, sid=sid)
         check(f"approve {row['button_name']} -> 200 INSERTED",

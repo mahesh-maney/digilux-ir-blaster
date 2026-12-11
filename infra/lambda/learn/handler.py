@@ -14,7 +14,10 @@ Flow (mirrors the required learning order):
   5 normalisation     identifiers, then IR code canonicalisation   (LRN-11/13);
                       optional `namespace` tag, GENERAL when absent
   6 idempotency       durable, fingerprint-compared                 (LRN-05…08)
-  7 dictionary        button exists and applies to the device type  (LRN-12)
+  7 dictionary        classify the learned button name: KNOWN (in the
+                      dictionary for this device type, directly or via a
+                      reviewer's alias) or NEW_BUTTON. Never refused: a
+                      reviewer corrects or adds the button when approving
   8 record            a submission for review, never the master table:
                       a reviewer approves it into the master (review/)
   9 audit and metrics crystallised by the middleware and this handler (LRN-14)
@@ -26,7 +29,6 @@ from ir_shared import (
 )
 from ir_shared.validators import (
     GENERAL_NAMESPACE,
-    validate_button_for_device,
     validate_idempotency_key,
     validate_learn,
 )
@@ -38,19 +40,21 @@ def _dispatch(request):
     idem_key = validate_idempotency_key(request.header("Idempotency-Key"))
 
     fields = validate_learn(request.body)
-    button_id = fields["button_id"]
-    validate_button_for_device(button_id, fields["device_type"])
+    learned_button = fields["button_id"]
 
     # Normalise before hashing so equivalent requests are one identity (LRN-13).
     canonical_code = ir_code.validate(fields["button_code"])
     # #5: operation_id comes from the authoritative table, not the seed module.
     from ir_shared import dictionary
 
-    op_id = dictionary.resolve(button_id, fields["device_type"])["operation_id"]
+    button = dictionary.classify(learned_button, fields["device_type"])
+    button_id, op_id = button["button_id"], button["operation_id"]
 
+    # Identity of the request as sent (the learned name), so a retry matches
+    # even if a reviewer adds an alias in between.
     fingerprint = repository.request_hash(
         fields["manufacturer"], fields["device_type"], fields["model_number"],
-        button_id, canonical_code,
+        learned_button, canonical_code,
     )
     namespace = fields["namespace"]
     if namespace != GENERAL_NAMESPACE:
@@ -93,6 +97,8 @@ def _dispatch(request):
         "model_number": fields["model_number"],
         "button_name": button_id,
         "operation_id": op_id,
+        "button_status": button["status"],
+        "learned_button_name": learned_button,
         "namespace": namespace,
     }
 
@@ -120,6 +126,8 @@ def _dispatch(request):
             button_code=canonical_code,
             operation_id=op_id,
             namespace=namespace,
+            learned_button_id=learned_button,
+            button_status=button["status"],
             idem=idem_ctx,
             completion=completion,
         )

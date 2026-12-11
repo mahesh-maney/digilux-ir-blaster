@@ -70,6 +70,7 @@ with mock_aws():
         ("audit", [("record_type", "HASH"), ("sk", "RANGE")]),
         ("idem", [("pk", "HASH"), ("sk", "RANGE")]),
         ("rate", [("pk", "HASH"), ("sk", "RANGE")]),
+        ("buttons", [("button_id", "HASH")]),
     ):
         client.create_table(
             TableName=name,
@@ -87,6 +88,14 @@ with mock_aws():
             "Projection": {"ProjectionType": "ALL"}}],
         BillingMode="PAY_PER_REQUEST")
     res = boto3.resource("dynamodb", region_name="ap-south-1")
+    from ir_shared.button_dictionary import seed_records
+    with res.Table("buttons").batch_writer() as bw:
+        for rec in seed_records(1):
+            bw.put_item(Item=rec)
+        # The review tests use MUTE as a plain TV button.
+        bw.put_item(Item={"button_id": "MUTE", "operation_id": 9001, "display_name": "Mute",
+                          "category": "TV", "applicable_device_types": ["TV"],
+                          "is_active": True})
 
     import ir_shared.audit as audit
     import ir_shared.pagination as pagination
@@ -899,6 +908,231 @@ with mock_aws():
     check("namespace: bulk approve tags every code", status == 200
           and body["data"]["succeeded"] == 2
           and served_ns("NS-9") == {"POWER_ON": "ACME", "POWER_OFF": "ACME"}, body)
+
+    # ══ learned button names: reviewer corrects or adds ═══════════════════
+    import ir_shared.dictionary as dictionary
+    from ir_shared.button_dictionary import REVIEW_OPERATION_ID_BASE
+
+    def btn_learn(data, model, name, device_type="TV", controller="ctrl-btn"):
+        """As the learn handler does: classify the name, then record."""
+        name = validators.canonical_button(name)
+        found = dictionary.classify(name, device_type)
+        return subs.record(controller_id=controller, manufacturer="Acme",
+                           device_type=device_type, model_number=model,
+                           button_id=found["button_id"], button_code=code(data),
+                           operation_id=found["operation_id"], learned_button_id=name,
+                           button_status=found["status"])["submission_id"]
+
+    def button_row(name):
+        return res.Table("buttons").get_item(Key={"button_id": name}).get("Item")
+
+    def served_buttons(model, device_type="TV"):
+        status, body = app_get(codes_h, "/api/v1/ir/codes",
+                               {"manufacturer": "Acme", "device_type": device_type,
+                                "model_number": model})
+        return {c["button_name"]: c["operation_id"] for c in body["data"]["codes"]} \
+            if status == 200 else status
+
+    check("button names are normalised: 'power btn' -> POWER_BTN",
+          validators.canonical_button(" power-btn ") == "POWER_BTN"
+          and validators.canonical_button("Power  Btn") == "POWER_BTN")
+    found = dictionary.classify("POWER_ON", "TV")
+    check("a dictionary button classifies KNOWN", found["status"] == "KNOWN"
+          and found["operation_id"] == 1, found)
+    check("an unknown name classifies NEW_BUTTON without an operation_id",
+          dictionary.classify("PWR", "TV") == {"button_id": "PWR", "operation_id": None,
+                                                "status": "NEW_BUTTON", "via_alias": False})
+    check("a button for another device type classifies NEW_BUTTON",
+          dictionary.classify("MUTE", "AC")["status"] == "NEW_BUTTON")
+
+    sid = btn_learn("bt000001", "BT-1", "pwr")
+    item = row(sid)
+    check("NEW_BUTTON row: learned name kept, no operation_id",
+          item["button_status"] == "NEW_BUTTON" and item["learned_button_id"] == "PWR"
+          and "operation_id" not in item, item)
+    status, body = call("GET", f"/api/v1/ir/submissions/{sid}", sid=sid)
+    check("detail shows button_status, learned name and null operation_id",
+          status == 200 and body["data"]["button_status"] == "NEW_BUTTON"
+          and body["data"]["learned_button_name"] == "PWR"
+          and body["data"]["operation_id"] is None, body)
+    status, body = call("GET", "/api/v1/ir/submissions", query={"limit": "100"})
+    check("the list serves a NEW_BUTTON row (null operation_id) without failing",
+          status == 200, body)
+
+    status, body = approve(sid)
+    check("approve NEW_BUTTON without a decision -> 409 BUTTON_DECISION_REQUIRED",
+          status == 409 and body["code"] == "BUTTON_DECISION_REQUIRED"
+          and body["error"]["details"]["learned_button_name"] == "PWR"
+          and row(sid)["review_status"] == "PENDING" and served_buttons("BT-1") == 404, body)
+    check("the refusal is audited",
+          any(a["details"].get("submission_id") == sid
+              and a["details"].get("reason") == "BUTTON_DECISION_REQUIRED"
+              for a in audits("REFUSED")))
+
+    for bad, why in (({"button_id": "NOT_A_BUTTON"}, "unknown button_id -> 422"),
+                     ({"button_id": "TEMP_UP"}, "a button for another type -> 422")):
+        status, body = approve(sid, **bad)
+        check(f"correct: {why}", status == 422 and body["code"] == "INVALID_BUTTON_ID"
+              and row(sid)["review_status"] == "PENDING", body)
+    for bad, field in (({"button_id": "POWER_ON", "new_button": {}}, "new_button"),
+                       ({"add_device_type": True}, "add_device_type"),
+                       ({"add_device_type": "yes", "button_id": "POWER_ON"}, "add_device_type"),
+                       ({"new_button": "x"}, "new_button"),
+                       ({"new_button": {"device_types": ["TV"]}}, "new_button.display_name"),
+                       ({"new_button": {"display_name": "P", "device_types": []}},
+                        "new_button.device_types"),
+                       ({"new_button": {"display_name": "P", "device_types": ["TV1"]}},
+                        "new_button.device_types"),
+                       ({"new_button": {"display_name": "P", "device_types": ["AC"]}},
+                        "new_button.device_types"),
+                       ({"button_id": "a*b"}, "button_id")):
+        status, body = approve(sid, **bad)
+        check(f"approve refuses {bad} -> 400 on {field}",
+              status == 400 and body["error"]["details"].get("field") == field, body)
+
+    # Correct to an existing button: code goes in under it, alias remembered.
+    status, body = approve(sid, button_id="power_toggle")
+    check("correct PWR -> POWER_TOGGLE: approved under the corrected button",
+          status == 200 and body["data"]["button_name"] == "POWER_TOGGLE"
+          and body["data"]["operation_id"] == 3 and body["data"]["learned_button_name"] == "PWR"
+          and body["data"]["button_decision"] == "CORRECTED"
+          and body["data"]["master_action"] == "INSERTED", body)
+    check("the master holds it at POWER_TOGGLE with operation_id 3",
+          master("POWER_TOGGLE", "BT-1")["operation_id"] == 3
+          and master("PWR", "BT-1") is None and served_buttons("BT-1") == {"POWER_TOGGLE": 3})
+    check("the submission row now points at POWER_TOGGLE, learned name kept",
+          row(sid)["button_id"] == "POWER_TOGGLE" and row(sid)["sk"] == repo.item_sk("POWER_TOGGLE")
+          and row(sid)["learned_button_id"] == "PWR" and row(sid)["button_status"] == "KNOWN"
+          and row(sid)["button_decision"] == "CORRECTED")
+    alias = button_row(dictionary.ALIAS_PREFIX + "PWR")
+    check("an alias PWR -> POWER_TOGGLE is recorded",
+          alias and alias["target_button_id"] == "POWER_TOGGLE"
+          and alias["created_by"] == "reviewer-1" and alias["created_from_submission"] == sid,
+          alias)
+    check("the approval audit records the correction",
+          any(a["details"].get("submission_id") == sid
+              and a["details"].get("learned_button_name") == "PWR"
+              and a["details"].get("button_name") == "POWER_TOGGLE"
+              and a["details"].get("button_decision") == "CORRECTED"
+              for a in audits("APPROVED")))
+
+    # The next learn of PWR maps itself.
+    found = dictionary.classify("PWR", "TV")
+    check("after the correction, PWR classifies KNOWN as POWER_TOGGLE via the alias",
+          found == {"button_id": "POWER_TOGGLE", "operation_id": 3, "status": "KNOWN",
+                    "via_alias": True}, found)
+    sid2 = btn_learn("bt000002", "BT-2", "PWR")
+    check("a later PWR learn is KNOWN and stored under POWER_TOGGLE",
+          row(sid2)["button_id"] == "POWER_TOGGLE" and row(sid2)["learned_button_id"] == "PWR"
+          and row(sid2)["button_status"] == "KNOWN")
+    status, body = approve(sid2)
+    check("it approves without a decision (decision CORRECTED by alias)",
+          status == 200 and body["data"]["button_decision"] == "CORRECTED"
+          and master("POWER_TOGGLE", "BT-2") is not None, body)
+    check("the alias works on every type its button applies to (POWER_TOGGLE is COMMON)",
+          dictionary.classify("PWR", "AC")["status"] == "KNOWN")
+
+    # A conflicting master at the corrected button is still caught.
+    clash = btn_learn("bt0000ff", "BT-1", "POWER BUTTON")
+    status, body = approve(clash, button_id="POWER_TOGGLE")
+    check("correcting onto a button with a different master -> 409 MASTER_CODE_EXISTS",
+          status == 409 and body["code"] == "MASTER_CODE_EXISTS"
+          and row(clash)["button_id"] == "POWER_BUTTON"
+          and button_row(dictionary.ALIAS_PREFIX + "POWER_BUTTON") is None, body)
+
+    # Approve as a new button.
+    sid3 = btn_learn("bt000003", "BT-3", "Hotstar")
+    status, body = approve(sid3, new_button={"display_name": "Hotstar",
+                                             "device_types": ["tv", "Set-Top-Box"]})
+    check("approve as a new button -> HOTSTAR gets the first review operation_id",
+          status == 200 and body["data"]["button_name"] == "HOTSTAR"
+          and body["data"]["operation_id"] == REVIEW_OPERATION_ID_BASE
+          and body["data"]["button_decision"] == "NEW_BUTTON_CREATED", body)
+    nb = button_row("HOTSTAR")
+    check("the dictionary row is active, marked REVIEW, for the chosen types",
+          nb and nb["origin"] == "REVIEW" and nb["is_active"] is True
+          and nb["applicable_device_types"] == ["STB", "TV"] and nb["display_name"] == "Hotstar"
+          and nb["created_by"] == "reviewer-1" and nb["created_from_submission"] == sid3, nb)
+    check("no alias when the name is unchanged",
+          button_row(dictionary.ALIAS_PREFIX + "HOTSTAR") is None)
+    check("the code downloads with the new operation_id",
+          served_buttons("BT-3") == {"HOTSTAR": REVIEW_OPERATION_ID_BASE})
+    dictionary.forget_cache()
+    status, body = app_get(catalog_h, "/api/v1/ir/buttons", {"device_type": "STB"})
+    check("the catalog offers HOTSTAR for STB",
+          status == 200 and any(b["button_name"] == "HOTSTAR"
+                                for b in body["data"]["buttons"]), body)
+    check("the next HOTSTAR learn is KNOWN", dictionary.classify("hotstar".upper(), "STB")
+          ["status"] == "KNOWN")
+
+    sid4 = btn_learn("bt000004", "BT-4", "ZEE FIVE")
+    status, body = approve(sid4, new_button={"button_id": "zee 5",
+                                             "display_name": "ZEE5",
+                                             "device_types": ["TV"]})
+    check("a new button can be renamed: ZEE_FIVE -> ZEE_5, next id, alias kept",
+          status == 200 and body["data"]["button_name"] == "ZEE_5"
+          and body["data"]["operation_id"] == REVIEW_OPERATION_ID_BASE + 1
+          and button_row(dictionary.ALIAS_PREFIX + "ZEE_FIVE")["target_button_id"]
+          == "ZEE_5", body)
+
+    sid5 = btn_learn("bt000005", "BT-5", "HOTSTAR", device_type="AC")
+    status, body = approve(sid5, new_button={"display_name": "Hotstar", "device_types": ["AC"]})
+    check("adding a name that already exists -> 409 BUTTON_ALREADY_EXISTS",
+          status == 409 and body["code"] == "BUTTON_ALREADY_EXISTS"
+          and row(sid5)["review_status"] == "PENDING", body)
+    status, body = approve(sid5, button_id="HOTSTAR")
+    check("correcting to a button not for this type, without add_device_type -> 422",
+          status == 422 and body["code"] == "INVALID_BUTTON_ID", body)
+    status, body = approve(sid5, button_id="HOTSTAR", add_device_type=True)
+    check("add_device_type extends HOTSTAR to AC and approves",
+          status == 200 and body["data"]["button_decision"] == "DEVICE_TYPE_ADDED"
+          and button_row("HOTSTAR")["applicable_device_types"] == ["STB", "TV", "AC"]
+          and button_row("HOTSTAR")["operation_id"] == REVIEW_OPERATION_ID_BASE, body)
+
+    # Bulk skips submissions that need a button decision.
+    pending_new = btn_learn("bt000006", "BT-6", "MYSTERY KEY")
+    plain = btn_learn("bt000007", "BT-6", "POWER_ON")
+    status, body = call("POST", "/api/v1/ir/submissions/bulk",
+                        body={"action": "approve", "submission_ids": [pending_new, plain]})
+    by_sid = {r["submission_id"]: r for r in body["data"]["results"]}
+    check("bulk approve: NEW_BUTTON -> BUTTON_DECISION_REQUIRED, the known one approves",
+          status == 200 and by_sid[pending_new]["code"] == "BUTTON_DECISION_REQUIRED"
+          and by_sid[plain]["ok"] and row(pending_new)["review_status"] == "PENDING", body)
+    for field, value in (("button_id", "POWER_ON"), ("new_button", {"display_name": "x"}),
+                         ("add_device_type", True)):
+        status, body = call("POST", "/api/v1/ir/submissions/bulk",
+                            body={"action": "approve", "submission_ids": [pending_new],
+                                  field: value})
+        check(f"bulk refuses {field}", status == 400
+              and body["error"]["details"]["field"] == field, body)
+
+    # Two reviewers adding buttons at once: the counter guards the id.
+    a = btn_learn("bt000008", "BT-7", "RACE ONE")
+    b = btn_learn("bt000009", "BT-7", "RACE TWO")
+    res.Table("buttons").update_item(  # another reviewer took the next id meanwhile
+        Key={"button_id": dictionary.COUNTER_PK}, UpdateExpression="SET next_operation_id = :n",
+        ExpressionAttributeValues={":n": REVIEW_OPERATION_ID_BASE + 2})
+    original = dictionary.new_button_writes
+
+    def stale(*args, **kw):
+        op_id, writes = original(*args, **kw)
+        res.Table("buttons").update_item(
+            Key={"button_id": dictionary.COUNTER_PK},
+            UpdateExpression="SET next_operation_id = :n",
+            ExpressionAttributeValues={":n": op_id + 1})
+        return op_id, writes
+
+    dictionary.new_button_writes = stale
+    status, body = approve(a, new_button={"display_name": "Race one", "device_types": ["TV"]})
+    dictionary.new_button_writes = original
+    check("a lost operation_id race -> 503, nothing written",
+          status == 503 and row(a)["review_status"] == "PENDING"
+          and button_row("RACE_ONE") is None and master("RACE_ONE", "BT-7") is None, body)
+    status, body = approve(a, new_button={"display_name": "Race one", "device_types": ["TV"]})
+    status2, body2 = approve(b, new_button={"display_name": "Race two", "device_types": ["TV"]})
+    check("retries take distinct ids",
+          status == 200 and status2 == 200
+          and body["data"]["operation_id"] != body2["data"]["operation_id"], (body, body2))
 
     # ══ retention configuration ════════════════════════════════════════════
     check("APPROVED null keeps forever", subs.retention_days("APPROVED") is None)

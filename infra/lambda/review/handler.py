@@ -2,14 +2,20 @@
 
     GET  /api/v1/ir/submissions[?status=PENDING&manufacturer=&device_type=&limit=&next_token=]
     GET  /api/v1/ir/submissions/{submission_id}
-    POST /api/v1/ir/submissions/{submission_id}/approve   {"note"?, "replace_master"?, "namespace"?}
+    POST /api/v1/ir/submissions/{submission_id}/approve
+         {"note"?, "replace_master"?, "namespace"?,
+          "button_id"? (correct to an existing button), "add_device_type"?,
+          "new_button"? {"button_id"?, "display_name", "device_types": [...]}}
+         A submission whose button is not in the dictionary (NEW_BUTTON) needs
+         button_id or new_button; without one it is 409 BUTTON_DECISION_REQUIRED.
     POST /api/v1/ir/submissions/{submission_id}/reject    {"reason"}
     POST /api/v1/ir/submissions/bulk
          {"action": "approve"|"reject", "submission_ids": [...], "note"?, "reason"?,
           "namespace"? (approve: tags every approved code)}
          Up to BULK_MAX ids; each is reviewed on its own (no all-or-nothing).
          Bulk approve never replaces a master: a submission that differs from
-         its master comes back as MASTER_CODE_EXISTS for individual review.
+         its master comes back as MASTER_CODE_EXISTS for individual review, and
+         a NEW_BUTTON one as BUTTON_DECISION_REQUIRED.
 
 Cognito-authenticated. Reading (the two GETs) needs `review:view`: the reviewer
 group (REVIEWER_GROUP, default "admin") or a user whose sub is listed in
@@ -47,7 +53,11 @@ def _summary(item: dict, relation: str) -> dict:
         "device_type": item["device_type"],
         "model_number": item["model_number"],
         "button_name": item["button_id"],
-        "operation_id": int(item["operation_id"]),
+        "operation_id": int(item["operation_id"]) if item.get("operation_id") is not None
+        else None,
+        "learned_button_name": item.get("learned_button_id") or item["button_id"],
+        "button_status": item.get("button_status") or "KNOWN",
+        "button_decision": item.get("button_decision"),
         "namespace": submissions.namespace_of(item),
         "master_comparison": relation,
         "submitted_by": item.get("first_submitted_by"),
@@ -127,7 +137,8 @@ def _get(request, sid):
 # Refusals caused by the submission's or the master's state (not by a malformed
 # request) are business decisions worth an audit row: who tried, on what, why.
 _STATE_REFUSALS = ("MASTER_CODE_EXISTS", "SUBMISSION_ALREADY_REVIEWED",
-                   "SUBMISSION_NOT_FOUND")
+                   "SUBMISSION_NOT_FOUND", "BUTTON_DECISION_REQUIRED",
+                   "BUTTON_ALREADY_EXISTS")
 
 
 def _refused(request, sid, attempted, exc, extra=None):
@@ -151,7 +162,10 @@ def _approve(request, sid):
 def _approve_one(request, sid, fields):
     try:
         result = submissions.approve(sid, request.identity, fields["note"],
-                                     fields["replace_master"], fields.get("namespace"))
+                                     fields["replace_master"], fields.get("namespace"),
+                                     button_id=fields.get("button_id"),
+                                     new_button=fields.get("new_button"),
+                                     add_device_type=fields.get("add_device_type", False))
     except errors.AppError as exc:
         if exc.code in _STATE_REFUSALS:
             _refused(request, sid, "APPROVE", exc,
@@ -161,7 +175,12 @@ def _approve_one(request, sid, fields):
     previous = result["previous_master"]
     details = {"submission_id": sid, "master_action": result["master_action"],
                "code_hash": item.get("code_hash"), "note": fields["note"],
-               "namespace": submissions.namespace_of(item)}
+               "namespace": submissions.namespace_of(item),
+               "button_name": item["button_id"], "operation_id": int(item["operation_id"]),
+               "learned_button_name": item.get("learned_button_id") or item["button_id"],
+               "button_decision": result["button_decision"]}
+    if fields.get("new_button"):
+        details["new_button"] = fields["new_button"]
     if previous:
         # The replaced code survives only here and on its own submission row.
         details.update({"previous_code_hash": previous.get("code_hash"),

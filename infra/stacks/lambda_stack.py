@@ -363,6 +363,10 @@ class LambdaStack(Stack):
                                assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         codes_table.grant_read_write_data(review_role)
         submissions_table.grant_read_write_data(review_role)
+        # Approval can add a button, an alias or a device type to the
+        # dictionary: read, put and update only (never delete).
+        buttons_table.grant_read_data(review_role)
+        buttons_table.grant(review_role, "dynamodb:PutItem", "dynamodb:UpdateItem")
         audit_table.grant_read_write_data(review_role)
         rate_limit_table.grant_read_write_data(review_role)
         secret_arn_action(review_role)

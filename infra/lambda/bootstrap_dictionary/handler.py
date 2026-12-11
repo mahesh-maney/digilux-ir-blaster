@@ -83,6 +83,13 @@ def handler(event, context):
                 f"operation_id {record['operation_id']} is bound to {bound}; "
                 f"definition attempts to bind it to {record['button_id']}. "
                 f"Permanent IDs are never rebound.")
+        # The other direction: a name already in the table (e.g. added in
+        # review) keeps its operation_id; the seed can't give it another.
+        prior = existing.get(record["button_id"])
+        if prior is not None and int(prior["operation_id"]) != int(record["operation_id"]):
+            raise MigrationError(
+                f"{record['button_id']} already has operation_id {prior['operation_id']}; "
+                f"definition attempts {record['operation_id']}. Permanent IDs never change.")
 
     # ── #3: version-staged migration ───────────────────────────────────────
     # Every change is written under a `staged` marker keyed by the target
@@ -180,8 +187,11 @@ def handler(event, context):
 
 
 def record_is_definition_row(item: dict) -> bool:
-    """Only dictionary rows are lifecycle-managed; never the control item."""
-    return item.get("button_id") not in (None, CONTROL_PK)
+    """Only seed rows are lifecycle-managed: never the control item, alias or
+    counter rows ('~...'), or buttons a reviewer added (origin REVIEW)."""
+    button_id = item.get("button_id")
+    return (button_id not in (None, CONTROL_PK) and not str(button_id).startswith("~")
+            and item.get("origin") != "REVIEW")
 
 
 def _now() -> str:
@@ -210,7 +220,8 @@ def _all_existing(table) -> dict:
         kwargs = {"ExclusiveStartKey": start} if start else {}
         resp = table.scan(**kwargs)
         for item in resp.get("Items", []):
-            if item.get("button_id") == CONTROL_PK:
+            # Buttons only: skip the control, alias and counter rows ('~...').
+            if str(item.get("button_id", "~")).startswith("~"):
                 continue
             rows[item["button_id"]] = item
         start = resp.get("LastEvaluatedKey")

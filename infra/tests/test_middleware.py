@@ -44,6 +44,19 @@ def _resolve(button_id, device_type):
 
 
 dict_.resolve = _resolve
+
+
+def _classify(button_id, device_type):
+    try:
+        found = _resolve(button_id, device_type)
+    except errors.AppError:
+        return {"button_id": button_id, "operation_id": None, "status": "NEW_BUTTON",
+                "via_alias": False}
+    return {"button_id": found["button_id"], "operation_id": 1, "status": "KNOWN",
+            "via_alias": False}
+
+
+dict_.classify = _classify
 import ir_shared.ratelimit as ratelimit  # noqa: E402
 import ir_shared.repository as repo      # noqa: E402
 import ir_shared.submissions as subs     # noqa: E402
@@ -171,7 +184,7 @@ r = invoke(codes, event(query={"manufacturer": "Sony"}))
 check("missing fields -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
 r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
-                               "model_number": "Bravia", "button_id": "bad id"}))
+                               "model_number": "Bravia", "button_id": "bad*id"}))
 check("invalid button format -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
 bad = event(method="POST", resource="/api/v1/ir/codes/download", body={})
@@ -240,11 +253,29 @@ r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups
                                                      "frequency_hz": 38000})))
 check("valid RAW code accepted", r["statusCode"] == 202, r.get("statusCode"))
 
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-00tv1"},
+                        body=learn_body(device_type="TV1")))
+check("an unknown device_type -> 400 naming device_type",
+      r["statusCode"] == 400
+      and json.loads(r["body"])["error"]["details"]["field"] == "device_type"
+      and "Unknown device_type" in json.loads(r["body"])["message"], r.get("body"))
+r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
+                        headers={"Idempotency-Key": "learn-key-00sp1"},
+                        body=learn_body(button_id="power on")))
+check("a learned name is normalised: 'power on' -> POWER_ON (KNOWN)",
+      r["statusCode"] == 202
+      and json.loads(r["body"])["data"]["button_name"] == "POWER_ON"
+      and json.loads(r["body"])["data"]["button_status"] == "KNOWN", r.get("body"))
+
 # LRN-12: button applicability
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0006"},
                         body=learn_body(device_type="TV", button_id="TURBO")))
-check("LRN-12 AC button on a TV -> 422", r["statusCode"] == 422, r.get("statusCode"))
+check("an AC button on a TV is accepted for review as NEW_BUTTON",
+      r["statusCode"] == 202
+      and json.loads(r["body"])["data"]["button_status"] == "NEW_BUTTON"
+      and json.loads(r["body"])["data"]["operation_id"] is None, r.get("body"))
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0007"},

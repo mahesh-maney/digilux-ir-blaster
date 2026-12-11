@@ -140,6 +140,37 @@ restrict who can read a code yet; that rule is still to be decided.
 Code: `lambda/ir_shared/submissions.py`, `lambda/learn/handler.py`,
 `lambda/review/handler.py`.
 
+### Learned button names
+
+Learn accepts **any** button name; the reviewer decides what it is. The name is
+normalised (upper-case, spaces, `-`, `.` and `/` become `_`: `"pwr btn"` →
+`PWR_BTN`; 1–64 of `A-Z 0-9 _`). The device type must still be one of the seven
+(`Unknown device_type` → 400).
+
+| Learned name | Learn returns | Approve |
+|---|---|---|
+| A dictionary button for this device type | `button_status: KNOWN`, its `operation_id` | as before |
+| A name a reviewer corrected before (an alias) | `KNOWN`, the corrected button and its `operation_id` | as before |
+| Anything else | `button_status: NEW_BUTTON`, `operation_id: null` | needs a decision, else `409 BUTTON_DECISION_REQUIRED` |
+
+Learn responses also carry `learned_button_name` (what the controller sent).
+
+The reviewer's decision, in the approve body:
+
+| Body | Effect |
+|---|---|
+| `"button_id": "POWER_TOGGLE"` | Saved under that existing button. If the learned name isn't a button itself, an alias is stored so the next learn of it maps automatically. A different master at that button is still `409 MASTER_CODE_EXISTS`. Unknown button → 422. |
+| `"button_id": "X", "add_device_type": true` | As above, for a button that doesn't yet apply to this device type: the device type is added to it. |
+| `"new_button": {"display_name": "Hotstar", "device_types": ["TV", "STB"], "button_id"?: "HOTSTAR"}` | Added to the dictionary with the next `operation_id` from 10000 up (seed buttons stay below 10000), for the device types chosen (must include the code's). `button_id` renames it; default is the learned name. A name already in the dictionary → `409 BUTTON_ALREADY_EXISTS`. |
+
+The button, alias or device-type change is written in the same transaction as
+the master code, so it exists exactly when the code does. The submission then
+points at the approved button; `learned_button_id` and `button_decision`
+(`AS_LEARNED`, `CORRECTED`, `DEVICE_TYPE_ADDED`, `NEW_BUTTON_CREATED`) stay on it
+and in the approval audit row. Bulk approve never makes a button decision:
+NEW_BUTTON submissions come back `BUTTON_DECISION_REQUIRED`. Reviewer-added
+buttons reach `GET /buttons` within the catalog's 5-minute cache.
+
 ## Logs, audit and metrics
 
 Every request goes through `ir_shared/middleware.py`, which logs it (route,
@@ -213,6 +244,12 @@ the `-buttons` table. To change it: edit the seed, bump `dictionaryVersion` in
 `config/<env>.json`, deploy. The bootstrap adds new buttons, deactivates removed
 ones (never deletes) and **aborts if an existing `operation_id` would be bound
 to a different button**, because that ID is a firmware contract.
+
+Buttons added in review (`origin: REVIEW`, ids 10000+), aliases (`~ALIAS~#<name>`)
+and the id counter (`~NEXT-OPERATION-ID~`) live in the same table. A deploy never
+deactivates or renumbers them; a seed entry that gives a review button another
+`operation_id` aborts the deploy. To make a review button part of the seed, add it
+with the same `operation_id`.
 
 ## Configuration (`config/<env>.json`)
 
