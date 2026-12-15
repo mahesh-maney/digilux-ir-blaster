@@ -42,9 +42,9 @@ flowchart LR
 - **Why DynamoDB:** the rest of the Digilux IoT suite is already AWS serverless on DynamoDB; every access pattern is a key lookup; and one transaction marks a submission approved and writes the master code together.
 
 ## 3. Who can call what
-- **App user:** a Cognito ID token from the existing pool (`ap-south-1_h1o8s7257`) and existing groups. Read-only: the five GET routes.
-- **Reviewer:** an app user in the existing Cognito group **`admin`** ("Application administrators"; the group name is `reviewerGroup` in `infra/config/<env>.json`). Only reviewers may list, approve or reject submissions. Anyone else gets **403 `REVIEWER_NOT_AUTHORIZED`**.
-- **Viewer:** an app user whose Cognito `sub` is listed in `reviewViewers` in `infra/config/<env>.json`. Viewers may list and open submissions but not approve, reject or bulk-review (403 `REVIEWER_NOT_AUTHORIZED`). No Cognito group is involved; adding a viewer is a config change and a deploy.
+- **App user:** a Cognito **access token** from the existing pool (`ap-south-1_h1o8s7257`) carrying the platform scope `smarthome_server/read`. ID tokens are rejected (401). Read-only: the five GET routes.
+- **Reviewer:** the same access token with the `smarthome_server/write` scope, and a user in the existing Cognito group **`admin`** ("Application administrators"; the group name is `reviewerGroup` in `infra/config/<env>.json`). Only reviewers may list, approve or reject submissions. Anyone else gets **403 `REVIEWER_NOT_AUTHORIZED`**.
+- **Viewer:** the same access token, for a user whose Cognito `sub` is listed in `reviewViewers` in `infra/config/<env>.json`. Viewers may list and open submissions but not approve, reject or bulk-review (403 `REVIEWER_NOT_AUTHORIZED`). No Cognito group is involved; adding a viewer is a config change and a deploy.
 - **Controller:** its IoT device certificate, the same one it uses for MQTT. No Cognito, no new secret.
   1. It calls the IoT credentials provider with mutual TLS, role alias `digilux-ir-controller`.
   2. It receives 1-hour AWS credentials for `digilux-ir-controller-role`. That role may call only learn and download.

@@ -120,8 +120,15 @@ def identity(event) -> dict:
 
 def user_identity(claims: dict) -> dict:
     """A signed-in user of the pool. The only group IR reads is the reviewer
-    group; a user is never a controller, whatever groups the token carries."""
-    principal = claims.get("sub") or claims.get("cognito:username")
+    group; a user is never a controller, whatever groups the token carries.
+
+    The Cognito methods declare OAuth scopes, so API Gateway validates the
+    caller's *access* token. Its claims differ from an ID token's: `username`
+    (not `cognito:username`), no `email` or other profile attributes. `sub`
+    and `cognito:groups` are in both and are what authorization uses.
+    """
+    principal = (claims.get("sub") or claims.get("username")
+                 or claims.get("cognito:username"))
     if not principal:
         raise errors.AppError("AUTHENTICATION_FAILED")
     reviewer = reviewer_group() in token_groups(claims) if reviewer_group() else False
@@ -130,7 +137,8 @@ def user_identity(claims: dict) -> dict:
     return {
         "kind": "user",
         "principal": principal,
-        "username": claims.get("cognito:username") or principal,
+        "username": (claims.get("username") or claims.get("cognito:username")
+                     or principal),
         "email": claims.get("email"),
         "roles": set(roles),
         "controller_id": None,

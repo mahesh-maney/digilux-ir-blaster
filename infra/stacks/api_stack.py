@@ -10,9 +10,12 @@ Why a dedicated API rather than new routes on ds6nxf8ac5:
 Two kinds of caller, one authorizer per route:
 
   app         GET catalog + GET /codes. COGNITO_USER_POOLS on the platform
-              pool; any signed-in user may read.
+              pool; any signed-in user may read. The method declares OAuth
+              scopes, so API Gateway validates the caller's Cognito *access*
+              token (the platform's existing scopes), never the ID token.
   reviewer    GET/POST /submissions… on the same authorizer; the Lambda
               admits only the platform's existing reviewer group ("admin").
+              Writes require the write scope.
   page        GET /review: the review web page, read from the private
               ReviewUiStack bucket by an API role. No authorizer: the page is
               static and holds no data; every call it makes is authorized.
@@ -101,9 +104,21 @@ class ApiStack(Stack):
             identity_source="method.request.header.Authorization",
         )
 
+        # Token type is chosen by API Gateway per method: with OAuth scopes
+        # declared it validates an access token and its `scope` claim; with no
+        # scopes it would validate an ID token. These are the platform's
+        # existing resource-server scopes, so the shared pool and the app's
+        # sign-in need no change. Matching is "any of", so each method lists
+        # exactly the one scope it needs.
         auth_kwargs = dict(
             authorization_type=apigw.AuthorizationType.COGNITO,
             authorizer=authorizer,
+            authorization_scopes=[config.get("readScope", "smarthome_server/read")],
+        )
+        write_kwargs = dict(
+            authorization_type=apigw.AuthorizationType.COGNITO,
+            authorizer=authorizer,
+            authorization_scopes=[config.get("writeScope", "smarthome_server/write")],
         )
 
         v1 = self.rest_api.root.add_resource("api").add_resource("v1")
@@ -127,11 +142,11 @@ class ApiStack(Stack):
         submissions.add_method("GET", review_integration, **auth_kwargs)
         submission = submissions.add_resource("{submission_id}")
         submission.add_method("GET", review_integration, **auth_kwargs)
-        submission.add_resource("approve").add_method("POST", review_integration, **auth_kwargs)
-        submission.add_resource("reject").add_method("POST", review_integration, **auth_kwargs)
+        submission.add_resource("approve").add_method("POST", review_integration, **write_kwargs)
+        submission.add_resource("reject").add_method("POST", review_integration, **write_kwargs)
         # A static segment outranks {submission_id}, so /submissions/bulk
         # never reaches the per-submission routes.
-        submissions.add_resource("bulk").add_method("POST", review_integration, **auth_kwargs)
+        submissions.add_resource("bulk").add_method("POST", review_integration, **write_kwargs)
 
         # ── the review web page (private S3, same origin as the API) ───────
         if review_ui_bucket is not None:

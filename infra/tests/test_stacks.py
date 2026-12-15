@@ -219,7 +219,8 @@ methods = {}
 for logical, method in of_type(at, "AWS::ApiGateway::Method").items():
     props = method["Properties"]
     ref = props["ResourceId"].get("Ref")
-    methods[(props["HttpMethod"], path_of(ref))] = (props["AuthorizationType"], logical)
+    methods[(props["HttpMethod"], path_of(ref))] = (
+        props["AuthorizationType"], logical, props.get("AuthorizationScopes") or [])
 
 base = "/api/v1/ir/submissions"
 expected = {("GET", base), ("GET", base + "/{submission_id}"),
@@ -232,12 +233,31 @@ check("learn and download stay AWS_IAM",
       methods.get(("POST", "/api/v1/ir/codes/learn"), ("",))[0] == "AWS_IAM"
       and methods.get(("POST", "/api/v1/ir/codes/download"), ("",))[0] == "AWS_IAM")
 check("no other route changed authorizer",
-      all(auth == "COGNITO_USER_POOLS" for (verb, path), (auth, _) in methods.items()
+      all(auth == "COGNITO_USER_POOLS" for (verb, path), (auth, _, _) in methods.items()
           if (not path.startswith("/api/v1/ir/codes/") or verb == "GET")
           and (verb, path) != ("GET", "/review")))
+# Access token mode: a Cognito method with no scopes would validate an ID token.
+# Every app/review route must declare exactly one scope (matching is "any of").
+app_routes = [("GET", "/api/v1/ir/" + n) for n in
+              ("manufacturers", "device-types", "models", "buttons", "codes")]
+check("app read routes require the platform read scope",
+      all(methods.get(r, (None, None, []))[2] == ["smarthome_server/read"]
+          for r in app_routes), {r: methods.get(r) for r in app_routes})
+check("review reads require the read scope and writes the write scope",
+      all(methods.get(r, (None, None, []))[2] == ["smarthome_server/read"] for r in
+          [("GET", base), ("GET", base + "/{submission_id}")])
+      and all(methods.get(r, (None, None, []))[2] == ["smarthome_server/write"] for r in
+              [("POST", base + "/{submission_id}/approve"),
+               ("POST", base + "/{submission_id}/reject"), ("POST", base + "/bulk")]),
+      {r: methods.get(r) for r in methods if r[1].startswith(base)})
+check("no Cognito route is left in ID-token mode",
+      all(scopes for (auth, _, scopes) in methods.values()
+          if auth == "COGNITO_USER_POOLS"),
+      [r for r, (auth, _, scopes) in methods.items()
+       if auth == "COGNITO_USER_POOLS" and not scopes])
 check("the review page is the only route without sign-in",
-      [r for r, (auth, _) in methods.items() if auth == "NONE"] == [("GET", "/review")],
-      sorted(r for r, (auth, _) in methods.items() if auth == "NONE"))
+      [r for r, (auth, _, _) in methods.items() if auth == "NONE"] == [("GET", "/review")],
+      sorted(r for r, (auth, _, _) in methods.items() if auth == "NONE"))
 check("POST /submissions/bulk is a review route on Cognito",
       methods.get(("POST", base + "/bulk"), ("",))[0] == "COGNITO_USER_POOLS")
 

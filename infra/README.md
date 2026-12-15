@@ -60,9 +60,9 @@ run by `tests/test_stacks.py`.
 
 | Caller | Proven by | May |
 |---|---|---|
-| App user | Cognito ID token from pool `ap-south-1_h1o8s7257` | read the catalog and `GET /codes` |
-| Reviewer | the same token, with the existing group `admin` in `cognito:groups` (`reviewerGroup` in config) | everything an app user may, plus list, approve and reject submissions |
-| Viewer | the same token, for a user whose Cognito `sub` is in `reviewViewers` in config | everything an app user may, plus list and open submissions (read-only) |
+| App user | Cognito **access token** from pool `ap-south-1_h1o8s7257`, with the platform scope `smarthome_server/read` (ID tokens are rejected) | read the catalog and `GET /codes` |
+| Reviewer | the same access token with `smarthome_server/write`, and the existing group `admin` in `cognito:groups` (`reviewerGroup` in config) | everything an app user may, plus list, approve and reject submissions |
+| Viewer | the same access token, for a user whose Cognito `sub` is in `reviewViewers` in config | everything an app user may, plus list and open submissions (read-only) |
 | Controller | AWS signature (SigV4) with 1-hour credentials the IoT credentials provider issues for its device certificate | learn and download |
 
 - IR creates no Cognito groups. A user outside the reviewer group gets

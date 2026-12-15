@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Digilux IR (dev)",
-    "description": "The deployed IR API in the dev account. **Import and run**: authentication is automatic.\n\n- **App requests** (folders 4, 5): set `username` / `password` once (an app user who is NOT in the `admin` group) in the collection's Variables tab. The collection signs in and renews the token itself.\n- **Reviewer requests** (folder 2): set `reviewerUsername` / `reviewerPassword` to a user in the Cognito group `admin`.\n- **Controller requests** (folders 1, 3): signed with AWS credentials issued for the controller certificate. Easiest: run `tools/dev_test_controller.py postman-env` and import the environment it writes (it also fills the app login). Or add the controller certificate in Postman Settings -> Certificates for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the collection fetches credentials itself.\n\nResponses are plain JSON over HTTPS.\n\nRun order: folders 1 -> 5. A learned code reaches download only after folder 2 approves it.",
+    "description": "The deployed IR API in the dev account. **Import and run**: authentication is automatic.\n\n- **App requests** (folders 4, 5): run `infra/tools/oauth_login.py app` once and import the environment it updates (an app user who is NOT in the `admin` group). The collection refreshes its access token from the stored refresh token.\n- **Reviewer requests** (folders 2, 6, 7): run `infra/tools/oauth_login.py reviewer` once (a user in the Cognito group `admin`).\n- **Controller requests** (folders 1, 3): signed with AWS credentials issued for the controller certificate. Easiest: run `tools/dev_test_controller.py postman-env` and import the environment it writes (it also fills the app login). Or add the controller certificate in Postman Settings -> Certificates for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the collection fetches credentials itself.\n\nResponses are plain JSON over HTTPS.\n\nRun order: folders 1 -> 5. A learned code reaches download only after folder 2 approves it.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -759,7 +759,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -807,7 +807,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -858,7 +858,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -924,7 +924,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -985,7 +985,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1040,7 +1040,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1097,7 +1097,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1408,7 +1408,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1456,7 +1456,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1511,7 +1511,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1564,7 +1564,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1622,7 +1622,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1685,7 +1685,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1748,7 +1748,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1815,7 +1815,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -1904,7 +1904,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               },
@@ -1981,7 +1981,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2035,7 +2035,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2086,7 +2086,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2137,7 +2137,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2188,7 +2188,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2573,7 +2573,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2619,7 +2619,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2680,7 +2680,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2741,7 +2741,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2802,7 +2802,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -2957,7 +2957,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -3348,7 +3348,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -3415,7 +3415,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -3585,7 +3585,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -3643,7 +3643,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -3802,7 +3802,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{reviewerIdToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -3878,7 +3878,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{idToken}}",
+                "value": "{{accessToken}}",
                 "type": "text",
                 "disabled": false
               }
@@ -3941,12 +3941,14 @@
         "type": "text/javascript",
         "exec": [
           "// Automatic authentication for every request in this collection.",
-          "//   app requests (Authorization: {{idToken}})  -> Cognito sign-in with",
-          "//       username/password, cached until the ID token is near expiry",
-          "//   controller requests (AWS Signature auth)    -> AWS credentials from the",
-          "//       IoT credentials provider, cached until near expiry. Fetching them needs",
-          "//       the controller certificate: either configured in Postman (Settings ->",
-          "//       Certificates) or pre-filled by tools/dev_test_controller.py postman-env.",
+          "//   app requests (Authorization: {{accessToken}})  -> Cognito ACCESS token with",
+          "//       the platform scopes (smarthome_server/read|write), refreshed from a",
+          "//       refresh token. One-time sign-in: infra/tools/oauth_login.py app",
+          "//   reviewer requests (Authorization: {{reviewerAccessToken}}) -> the same,",
+          "//       from infra/tools/oauth_login.py reviewer",
+          "//   controller requests (AWS Signature auth) -> AWS credentials from the IoT",
+          "//       credentials provider (unchanged).",
+          "// The API now validates access tokens only; an ID token is rejected (401).",
           "const get = (k) => pm.variables.get(k);",
           "const store = (k, v) => {",
           "    if (pm.environment && pm.environment.name) { pm.environment.set(k, v); }",
@@ -3964,33 +3966,38 @@
           "",
           "const isController = !!(pm.request.auth && pm.request.auth.type === 'awsv4');",
           "const authHeader = pm.request.headers.get('Authorization') || '';",
-          "// Reviewer requests carry {{reviewerIdToken}} (a login in the \"admin\" group);",
-          "// other app requests carry {{idToken}}.",
           "const login = isController ? null",
-          "    : authHeader.indexOf('reviewerIdToken') >= 0",
-          "        ? { token: 'reviewerIdToken', user: 'reviewerUsername', pass: 'reviewerPassword' }",
-          "    : authHeader.indexOf('idToken') >= 0",
-          "        ? { token: 'idToken', user: 'username', pass: 'password' } : null;",
+          "    : authHeader.indexOf('reviewerAccessToken') >= 0",
+          "        ? { token: 'reviewerAccessToken', refresh: 'reviewerRefreshToken', who: 'reviewer' }",
+          "    : authHeader.indexOf('accessToken') >= 0",
+          "        ? { token: 'accessToken', refresh: 'refreshToken', who: 'app' } : null;",
           "",
           "if (login) {",
           "    const token = get(login.token);",
           "    if (!token || jwtExpiryMs(token) - Date.now() < SKEW_MS) {",
-          "        if (!get(login.user) || !get(login.pass)) {",
-          "            throw new Error('This request needs a login: set ' + login.user + ' and '",
-          "                + login.pass + ' (collection Variables tab, or the environment).');",
+          "        const refresh = get(login.refresh);",
+          "        if (!refresh) {",
+          "            throw new Error('This request needs the ' + login.who + ' login. Run '",
+          "                + 'infra/tools/oauth_login.py ' + login.who",
+          "                + ' once, then re-import infra/.local/postman/digilux-ir-dev-ready.postman_environment.json.');",
           "        }",
           "        pm.sendRequest({",
-          "            url: 'https://cognito-idp.' + get('region') + '.amazonaws.com/',",
+          "            url: get('cognitoTokenEndpoint'),",
           "            method: 'POST',",
-          "            header: { 'Content-Type': 'application/x-amz-json-1.1',",
-          "                      'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth' },",
-          "            body: { mode: 'raw', raw: JSON.stringify({",
-          "                AuthFlow: 'USER_PASSWORD_AUTH', ClientId: get('cognitoClientId'),",
-          "                AuthParameters: { USERNAME: get(login.user), PASSWORD: get(login.pass) } }) }",
+          "            header: { 'Content-Type': 'application/x-www-form-urlencoded' },",
+          "            body: { mode: 'raw', raw: 'grant_type=refresh_token&client_id='",
+          "                + encodeURIComponent(get('cognitoClientId'))",
+          "                + '&refresh_token=' + encodeURIComponent(refresh) }",
           "        }, (err, res) => {",
-          "            const r = !err && res.code === 200 && res.json().AuthenticationResult;",
-          "            if (r && r.IdToken) { store(login.token, r.IdToken); console.log('signed in as', get(login.user)); }",
-          "            else { console.error('Cognito sign-in failed', err || res.code, res && res.text()); }",
+          "            const r = !err && res.code === 200 && res.json();",
+          "            if (r && r.access_token) {",
+          "                store(login.token, r.access_token);",
+          "                if (r.refresh_token) { store(login.refresh, r.refresh_token); }",
+          "                console.log('refreshed ' + login.who + ' access token');",
+          "            } else {",
+          "                console.error('Token refresh failed (' + (err || res.code) + '). Re-run '",
+          "                    + 'infra/tools/oauth_login.py ' + login.who);",
+          "            }",
           "        });",
           "    }",
           "}",
@@ -4050,8 +4057,23 @@
       "type": "string"
     },
     {
-      "key": "idToken",
+      "key": "accessToken",
       "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "reviewerRefreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cognitoTokenEndpoint",
+      "value": "https://auth.digilux.co.in/oauth2/token",
       "type": "string"
     },
     {
@@ -4065,7 +4087,7 @@
       "type": "string"
     },
     {
-      "key": "reviewerIdToken",
+      "key": "reviewerAccessToken",
       "value": "",
       "type": "string"
     },
