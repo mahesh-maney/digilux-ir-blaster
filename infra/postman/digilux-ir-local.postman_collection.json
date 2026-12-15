@@ -48,7 +48,7 @@
             "description": "POST /api/v1/ir/codes/learn, signed by the controller. The pre-request script mints a fresh Idempotency-Key.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -131,7 +131,7 @@
             "description": "A retry after a timeout must never write twice.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -204,7 +204,7 @@
             "description": "Nothing is rejected at learn time: the different code waits for a reviewer next to the first one.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -287,7 +287,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_ON\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -437,7 +437,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": \"E0E040BF\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": \"E0E040BF\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -508,7 +508,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1634,7 +1634,7 @@
             "description": "Only the IR controller role counts, whatever else may invoke the API.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1711,7 +1711,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1782,7 +1782,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1859,7 +1859,7 @@
             "description": "A Cognito token is not an AWS signature; the route refuses it.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"

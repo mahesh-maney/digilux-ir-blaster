@@ -18,7 +18,7 @@
   "idempotencyTtlSeconds": 86400,
   "paginationSecret": "digilux-ir-pagination",
   "paginationKeyId": "k1",
-  "dictionaryVersion": 1,
+  "dictionaryVersion": 2,
   "dictionaryCacheSeconds": 300,
   "alertEmails": [
     "mahesh.maney@digilux.co.in"

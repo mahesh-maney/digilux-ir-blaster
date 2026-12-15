@@ -157,7 +157,7 @@ with mock_aws():
         return [a for a in res.Table("audit").scan()["Items"]
                 if a["action"] == "codes:review" and a["outcome"] == outcome]
 
-    def learn(controller, data, button="POWER_ON", model="RM-1", fmt_code=None):
+    def learn(controller, data, button="TV_POWER", model="RM-1", fmt_code=None):
         return subs.record(controller_id=controller, manufacturer="Acme",
                            device_type="TV", model_number=model, button_id=button,
                            button_code=fmt_code or code(data), operation_id=1)
@@ -165,7 +165,7 @@ with mock_aws():
     def row(sid):
         return res.Table("submissions").get_item(Key={"submission_id": sid}).get("Item")
 
-    def master(button="POWER_ON", model="RM-1"):
+    def master(button="TV_POWER", model="RM-1"):
         return repo.get_code("Acme", "TV", model, button)
 
     def approve(sid, **body):
@@ -229,8 +229,8 @@ with mock_aws():
     raw1 = {"format": "RAW", "frequency_hz": 38000, "starts_with": "MARK",
             "data": [9000, 4500, 560, 1690]}
     raw2 = {**raw1, "data": [9010, 4490, 562, 1688]}
-    r1 = learn("ctrl-a", None, button="VOLUME_UP", fmt_code=raw1)
-    r2 = learn("ctrl-b", None, button="VOLUME_UP", fmt_code=raw2)
+    r1 = learn("ctrl-a", None, button="TV_VOLUME_UP", fmt_code=raw1)
+    r2 = learn("ctrl-b", None, button="TV_VOLUME_UP", fmt_code=raw2)
     check("near-identical RAW captures share one submission",
           r1["submission_id"] == r2["submission_id"], (r1, r2))
     check("a RAW code keeps its raw_signature",
@@ -361,7 +361,7 @@ with mock_aws():
 
     # A seeded master (no submission) that equals a learned code.
     repo.upsert_code(controller_id="SEED", request_id="seed-1", manufacturer="Acme",
-                     device_type="TV", model_number="RM-2", button_id="POWER_ON",
+                     device_type="TV", model_number="RM-2", button_id="TV_POWER",
                      button_code=code("22dd22dd"), operation_id=1)
     seeded = learn("ctrl-a", "22dd22dd", model="RM-2")
     status, body = call("GET", "/api/v1/ir/submissions")
@@ -494,7 +494,7 @@ with mock_aws():
     check("the seed's approval row is now SUPERSEDED",
           row(seeded["submission_id"])["review_status"] == "SUPERSEDED")
     repo.upsert_code(controller_id="SEED", request_id="seed-2", manufacturer="Acme",
-                     device_type="TV", model_number="RM-5", button_id="POWER_ON",
+                     device_type="TV", model_number="RM-5", button_id="TV_POWER",
                      button_code=code("abababab"), operation_id=1)
     over_seed = learn("ctrl-a", "cdcdcdcd", model="RM-5")
     status, body = approve(over_seed["submission_id"], replace_master=True)
@@ -622,12 +622,12 @@ with mock_aws():
     def bulk(body, **kw):
         return call("POST", "/api/v1/ir/submissions/bulk", body=body, **kw)
 
-    new_a = learn("ctrl-a", "B0000001", button="POWER_ON", model="BULK-1")["submission_id"]
-    new_b = learn("ctrl-b", "B0000002", button="POWER_OFF", model="BULK-1")["submission_id"]
+    new_a = learn("ctrl-a", "B0000001", button="TV_POWER", model="BULK-1")["submission_id"]
+    new_b = learn("ctrl-b", "B0000002", button="TV_SOURCE", model="BULK-1")["submission_id"]
     base = learn("ctrl-a", "B0000003", button="MUTE", model="BULK-1")["submission_id"]
     approve(base)
     differs = learn("ctrl-c", "B0000004", button="MUTE", model="BULK-1")["submission_id"]
-    done_already = learn("ctrl-a", "B0000005", button="VOLUME_UP", model="BULK-1")["submission_id"]
+    done_already = learn("ctrl-a", "B0000005", button="TV_VOLUME_UP", model="BULK-1")["submission_id"]
     reject(done_already, "bad capture")
     unknown = "0" * 32
 
@@ -651,7 +651,7 @@ with mock_aws():
     check("bulk approve inserts new codes",
           results[new_a]["ok"] and results[new_b]["ok"]
           and results[new_a]["master_action"] == "INSERTED"
-          and master(button="POWER_OFF", model="BULK-1") is not None, results)
+          and master(button="TV_SOURCE", model="BULK-1") is not None, results)
     check("bulk approve never replaces a master: differing code refused",
           results[differs]["ok"] is False and results[differs]["code"] == "MASTER_CODE_EXISTS"
           and row(differs)["review_status"] == "PENDING"
@@ -794,7 +794,7 @@ with mock_aws():
           outcome == "SERVICE_UNAVAILABLE", outcome)
 
     # ══ code namespaces ═════════════════════════════════════════════════════
-    def ns_learn(data, model, namespace=None, controller="ctrl-ns", button="POWER_ON"):
+    def ns_learn(data, model, namespace=None, controller="ctrl-ns", button="TV_POWER"):
         kw = {} if namespace is None else {"namespace": namespace}
         return subs.record(controller_id=controller, manufacturer="Acme", device_type="TV",
                            model_number=model, button_id=button, button_code=code(data),
@@ -813,7 +813,7 @@ with mock_aws():
     check("namespace: approve keeps GENERAL", status == 200
           and body["data"]["namespace"] == "GENERAL" and master(model="NS-1")["namespace"] == "GENERAL",
           body)
-    check("namespace: GET codes returns it", served_ns("NS-1") == {"POWER_ON": "GENERAL"})
+    check("namespace: GET codes returns it", served_ns("NS-1") == {"TV_POWER": "GENERAL"})
 
     sid = ns_learn("ns000002", "NS-2", namespace="ACME")
     status, body = call("GET", f"/api/v1/ir/submissions/{sid}", sid=sid)
@@ -830,7 +830,7 @@ with mock_aws():
           [i["namespace"] for i in listed if i["submission_id"] == sid] == ["ACME"], listed)
     approve(sid)
     check("namespace: approve without one keeps the learned tag",
-          master(model="NS-2")["namespace"] == "ACME" and served_ns("NS-2") == {"POWER_ON": "ACME"})
+          master(model="NS-2")["namespace"] == "ACME" and served_ns("NS-2") == {"TV_POWER": "ACME"})
     check("namespace: approval audit records it",
           any(a["details"].get("submission_id") == sid and a["details"].get("namespace") == "ACME"
               for a in audits("APPROVED")))
@@ -854,15 +854,15 @@ with mock_aws():
 
     # A master written without a namespace (before this feature) reads as GENERAL.
     res.Table("codes").put_item(Item={
-        "catalog_key": repo.catalog_key("Acme", "TV", "NS-OLD"), "sk": repo.item_sk("POWER_ON"),
+        "catalog_key": repo.catalog_key("Acme", "TV", "NS-OLD"), "sk": repo.item_sk("TV_POWER"),
         "manufacturer": "Acme", "device_type": "TV", "brand": "ACME", "model_number": "NS-OLD",
-        "button_id": "POWER_ON", "operation_id": 1, "button_code": code("ns0000aa"),
+        "button_id": "TV_POWER", "operation_id": 1, "button_code": code("ns0000aa"),
         "code_hash": repo.code_hash(code("ns0000aa"))})
-    check("namespace: legacy master codes read as GENERAL", served_ns("NS-OLD") == {"POWER_ON": "GENERAL"})
+    check("namespace: legacy master codes read as GENERAL", served_ns("NS-OLD") == {"TV_POWER": "GENERAL"})
 
     # ALREADY_MASTER: approving the same code again doesn't re-tag the master...
     res.Table("codes").update_item(
-        Key={"catalog_key": repo.catalog_key("Acme", "TV", "NS-OLD"), "sk": repo.item_sk("POWER_ON")},
+        Key={"catalog_key": repo.catalog_key("Acme", "TV", "NS-OLD"), "sk": repo.item_sk("TV_POWER")},
         UpdateExpression="SET #n = :n", ExpressionAttributeNames={"#n": "namespace"},
         ExpressionAttributeValues={":n": "ACME"})
     sid = ns_learn("ns0000aa", "NS-OLD")
@@ -871,12 +871,12 @@ with mock_aws():
           body["data"]["master_action"] == "ALREADY_MASTER"
           and master(model="NS-OLD")["namespace"] == "ACME" and row(sid)["namespace"] == "ACME", body)
     # ...unless the reviewer gives one.
-    sid = ns_learn("ns0000aa", "NS-OLD", button="POWER_OFF")
-    res.Table("codes").put_item(Item={**master(model="NS-OLD"), "sk": repo.item_sk("POWER_OFF"),
-                                      "button_id": "POWER_OFF"})
+    sid = ns_learn("ns0000aa", "NS-OLD", button="TV_SOURCE")
+    res.Table("codes").put_item(Item={**master(model="NS-OLD"), "sk": repo.item_sk("TV_SOURCE"),
+                                      "button_id": "TV_SOURCE"})
     approve(sid, namespace="GENERAL")
     check("namespace: an explicit tag re-tags an existing master",
-          master("POWER_OFF", "NS-OLD")["namespace"] == "GENERAL")
+          master("TV_SOURCE", "NS-OLD")["namespace"] == "GENERAL")
 
     # REPLACED takes the new submission's tag.
     first = ns_learn("ns000006", "NS-6", namespace="ACME")
@@ -898,7 +898,7 @@ with mock_aws():
           and row(sid)["review_status"] == "PENDING")
 
     # Bulk approve tags every approved code; a bad tag refuses the whole batch.
-    ids = [ns_learn("ns00009a", "NS-9"), ns_learn("ns00009b", "NS-9", button="POWER_OFF")]
+    ids = [ns_learn("ns00009a", "NS-9"), ns_learn("ns00009b", "NS-9", button="TV_SOURCE")]
     status, body = call("POST", "/api/v1/ir/submissions/bulk",
                         body={"action": "approve", "submission_ids": ids, "namespace": "a b"})
     check("namespace: bulk refuses a bad tag before touching anything",
@@ -907,7 +907,7 @@ with mock_aws():
                         body={"action": "approve", "submission_ids": ids, "namespace": "acme"})
     check("namespace: bulk approve tags every code", status == 200
           and body["data"]["succeeded"] == 2
-          and served_ns("NS-9") == {"POWER_ON": "ACME", "POWER_OFF": "ACME"}, body)
+          and served_ns("NS-9") == {"TV_POWER": "ACME", "TV_SOURCE": "ACME"}, body)
 
     # ══ learned button names: reviewer corrects or adds ═══════════════════
     import ir_shared.dictionary as dictionary
@@ -936,12 +936,13 @@ with mock_aws():
     check("button names are normalised: 'power btn' -> POWER_BTN",
           validators.canonical_button(" power-btn ") == "POWER_BTN"
           and validators.canonical_button("Power  Btn") == "POWER_BTN")
-    found = dictionary.classify("POWER_ON", "TV")
+    found = dictionary.classify("TV_POWER", "TV")
     check("a dictionary button classifies KNOWN", found["status"] == "KNOWN"
           and found["operation_id"] == 1, found)
     check("an unknown name classifies NEW_BUTTON without an operation_id",
           dictionary.classify("PWR", "TV") == {"button_id": "PWR", "operation_id": None,
-                                                "status": "NEW_BUTTON", "via_alias": False})
+                                                "status": "NEW_BUTTON", "via_alias": False,
+                                                "legacy_code": None})
     check("a button for another device type classifies NEW_BUTTON",
           dictionary.classify("MUTE", "AC")["status"] == "NEW_BUTTON")
 
@@ -974,9 +975,9 @@ with mock_aws():
         status, body = approve(sid, **bad)
         check(f"correct: {why}", status == 422 and body["code"] == "INVALID_BUTTON_ID"
               and row(sid)["review_status"] == "PENDING", body)
-    for bad, field in (({"button_id": "POWER_ON", "new_button": {}}, "new_button"),
+    for bad, field in (({"button_id": "TV_POWER", "new_button": {}}, "new_button"),
                        ({"add_device_type": True}, "add_device_type"),
-                       ({"add_device_type": "yes", "button_id": "POWER_ON"}, "add_device_type"),
+                       ({"add_device_type": "yes", "button_id": "TV_POWER"}, "add_device_type"),
                        ({"new_button": "x"}, "new_button"),
                        ({"new_button": {"device_types": ["TV"]}}, "new_button.display_name"),
                        ({"new_button": {"display_name": "P", "device_types": []}},
@@ -991,50 +992,50 @@ with mock_aws():
               status == 400 and body["error"]["details"].get("field") == field, body)
 
     # Correct to an existing button: code goes in under it, alias remembered.
-    status, body = approve(sid, button_id="power_toggle")
-    check("correct PWR -> POWER_TOGGLE: approved under the corrected button",
-          status == 200 and body["data"]["button_name"] == "POWER_TOGGLE"
-          and body["data"]["operation_id"] == 3 and body["data"]["learned_button_name"] == "PWR"
+    status, body = approve(sid, button_id="tv_power")
+    check("correct PWR -> TV_POWER: approved under the corrected button",
+          status == 200 and body["data"]["button_name"] == "TV_POWER"
+          and body["data"]["operation_id"] == 1 and body["data"]["learned_button_name"] == "PWR"
           and body["data"]["button_decision"] == "CORRECTED"
           and body["data"]["master_action"] == "INSERTED", body)
-    check("the master holds it at POWER_TOGGLE with operation_id 3",
-          master("POWER_TOGGLE", "BT-1")["operation_id"] == 3
-          and master("PWR", "BT-1") is None and served_buttons("BT-1") == {"POWER_TOGGLE": 3})
-    check("the submission row now points at POWER_TOGGLE, learned name kept",
-          row(sid)["button_id"] == "POWER_TOGGLE" and row(sid)["sk"] == repo.item_sk("POWER_TOGGLE")
+    check("the master holds it at TV_POWER with operation_id 1",
+          master("TV_POWER", "BT-1")["operation_id"] == 1
+          and master("PWR", "BT-1") is None and served_buttons("BT-1") == {"TV_POWER": 1})
+    check("the submission row now points at TV_POWER, learned name kept",
+          row(sid)["button_id"] == "TV_POWER" and row(sid)["sk"] == repo.item_sk("TV_POWER")
           and row(sid)["learned_button_id"] == "PWR" and row(sid)["button_status"] == "KNOWN"
           and row(sid)["button_decision"] == "CORRECTED")
     alias = button_row(dictionary.ALIAS_PREFIX + "PWR")
-    check("an alias PWR -> POWER_TOGGLE is recorded",
-          alias and alias["target_button_id"] == "POWER_TOGGLE"
+    check("an alias PWR -> TV_POWER is recorded",
+          alias and alias["target_button_id"] == "TV_POWER"
           and alias["created_by"] == "reviewer-1" and alias["created_from_submission"] == sid,
           alias)
     check("the approval audit records the correction",
           any(a["details"].get("submission_id") == sid
               and a["details"].get("learned_button_name") == "PWR"
-              and a["details"].get("button_name") == "POWER_TOGGLE"
+              and a["details"].get("button_name") == "TV_POWER"
               and a["details"].get("button_decision") == "CORRECTED"
               for a in audits("APPROVED")))
 
     # The next learn of PWR maps itself.
     found = dictionary.classify("PWR", "TV")
-    check("after the correction, PWR classifies KNOWN as POWER_TOGGLE via the alias",
-          found == {"button_id": "POWER_TOGGLE", "operation_id": 3, "status": "KNOWN",
-                    "via_alias": True}, found)
+    check("after the correction, PWR classifies KNOWN as TV_POWER via the alias",
+          found == {"button_id": "TV_POWER", "operation_id": 1, "status": "KNOWN",
+                    "via_alias": True, "legacy_code": 35}, found)
     sid2 = btn_learn("bt000002", "BT-2", "PWR")
-    check("a later PWR learn is KNOWN and stored under POWER_TOGGLE",
-          row(sid2)["button_id"] == "POWER_TOGGLE" and row(sid2)["learned_button_id"] == "PWR"
+    check("a later PWR learn is KNOWN and stored under TV_POWER",
+          row(sid2)["button_id"] == "TV_POWER" and row(sid2)["learned_button_id"] == "PWR"
           and row(sid2)["button_status"] == "KNOWN")
     status, body = approve(sid2)
     check("it approves without a decision (decision CORRECTED by alias)",
           status == 200 and body["data"]["button_decision"] == "CORRECTED"
-          and master("POWER_TOGGLE", "BT-2") is not None, body)
-    check("the alias works on every type its button applies to (POWER_TOGGLE is COMMON)",
+          and master("TV_POWER", "BT-2") is not None, body)
+    check("the alias works on every type its button applies to (TV_POWER is COMMON)",
           dictionary.classify("PWR", "AC")["status"] == "KNOWN")
 
     # A conflicting master at the corrected button is still caught.
     clash = btn_learn("bt0000ff", "BT-1", "POWER BUTTON")
-    status, body = approve(clash, button_id="POWER_TOGGLE")
+    status, body = approve(clash, button_id="TV_POWER")
     check("correcting onto a button with a different master -> 409 MASTER_CODE_EXISTS",
           status == 409 and body["code"] == "MASTER_CODE_EXISTS"
           and row(clash)["button_id"] == "POWER_BUTTON"
@@ -1058,7 +1059,8 @@ with mock_aws():
     check("the code downloads with the new operation_id",
           served_buttons("BT-3") == {"HOTSTAR": REVIEW_OPERATION_ID_BASE})
     dictionary.forget_cache()
-    status, body = app_get(catalog_h, "/api/v1/ir/buttons", {"device_type": "STB"})
+    status, body = app_get(catalog_h, "/api/v1/ir/buttons",
+                           {"device_type": "STB", "limit": "200"})
     check("the catalog offers HOTSTAR for STB",
           status == 200 and any(b["button_name"] == "HOTSTAR"
                                 for b in body["data"]["buttons"]), body)
@@ -1091,14 +1093,14 @@ with mock_aws():
 
     # Bulk skips submissions that need a button decision.
     pending_new = btn_learn("bt000006", "BT-6", "MYSTERY KEY")
-    plain = btn_learn("bt000007", "BT-6", "POWER_ON")
+    plain = btn_learn("bt000007", "BT-6", "TV_POWER")
     status, body = call("POST", "/api/v1/ir/submissions/bulk",
                         body={"action": "approve", "submission_ids": [pending_new, plain]})
     by_sid = {r["submission_id"]: r for r in body["data"]["results"]}
     check("bulk approve: NEW_BUTTON -> BUTTON_DECISION_REQUIRED, the known one approves",
           status == 200 and by_sid[pending_new]["code"] == "BUTTON_DECISION_REQUIRED"
           and by_sid[plain]["ok"] and row(pending_new)["review_status"] == "PENDING", body)
-    for field, value in (("button_id", "POWER_ON"), ("new_button", {"display_name": "x"}),
+    for field, value in (("button_id", "TV_POWER"), ("new_button", {"display_name": "x"}),
                          ("add_device_type", True)):
         status, body = call("POST", "/api/v1/ir/submissions/bulk",
                             body={"action": "approve", "submission_ids": [pending_new],

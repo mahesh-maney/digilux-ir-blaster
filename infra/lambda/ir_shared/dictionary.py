@@ -77,6 +77,9 @@ def for_device_type(device_type: str) -> list[dict]:
                     "button_name": item["button_id"],
                     "operation_id": int(item["operation_id"]),
                     "display_name": item.get("display_name", item["button_id"]),
+                    # The SA's irCodeValue, when the button came from the seed.
+                    "legacy_code": int(item["legacy_code"])
+                    if item.get("legacy_code") is not None else None,
                 })
         start = resp.get("LastEvaluatedKey")
         if not start:
@@ -126,7 +129,9 @@ def resolve(button_id: str, device_type: str) -> dict:
         )
     return {"button_id": item["button_id"],
             "operation_id": int(item["operation_id"]),
-            "display_name": item.get("display_name", item["button_id"])}
+            "display_name": item.get("display_name", item["button_id"]),
+            "legacy_code": int(item["legacy_code"])
+            if item.get("legacy_code") is not None else None}
 
 
 # ── learned names and review-time additions ──────────────────────────────────
@@ -143,6 +148,13 @@ def alias_target(name: str) -> str | None:
     return item.get("target_button_id") if item else None
 
 
+def _legacy(item: dict | None):
+    """The SA's irCodeValue on a button row, or None when it has none."""
+    if not item or item.get("legacy_code") is None:
+        return None
+    return int(item["legacy_code"])
+
+
 def classify(button_id: str, device_type: str) -> dict:
     """What a learned button name means. Never refuses: learn accepts any name.
 
@@ -154,7 +166,8 @@ def classify(button_id: str, device_type: str) -> dict:
     item = lookup(button_id)
     if item is not None and _applies(item, device_type):
         return {"button_id": item["button_id"], "operation_id": int(item["operation_id"]),
-                "status": KNOWN, "via_alias": False}
+                "status": KNOWN, "via_alias": False,
+                "legacy_code": _legacy(item)}
     if item is None:
         target = alias_target(button_id)
         if target:
@@ -162,9 +175,10 @@ def classify(button_id: str, device_type: str) -> dict:
             if mapped is not None and _applies(mapped, device_type):
                 return {"button_id": mapped["button_id"],
                         "operation_id": int(mapped["operation_id"]),
-                        "status": KNOWN, "via_alias": True}
+                        "status": KNOWN, "via_alias": True,
+                        "legacy_code": _legacy(mapped)}
     return {"button_id": button_id, "operation_id": None, "status": NEW_BUTTON,
-            "via_alias": False}
+            "via_alias": False, "legacy_code": None}
 
 
 def new_button_writes(name: str, display_name: str, device_types_: list[str],

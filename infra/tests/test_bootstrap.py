@@ -105,7 +105,7 @@ with mock_aws():
     check("create returns Data", isinstance(out.get("Data"), dict), out)
     check("Data values are all strings",
           all(isinstance(v, str) for v in out["Data"].values()), out["Data"])
-    check("Data reports 102 inserted", out["Data"].get("inserted") == "102", out["Data"])
+    check("Data reports 112 inserted", out["Data"].get("inserted") == "112", out["Data"])
     check("previous_version None is stringified to empty",
           out["Data"].get("previous_version") == "", out["Data"])
     check("no top-level Status/Reason leak into the response",
@@ -113,7 +113,7 @@ with mock_aws():
 
     items = buttons.scan()["Items"]
     control = [i for i in items if i["button_id"] == h.CONTROL_PK]
-    check("102 dictionary rows + 1 control row", len(items) == 103, len(items))
+    check("112 dictionary rows + 1 control row", len(items) == 113, len(items))
     check("control row records version 1",
           control and int(control[0]["applied_version"]) == 1, control)
     audits = audit.scan()["Items"]
@@ -123,7 +123,7 @@ with mock_aws():
     # ── update, same version: idempotent, stable physical id ─────────────
     out = h.handler(event("Update", 1, physical_id=h.PHYSICAL_ID), None)
     check("re-run inserts nothing", out["Data"]["inserted"] == "0", out["Data"])
-    check("re-run reports all unchanged", out["Data"]["unchanged"] == "102", out["Data"])
+    check("re-run reports all unchanged", out["Data"]["unchanged"] == "112", out["Data"])
     check("update keeps the physical id (no replacement)",
           out["PhysicalResourceId"] == h.PHYSICAL_ID, out)
 
@@ -145,8 +145,8 @@ with mock_aws():
                            "previous_version": 0, "is_active": True})
 
     # ── DIC-07: rebinding a permanent operation_id is refused ────────────
-    power_on = buttons.get_item(Key={"button_id": "POWER_ON"})["Item"]
-    buttons.delete_item(Key={"button_id": "POWER_ON"})
+    power_on = buttons.get_item(Key={"button_id": "TV_POWER"})["Item"]
+    buttons.delete_item(Key={"button_id": "TV_POWER"})
     buttons.put_item(Item={**power_on, "button_id": "LEGACY_POWER"})
     before = len(buttons.scan()["Items"])
     exc = raises(lambda: h.handler(event("Update", 1, h.PHYSICAL_ID), None))
@@ -155,7 +155,7 @@ with mock_aws():
           exc is not None and "LEGACY_POWER" in str(exc), str(exc))
     check("refused rebind writes nothing",
           len(buttons.scan()["Items"]) == before
-          and "Item" not in buttons.get_item(Key={"button_id": "POWER_ON"}), before)
+          and "Item" not in buttons.get_item(Key={"button_id": "TV_POWER"}), before)
     buttons.delete_item(Key={"button_id": "LEGACY_POWER"})
     buttons.put_item(Item=power_on)
 
@@ -175,7 +175,7 @@ with mock_aws():
         h.validate_definition = original
 
     # ── unexpected DynamoDB error during promotion raises ────────────────
-    buttons.delete_item(Key={"button_id": "POWER_OFF"})
+    buttons.delete_item(Key={"button_id": "TV_SOURCE"})
     real_table = h._ddb.Table
 
     class _Boom:
@@ -195,7 +195,7 @@ with mock_aws():
         exc = raises(lambda: h.handler(event("Update", 1, h.PHYSICAL_ID), None))
         check("promotion failure raises", isinstance(exc, h.MigrationError), repr(exc))
         check("promotion failure names the button",
-              exc is not None and "POWER_OFF" in str(exc), str(exc))
+              exc is not None and "TV_SOURCE" in str(exc), str(exc))
     finally:
         h._ddb.Table = real_table
 
@@ -208,7 +208,7 @@ with mock_aws():
     retired = buttons.get_item(Key={"button_id": "RETIRED_X"})["Item"]
     check("deactivated, not deleted", retired.get("is_active") is False, retired)
 
-    buttons.update_item(Key={"button_id": "MUTE_TOGGLE"},
+    buttons.update_item(Key={"button_id": "TV_MUTE"},
                         UpdateExpression="SET is_active = :f",
                         ExpressionAttributeValues={":f": False})
     out = h.handler(event("Update", 1, h.PHYSICAL_ID), None)
@@ -220,7 +220,7 @@ with mock_aws():
                            "display_name": "Hotstar", "category": "TV",
                            "applicable_device_types": ["TV"], "is_active": True,
                            "origin": "REVIEW"})
-    buttons.put_item(Item={"button_id": "~ALIAS~#PWR", "target_button_id": "POWER_TOGGLE"})
+    buttons.put_item(Item={"button_id": "~ALIAS~#PWR", "target_button_id": "TV_POWER"})
     buttons.put_item(Item={"button_id": "~NEXT-OPERATION-ID~", "next_operation_id": 10001})
     out = h.handler(event("Update", 1, h.PHYSICAL_ID), None)
     check("a deploy deactivates no review button, alias or counter",
@@ -229,7 +229,7 @@ with mock_aws():
           buttons.get_item(Key={"button_id": "HOTSTAR"})["Item"]["is_active"] is True)
     check("the alias and counter rows are untouched",
           buttons.get_item(Key={"button_id": "~ALIAS~#PWR"})["Item"] ==
-          {"button_id": "~ALIAS~#PWR", "target_button_id": "POWER_TOGGLE"}
+          {"button_id": "~ALIAS~#PWR", "target_button_id": "TV_POWER"}
           and buttons.get_item(Key={"button_id": "~NEXT-OPERATION-ID~"})["Item"]
           ["next_operation_id"] == 10001)
 

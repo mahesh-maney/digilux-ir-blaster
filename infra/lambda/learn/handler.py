@@ -99,6 +99,7 @@ def _dispatch(request):
         "operation_id": op_id,
         "button_status": button["status"],
         "learned_button_name": learned_button,
+        "legacy_code": button.get("legacy_code"),
         "namespace": namespace,
     }
 
@@ -128,6 +129,7 @@ def _dispatch(request):
             namespace=namespace,
             learned_button_id=learned_button,
             button_status=button["status"],
+            legacy_code=button.get("legacy_code"),
             idem=idem_ctx,
             completion=completion,
         )

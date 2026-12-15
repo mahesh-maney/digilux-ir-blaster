@@ -140,7 +140,7 @@ def record(controller_id: str, manufacturer: str, device_type: str,
            model_number: str, button_id: str, button_code, operation_id: int,
            idem: dict | None = None, completion=None,
            namespace: str = GENERAL_NAMESPACE, learned_button_id: str | None = None,
-           button_status: str = "KNOWN") -> dict:
+           button_status: str = "KNOWN", legacy_code: int | None = None) -> dict:
     """Record a learned code. Never reads or writes the master table.
 
     `namespace` is taken from the learn that creates the row, or reopens it
@@ -207,6 +207,8 @@ def record(controller_id: str, manufacturer: str, device_type: str,
             })
             if operation_id is None:
                 del fields["operation_id"]  # NEW_BUTTON: assigned on approval
+            if legacy_code is not None:
+                fields["legacy_code"] = legacy_code
             signature = repository.raw_signature(button_code)
             if signature:
                 fields["raw_signature"] = signature
@@ -354,6 +356,8 @@ def _master_item(item: dict, reviewer: dict, now: str, sid: str,
     }
     if item.get("raw_signature"):
         master["raw_signature"] = item["raw_signature"]
+    if item.get("legacy_code") is not None:
+        master["legacy_code"] = item["legacy_code"]
     if replacing:
         master["replaced_code_hash"] = replacing.get("code_hash")
     return master
@@ -363,9 +367,9 @@ def _button_decision(item: dict, button_id: str | None, new_button: dict | None,
                      add_device_type: bool, reviewer: dict, sid: str, now: str):
     """The dictionary button an approval writes the code under.
 
-    Returns (button_id, operation_id, decision, buttons-table writes). The
-    writes join the approval transaction, so a new button, an alias or an
-    added device type exists exactly when the master code does.
+    Returns (button_id, operation_id, decision, buttons-table writes,
+    legacy_code). The writes join the approval transaction, so a new button,
+    an alias or an added device type exists exactly when the master code does.
     """
     from . import dictionary
 
@@ -389,7 +393,7 @@ def _button_decision(item: dict, button_id: str | None, new_button: dict | None,
                 details={"field": "new_button.device_types", "device_type": device_type})
         op_id, writes = dictionary.new_button_writes(
             name, new_button["display_name"], new_button["device_types"], principal, sid, now)
-        return name, op_id, "NEW_BUTTON_CREATED", writes + remember(name)
+        return name, op_id, "NEW_BUTTON_CREATED", writes + remember(name), None
 
     if button_id:
         entry = dictionary.lookup(button_id)
@@ -419,7 +423,8 @@ def _button_decision(item: dict, button_id: str | None, new_button: dict | None,
                                               ":op": entry["operation_id"]}}})
             decision = "DEVICE_TYPE_ADDED"
         return (entry["button_id"], int(entry["operation_id"]), decision,
-                writes + remember(entry["button_id"]))
+                writes + remember(entry["button_id"]),
+                entry.get("legacy_code"))
 
     known = dictionary.classify(item["button_id"], device_type)
     if known["status"] != dictionary.KNOWN:
@@ -429,7 +434,8 @@ def _button_decision(item: dict, button_id: str | None, new_button: dict | None,
             "hint": "Approve with button_id (an existing button), button_id plus "
                     "add_device_type=true, or new_button {display_name, device_types}"})
     decision = "AS_LEARNED" if known["button_id"] == learned else "CORRECTED"
-    return known["button_id"], known["operation_id"], decision, []
+    return (known["button_id"], known["operation_id"], decision, [],
+            known.get("legacy_code"))
 
 
 def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
@@ -454,11 +460,11 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
                                        "reviewed_at": item.get("reviewed_at")})
 
     now = repository._now()
-    target, op_id, decision, button_writes = _button_decision(
+    target, op_id, decision, button_writes, legacy = _button_decision(
         item, button_id, new_button, add_device_type, reviewer, sid, now)
     # From here on the submission is the code under its approved button.
     item = {**item, "button_id": target, "sk": repository.item_sk(target),
-            "operation_id": op_id}
+            "operation_id": op_id, "legacy_code": legacy}
 
     key = {"catalog_key": item["catalog_key"], "sk": item["sk"]}
     master = repository.codes_table().get_item(Key=key, ConsistentRead=True).get("Item")

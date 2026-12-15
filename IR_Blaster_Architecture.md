@@ -136,8 +136,9 @@ flowchart LR
 - **Air conditioners:** a learned AC button replays the full state that was captured (mode, temperature, fan). A state-based design is still pending.
 
 ## 7. Button dictionary
-- **102 buttons** across **7 device types:** `TV`, `AC`, `STB`, `FAN`, `AUDIO`, `PROJECTOR`, `MEDIA`. Common aliases are accepted (`Television` → `TV`).
-- `button_id` (e.g. `POWER_TOGGLE`) and `operation_id` (uint16) are permanent, one to one, and never reused.
+- **112 buttons**, all **COMMON** — manufacturer- and device-type agnostic — imported from the SA product remote mapping (TV, DTH, Amplifier, Projector, Media).
+- The SA's numeric `irCodeValue` is carried as `legacy_code` (it may repeat, e.g. Media power 129/130); it is not the operation ID.
+- `button_id` (e.g. `TV_POWER`) and `operation_id` (uint16) are permanent, one to one, and never reused. The vocabulary may grow: an unknown learned name becomes `NEW_BUTTON` until a reviewer adds it.
 - Naming: requests send the button as `button_id` (learn body, `/codes` filter); every response returns it as `button_name`. The stored attribute is still `button_id`.
 - Operation ID ranges:
   - 1–39 common
@@ -176,13 +177,13 @@ flowchart LR
 ### Learn — `POST /codes/learn`
 - Request:
   ```json
-  {"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_id":"POWER_TOGGLE",
+  {"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_id":"TV_POWER",
    "button_code":{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}
   ```
 - 202 (every accepted learn; `review_status` is `APPROVED` if this exact code is already approved):
   ```json
   {"success":true,"code":"IR_CODE_SUBMITTED","message":"IR code received and awaiting review",
-   "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_name":"POWER_TOGGLE","operation_id":3,
+   "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_name":"TV_POWER","operation_id":1,
            "action":"SUBMITTED","submission_id":"9c1f0e6a2b7d4c3e8f5a6b7c8d9e0f1a","review_status":"PENDING"}}
   ```
 
@@ -191,7 +192,7 @@ flowchart LR
   ```json
   {"status":"PENDING","count":1,"next_token":null,
    "submissions":[{"submission_id":"9c1f0e6a…","review_status":"PENDING","manufacturer":"Samsung","device_type":"TV",
-                   "model_number":"UA43AU7700","button_name":"POWER_TOGGLE","operation_id":3,
+                   "model_number":"UA43AU7700","button_name":"TV_POWER","operation_id":1,
                    "master_comparison":"DIFFERS_FROM_MASTER","submission_count":3,"controller_count":2,
                    "submitted_by":"ctrl-a","last_submitted_by":"ctrl-b",
                    "first_submitted_at":"…","last_submitted_at":"…","queued_at":"…","reviewed_by":null,"reviewed_at":null}]}
@@ -229,7 +230,7 @@ flowchart LR
   {"success":true,"code":"IR_CODES_RETRIEVED",
    "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","code_set_version":1,
            "total_codes":2,"returned_codes":2,"after_operation_id":null,
-           "codes":[{"button_name":"POWER_TOGGLE","operation_id":3,"code_hash":"55f23a83…",
+           "codes":[{"button_name":"TV_POWER","operation_id":1,"code_hash":"55f23a83…",
                      "button_code":{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"e0e040bf","repeat_count":0}},
                     {"button_name":"VOLUME_UP","operation_id":4,"code_hash":"cefc3062…",
                      "button_code":{"format":"RAW","protocol":"RAW","frequency_khz":38,"timing_unit":"us","starts_with":"MARK","data":[9000,4500,561,1683,561],"repeat_count":0}}]}}

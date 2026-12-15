@@ -78,7 +78,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -191,7 +191,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -294,7 +294,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -407,7 +407,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_ON\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -510,7 +510,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"TV1\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"TV1\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -619,7 +619,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": \"E0E040BF\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": \"E0E040BF\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -720,7 +720,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1803,7 +1803,7 @@
       "name": "5. Security and errors",
       "item": [
         {
-          "name": "App user (not a reviewer) lists submissions  [expect 403]",
+          "name": "App user lists submissions  [200 view-only, or 403 if not listed]",
           "request": {
             "method": "GET",
             "header": [
@@ -1840,9 +1840,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('refused with 403', () => pm.response.to.have.status(403));",
-                  "pm.test('REVIEWER_NOT_AUTHORIZED', () =>",
-                  "    pm.expect(pm.response.json().error.error_code).to.eql('REVIEWER_NOT_AUTHORIZED'));"
+                  "pm.test('view-only listed viewer (200) or non-reviewer (403)', () => {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200, 403]);",
+                  "    if (pm.response.code === 403) {",
+                  "        pm.expect(pm.response.json().error.error_code).to.eql('REVIEWER_NOT_AUTHORIZED');",
+                  "    } else {",
+                  "        pm.expect(pm.response.json().data).to.have.property('submissions');",
+                  "    }",
+                  "});"
                 ]
               }
             }
@@ -1926,7 +1931,7 @@
             "description": "Learn needs an AWS signature; a Cognito token is refused by API Gateway before any code runs.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2302,7 +2307,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"acme\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"acme\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2411,7 +2416,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"POWER_ON\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E09966\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E09966\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2518,7 +2523,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"VOLUME_UP\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0E01F\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_VOLUME_UP\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0E01F\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2843,7 +2848,7 @@
                   "pm.test('each code carries its namespace', () => {",
                   "    const got = {};",
                   "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.namespace; });",
-                  "    pm.expect(got).to.eql({POWER_TOGGLE: 'ACME', POWER_ON: 'BETA', VOLUME_UP: 'GENERAL'});",
+                  "    pm.expect(got).to.eql({TV_POWER: 'ACME', TV_SOURCE: 'BETA', TV_VOLUME_UP: 'GENERAL'});",
                   "});"
                 ]
               }
@@ -2932,7 +2937,7 @@
                   "pm.test('each code carries its namespace', () => {",
                   "    const got = {};",
                   "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.namespace; });",
-                  "    pm.expect(got).to.eql({POWER_TOGGLE: 'ACME', POWER_ON: 'BETA', VOLUME_UP: 'GENERAL'});",
+                  "    pm.expect(got).to.eql({TV_POWER: 'ACME', TV_SOURCE: 'BETA', TV_VOLUME_UP: 'GENERAL'});",
                   "});"
                 ]
               }
@@ -3075,7 +3080,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"has space\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"has space\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3179,7 +3184,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"POWER_TOGGLE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"other\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"other\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3213,7 +3218,7 @@
     },
     {
       "name": "7. Learned buttons (reviewer corrects or adds)",
-      "description": "Learn accepts any button name; the reviewer corrects it to a dictionary button or adds it as a new one. Run the folder in order (Run folder). Each run uses a new test model. The first run in dev adds ZZ_POSTMAN_TEST to the dictionary and the alias PWR_BTN -> POWER_TOGGLE; both are permanent, and later runs exercise the KNOWN path.",
+      "description": "Learn accepts any button name; the reviewer corrects it to a dictionary button or adds it as a new one. Run the folder in order (Run folder). Each run uses a new test model. The first run in dev adds ZZ_POSTMAN_TEST to the dictionary and the alias PWR_BTN -> TV_POWER; both are permanent, and later runs exercise the KNOWN path.",
       "item": [
         {
           "name": "Learn \"pwr btn\" (not in the dictionary)  [202]",
@@ -3252,7 +3257,7 @@
                 "learn"
               ]
             },
-            "description": "Any button name is accepted and normalised (\"pwr btn\" -> PWR_BTN). The first run gets button_status NEW_BUTTON and no operation_id. After a reviewer has corrected PWR_BTN once (the next request does that), later learns map to POWER_TOGGLE by themselves (KNOWN). Each run uses a new test model ({{btnModel}}).",
+            "description": "Any button name is accepted and normalised (\"pwr btn\" -> PWR_BTN). The first run gets button_status NEW_BUTTON and no operation_id. After a reviewer has corrected PWR_BTN once (the next request does that), later learns map to TV_POWER by themselves (KNOWN). Each run uses a new test model ({{btnModel}}).",
             "auth": {
               "type": "awsv4",
               "awsv4": [
@@ -3316,13 +3321,13 @@
                   "pm.collectionVariables.set('btnSid1', d.submission_id);",
                   "pm.collectionVariables.set('btnStatus1', d.button_status);",
                   "pm.test('learned name kept as PWR_BTN', () => pm.expect(d.learned_button_name).to.eql('PWR_BTN'));",
-                  "pm.test('NEW_BUTTON (first run) or KNOWN as POWER_TOGGLE (alias from an earlier run)', () => {",
+                  "pm.test('NEW_BUTTON (first run) or KNOWN as TV_POWER (alias from an earlier run)', () => {",
                   "    if (d.button_status === 'NEW_BUTTON') {",
                   "        pm.expect(d.operation_id).to.eql(null);",
                   "        pm.expect(d.button_name).to.eql('PWR_BTN');",
                   "    } else {",
                   "        pm.expect(d.button_status).to.eql('KNOWN');",
-                  "        pm.expect(d.button_name).to.eql('POWER_TOGGLE');",
+                  "        pm.expect(d.button_name).to.eql('TV_POWER');",
                   "    }",
                   "});"
                 ]
@@ -3398,7 +3403,7 @@
           ]
         },
         {
-          "name": "Approve, corrected to POWER_TOGGLE  [200]",
+          "name": "Approve, corrected to TV_POWER  [200]",
           "request": {
             "method": "POST",
             "header": [
@@ -3429,10 +3434,10 @@
                 "approve"
               ]
             },
-            "description": "The reviewer corrects the button: the code is saved under POWER_TOGGLE (operation_id 3), and PWR_BTN is remembered as an alias, so the next PWR_BTN learn maps itself.",
+            "description": "The reviewer corrects the button: the code is saved under TV_POWER (operation_id 1), and PWR_BTN is remembered as an alias, so the next PWR_BTN learn maps itself.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"note\": \"button test\",\n  \"button_id\": \"POWER_TOGGLE\"\n}",
+              "raw": "{\n  \"note\": \"button test\",\n  \"button_id\": \"TV_POWER\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3447,10 +3452,10 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('approved (200)', () => pm.response.to.have.status(200));",
-                  "pm.test('saved as POWER_TOGGLE, learned as PWR_BTN', () => {",
+                  "pm.test('saved as TV_POWER, learned as PWR_BTN', () => {",
                   "    const d = pm.response.json().data;",
-                  "    pm.expect(d.button_name).to.eql('POWER_TOGGLE');",
-                  "    pm.expect(d.operation_id).to.eql(3);",
+                  "    pm.expect(d.button_name).to.eql('TV_POWER');",
+                  "    pm.expect(d.operation_id).to.eql(1);",
                   "    pm.expect(d.learned_button_name).to.eql('PWR_BTN');",
                   "    pm.expect(d.button_decision).to.eql('CORRECTED');",
                   "    pm.expect(d.master_action).to.eql('INSERTED');",
@@ -3497,7 +3502,7 @@
                 "learn"
               ]
             },
-            "description": "Same learned name (another spelling) after the correction: KNOWN, stored under POWER_TOGGLE with operation_id 3. No reviewer decision needed.",
+            "description": "Same learned name (another spelling) after the correction: KNOWN, stored under TV_POWER with operation_id 1. No reviewer decision needed.",
             "auth": {
               "type": "awsv4",
               "awsv4": [
@@ -3555,11 +3560,11 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
-                  "pm.test('maps to POWER_TOGGLE', () => {",
+                  "pm.test('maps to TV_POWER', () => {",
                   "    const d = pm.response.json().data;",
                   "    pm.expect(d.button_status).to.eql('KNOWN');",
-                  "    pm.expect(d.button_name).to.eql('POWER_TOGGLE');",
-                  "    pm.expect(d.operation_id).to.eql(3);",
+                  "    pm.expect(d.button_name).to.eql('TV_POWER');",
+                  "    pm.expect(d.operation_id).to.eql(1);",
                   "    pm.collectionVariables.set('btnSid2', d.submission_id);",
                   "});"
                 ]
@@ -3657,7 +3662,7 @@
                 "reject"
               ]
             },
-            "description": "Its code differs from the POWER_TOGGLE master just approved; reject it so the queue stays clean.",
+            "description": "Its code differs from the TV_POWER master just approved; reject it so the queue stays clean.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reason\": \"Postman button test clean-up\"\n}",
@@ -3861,7 +3866,7 @@
           ]
         },
         {
-          "name": "App: get codes  [POWER_TOGGLE 3, ZZ_POSTMAN_TEST]",
+          "name": "App: get codes  [TV_POWER 1, ZZ_POSTMAN_TEST]",
           "request": {
             "method": "GET",
             "header": [
@@ -3919,7 +3924,7 @@
                   "pm.test('both buttons with their operation_ids', () => {",
                   "    const got = {};",
                   "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.operation_id; });",
-                  "    pm.expect(got).to.eql({POWER_TOGGLE: 3, ZZ_POSTMAN_TEST: Number(pm.collectionVariables.get('btnOp3'))});",
+                  "    pm.expect(got).to.eql({TV_POWER: 1, ZZ_POSTMAN_TEST: Number(pm.collectionVariables.get('btnOp3'))});",
                   "});"
                 ]
               }

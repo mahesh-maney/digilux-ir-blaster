@@ -159,7 +159,7 @@ The reviewer's decision, in the approve body:
 
 | Body | Effect |
 |---|---|
-| `"button_id": "POWER_TOGGLE"` | Saved under that existing button. If the learned name isn't a button itself, an alias is stored so the next learn of it maps automatically. A different master at that button is still `409 MASTER_CODE_EXISTS`. Unknown button → 422. |
+| `"button_id": "TV_POWER"` | Saved under that existing button. If the learned name isn't a button itself, an alias is stored so the next learn of it maps automatically. A different master at that button is still `409 MASTER_CODE_EXISTS`. Unknown button → 422. |
 | `"button_id": "X", "add_device_type": true` | As above, for a button that doesn't yet apply to this device type: the device type is added to it. |
 | `"new_button": {"display_name": "Hotstar", "device_types": ["TV", "STB"], "button_id"?: "HOTSTAR"}` | Added to the dictionary with the next `operation_id` from 10000 up (seed buttons stay below 10000), for the device types chosen (must include the code's). `button_id` renames it; default is the learned name. A name already in the dictionary → `409 BUTTON_ALREADY_EXISTS`. |
 

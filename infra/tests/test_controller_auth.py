@@ -102,7 +102,7 @@ def error_code(body):
 LEARN_PATH = "/api/v1/ir/codes/learn"
 DOWNLOAD_PATH = "/api/v1/ir/codes/download"
 LEARN = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
-         "button_id": "POWER_ON",
+         "button_id": "TV_POWER",
          "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                          "frequency_hz": 38000, "bit_length": 32, "data": "e0e040bf"}}
 QUERY = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia"}
@@ -225,9 +225,9 @@ with mock_aws():
           and body["data"]["review_status"] == "PENDING"
           and body["data"]["operation_id"] == 1, body)
     check("learn response names the button as button_name, not button_id",
-          body["data"].get("button_name") == "POWER_ON"
+          body["data"].get("button_name") == "TV_POWER"
           and "button_id" not in body["data"], body["data"])
-    rows = submissions_for("POWER_ON")
+    rows = submissions_for("TV_POWER")
     check("learn: submission attributed to the certificate's controller",
           rows and rows[0].get("first_submitted_by") == "ctrl-a", rows)
     check("learn: nothing written to the master table",
@@ -237,11 +237,11 @@ with mock_aws():
                                       idem="learn-0001"), None))
     check("learn: retry with the same Idempotency-Key replays 202", status == 202, status)
     check("learn: replay did not count twice",
-          [int(i["submission_count"]) for i in submissions_for("POWER_ON")] == [1])
+          [int(i["submission_count"]) for i in submissions_for("TV_POWER")] == [1])
 
     status, body = parse(learn(signed("POST", LEARN_PATH, LEARN, certs["ctrl-b"],
                                       idem="learn-0101"), None))
-    rows = submissions_for("POWER_ON")
+    rows = submissions_for("TV_POWER")
     check("same code from another controller joins the same submission",
           status == 202 and len(rows) == 1 and int(rows[0]["submission_count"]) == 2
           and rows[0]["controllers_sample"] == {"ctrl-a", "ctrl-b"}
@@ -251,15 +251,15 @@ with mock_aws():
     status, body = parse(learn(signed("POST", LEARN_PATH, conflicting, certs["ctrl-b"],
                                       idem="learn-0002"), None))
     check("a different code for the same button is its own submission",
-          status == 202 and len(submissions_for("POWER_ON")) == 2, (status, body))
+          status == 202 and len(submissions_for("TV_POWER")) == 2, (status, body))
     conflicting_sid = body["data"]["submission_id"]
 
     # Body fields cannot choose the identity.
-    forged = {**LEARN, "button_id": "POWER_OFF", "controller_id": "ctrl-a",
+    forged = {**LEARN, "button_id": "TV_SOURCE", "controller_id": "ctrl-a",
               "principal": certs["ctrl-a"]}
     status, body = parse(learn(signed("POST", LEARN_PATH, forged, certs["ctrl-b"],
                                       idem="learn-0003"), None))
-    rows = submissions_for("POWER_OFF")
+    rows = submissions_for("TV_SOURCE")
     check("forged body identity is ignored (attributed to the signer)",
           status == 202 and rows and rows[0].get("first_submitted_by") == "ctrl-b",
           (status, rows))
@@ -305,7 +305,8 @@ with mock_aws():
     # ══ download ═════════════════════════════════════════════════════════
     raw = {"format": "RAW", "frequency_hz": 38000, "timing_unit": "us", "starts_with": "MARK"}
     learned = 0
-    for i, button in enumerate(("VOLUME_UP", "VOLUME_DOWN", "MUTE_TOGGLE", "OK", "BACK")):
+    for i, button in enumerate(("TV_VOLUME_UP", "TV_VOLUME_DOWN", "TV_MUTE",
+                                "DTH_OK_BUTTON", "MEDIA_BACK")):
         code = {**raw, "data": [9000, 4500] + [560, 1690 + 100 * i] * 30}
         status, _ = parse(learn(signed("POST", LEARN_PATH,
                                        {**LEARN, "button_id": button, "button_code": code},
@@ -331,7 +332,7 @@ with mock_aws():
     by_button = {}
     for row in pending:
         by_button.setdefault(row["button_name"], []).append(row)
-    first_power = next(r for r in by_button["POWER_ON"] if r["submission_id"] != conflicting_sid)
+    first_power = next(r for r in by_button["TV_POWER"] if r["submission_id"] != conflicting_sid)
     for row in pending:
         if row["submission_id"] == conflicting_sid:
             continue
@@ -350,7 +351,7 @@ with mock_aws():
                                    body={"note": "checked"}, sid=sid)
         check(f"approve {row['button_name']} -> 200 INSERTED",
               status == 200 and body["data"]["master_action"] == "INSERTED", (status, body))
-    rows = [i for i in res.Table("codes").scan()["Items"] if i.get("button_id") == "POWER_ON"]
+    rows = [i for i in res.Table("codes").scan()["Items"] if i.get("button_id") == "TV_POWER"]
     check("approved master attributed to the first controller",
           rows and rows[0].get("first_learned_by") == "ctrl-a"
           and rows[0].get("approved_submission_id") == first_power["submission_id"], rows)
@@ -368,7 +369,7 @@ with mock_aws():
     data = body.get("data") or {}
     check("download -> 200 IR_CODES_RETRIEVED",
           status == 200 and body.get("code") == "IR_CODES_RETRIEVED", (status, body))
-    # POWER_ON, POWER_OFF and the five above.
+    # TV_POWER, TV_SOURCE and the five above (all v2 dictionary buttons).
     check("download returns every code once",
           data.get("total_codes") == 7 and len({c["button_name"] for c in data["codes"]}) == 7, data)
     check("downloaded codes use button_name, not button_id",

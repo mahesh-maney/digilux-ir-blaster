@@ -42,10 +42,19 @@ try:
 except ValueError:
     check("id 0 rejected", True)
 
-# ── DIC-03: numeric keypad ───────────────────────────────────────────────────
-digits = [f"NUM_{i}" for i in range(10)]
-check("NUM_0..9 exist", all(bd.is_valid(d) for d in digits))
-check("digit ids 30-39", [bd.operation_id(d) for d in digits] == list(range(30, 40)))
+# ── DIC-03: v2 vocabulary (SA mapping, 2026-12-15) ──────────────────────────
+check("v2 vocabulary has 112 buttons", len(bd.BUTTONS) == 112)
+check("operation ids are 1-112", sorted(bd.OPERATION_IDS) == list(range(1, 113)))
+check("every button has a legacy_code", set(bd.LEGACY_CODES) == set(bd.BUTTONS))
+from collections import Counter  # noqa: E402
+_legacy_counts = Counter(bd.LEGACY_CODES.values())
+check("shared legacy codes kept per button",
+      _legacy_counts[129] == 3 and _legacy_counts[130] == 3)
+check("both Game controls exist",
+      bd.is_valid("AMPLIFIER_GAME") and bd.is_valid("AMPLIFIER_SOURCE_GAME"))
+check("the two Game controls have different legacy codes",
+      bd.legacy_code("AMPLIFIER_GAME") == 85
+      and bd.legacy_code("AMPLIFIER_SOURCE_GAME") == 116)
 
 # ── DIC-04: single vocabulary ────────────────────────────────────────────────
 import ir_shared.validators as v  # noqa: E402
@@ -67,9 +76,13 @@ common = bd.seed_records(1)[0]
 check("COMMON button applies to all categories",
       set(common["applicable_device_types"]) == set(dt.CATEGORIES))
 
-tv_buttons = [r for r in bd.seed_records(1) if r["category"] == "TV"]
-check("TV buttons list only TV",
-      all(r["applicable_device_types"] == ["TV"] for r in tv_buttons))
+records = bd.seed_records(2)
+check("every v2 button is COMMON",
+      all(r["category"] == "COMMON" for r in records))
+check("every v2 button applies to all categories",
+      all(set(r["applicable_device_types"]) == set(dt.CATEGORIES) for r in records))
+check("legacy_code is written to the table row",
+      bd.seed_records(2)[0]["legacy_code"] == bd.LEGACY_CODES[bd.seed_records(2)[0]["button_id"]])
 
 check("TV button not applicable to AC", not dt.applicable("TV", "AC"))
 check("COMMON button applicable to AC", dt.applicable("COMMON", "AC"))

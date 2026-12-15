@@ -58,6 +58,8 @@ def _summary(item: dict, relation: str) -> dict:
         "learned_button_name": item.get("learned_button_id") or item["button_id"],
         "button_status": item.get("button_status") or "KNOWN",
         "button_decision": item.get("button_decision"),
+        "legacy_code": int(item["legacy_code"]) if item.get("legacy_code") is not None
+        else None,
         "namespace": submissions.namespace_of(item),
         "master_comparison": relation,
         "submitted_by": item.get("first_submitted_by"),
@@ -87,6 +89,8 @@ def _detail(item: dict, master: dict | None) -> dict:
         "master": None if not master else {
             "button_code": master.get("button_code"),
             "code_hash": master.get("code_hash"),
+            "legacy_code": int(master["legacy_code"])
+            if master.get("legacy_code") is not None else None,
             "approved_by": master.get("approved_by"),
             "approved_at": master.get("approved_at"),
             "approved_submission_id": master.get("approved_submission_id"),

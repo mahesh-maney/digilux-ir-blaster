@@ -26,6 +26,9 @@ def _shape(items):
             "operation_id": int(item["operation_id"]),
             "button_code": item["button_code"],
             "code_hash": item.get("code_hash"),
+            # The SA's irCodeValue; absent on codes learned before v2.
+            "legacy_code": int(item["legacy_code"])
+            if item.get("legacy_code") is not None else None,
             # GENERAL for codes stored before namespaces existed.
             "namespace": item.get("namespace") or "GENERAL",
         }
