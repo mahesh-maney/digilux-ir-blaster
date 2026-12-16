@@ -31,7 +31,7 @@ os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_REGION="ap-south-1",
     AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t", AWS_ACCOUNT_ID=ACCOUNT,
     CONTROLLER_ROLE_NAME=ROLE,
-    CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
+    CODES_TABLE="codes", BUTTONS_TABLE="buttons", MANUFACTURERS_TABLE="ir-manufacturers", CONFLICTS_TABLE="conflicts",
     SUBMISSIONS_TABLE="submissions", REVIEWER_GROUP="admin",
     AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
     SUBSCRIPTIONS_TABLE="subs", CONTROLLER_THING_TYPES="digilux-network-controller",
@@ -41,6 +41,8 @@ os.environ.update(
 
 import boto3  # noqa: E402
 from moto import mock_aws  # noqa: E402
+
+import ir_shared.errors as errors  # noqa: E402
 
 PASS, FAIL = 0, []
 
@@ -96,7 +98,10 @@ def parse(out):
 
 
 def error_code(body):
-    return (body.get("error") or {}).get("code") or body.get("code")
+    """The internal symbol for a response's wire code (DGIR###)."""
+    code = (body.get("error") or {}).get("code") or body.get("code")
+    return next((sym for sym, spec in errors.ERRORS.items()
+                 if spec.wire_code == code), code)
 
 
 LEARN_PATH = "/api/v1/ir/codes/learn"
@@ -342,7 +347,7 @@ with mock_aws():
             status, body = review_call("POST", f"/api/v1/ir/submissions/{sid}/approve",
                                        body={"note": "checked"}, sid=sid)
             check("approve NEW_BUTTON without a decision -> 409",
-                  status == 409 and body["code"] == "BUTTON_DECISION_REQUIRED", (status, body))
+                  status == 409 and body["code"] == errors.ERRORS["BUTTON_DECISION_REQUIRED"].wire_code, (status, body))
             status, body = review_call("POST", f"/api/v1/ir/submissions/{sid}/reject",
                                        body={"reason": "not a real button"}, sid=sid)
             check("reject the NEW_BUTTON submission", status == 200, (status, body))

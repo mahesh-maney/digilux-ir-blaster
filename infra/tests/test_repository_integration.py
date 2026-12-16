@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, "lambda"))
 os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_ACCESS_KEY_ID="test",
     AWS_SECRET_ACCESS_KEY="test", CODES_TABLE="ir-codes",
-    BUTTONS_TABLE="ir-buttons", CONFLICTS_TABLE="ir-conflicts",
+    BUTTONS_TABLE="ir-buttons", MANUFACTURERS_TABLE="ir-manufacturers", CONFLICTS_TABLE="ir-conflicts",
     LOG_LEVEL="ERROR",
 )
 
@@ -55,6 +55,16 @@ def create_tables():
         KeySchema=[{"AttributeName": "conflict_id", "KeyType": "HASH"}],
         AttributeDefinitions=[
             {"AttributeName": "conflict_id", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    ddb.create_table(
+        TableName="ir-manufacturers",
+        KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"},
+                   {"AttributeName": "sk", "KeyType": "RANGE"}],
+        AttributeDefinitions=[
+            {"AttributeName": "pk", "AttributeType": "S"},
+            {"AttributeName": "sk", "AttributeType": "S"},
         ],
         BillingMode="PAY_PER_REQUEST",
     )
@@ -156,6 +166,22 @@ with mock_aws():
     repo.reconcile_catalog()
     check("reconciliation restores the by-type marker",
           repo.list_manufacturers(device_type="AC")[0] == ["DAIKIN"])
+
+    # ── manufacturer ids: allocated on write, stable, self-healing ──────────
+    sony = repo.get_manufacturer("Sony")
+    check("a master write allocated a manufacturer id",
+          sony and int(sony["manufacturer_id"]) >= 1, sony)
+    check("ensure is idempotent for the same name",
+          repo.ensure_manufacturer("SONY") == int(sony["manufacturer_id"]))
+    fresh = repo.ensure_manufacturer("Brand New")
+    check("a new name gets a fresh id",
+          fresh > int(sony["manufacturer_id"]), (fresh, sony["manufacturer_id"]))
+    ids = repo.manufacturer_ids(["Sony", "Daikin"])
+    check("ids map back by name",
+          set(ids) == {"Sony", "Daikin"} and all(isinstance(v, int) for v in ids.values()),
+          ids)
+    healed = repo.manufacturer_ids(["Never Seen"])
+    check("a read allocates a missing id", isinstance(healed["Never Seen"], int), healed)
 
     # ── REP-09: distinct identifiers stay distinct ──────────────────────────
     check("REP-09 'A_B' and 'A B' are different identities",

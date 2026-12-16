@@ -37,9 +37,31 @@ def load_config(env_name: str) -> dict:
         return json.load(fh)
 
 
+API_LAMBDAS = ("learn", "catalog", "codes", "review")
+
+
+def validate_rate_limits(config: dict) -> None:
+    """`rateLimits` feeds both the gateway throttle and the Lambda bucket.
+    Every API function must declare it, and the values must be usable, or the
+    deploy is refused at synth instead of failing in production."""
+    limits = config.get("rateLimits") or {}
+    missing = [name for name in API_LAMBDAS if name not in limits]
+    if missing:
+        raise ValueError(f"rateLimits is missing an API function: {', '.join(missing)}")
+    for name, values in limits.items():
+        if not isinstance(values, dict):
+            raise ValueError(f"rateLimits.{name} must be an object")
+        for key in ("limit", "burst"):
+            value = values.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(
+                    f"rateLimits.{name}.{key} must be a positive integer, got {value!r}")
+
+
 app = cdk.App()
 env_name = app.node.try_get_context("env") or "dev"
 config = load_config(env_name)
+validate_rate_limits(config)
 
 prefix = config["namePrefix"]
 cdk_env = cdk.Environment(account=config["account"], region=config["region"])
@@ -55,6 +77,7 @@ lambdas = LambdaStack(
     stack_name=f"{prefix}-lambda",
     codes_table=storage.codes,
     buttons_table=storage.buttons,
+    manufacturers_table=storage.manufacturers,
     conflicts_table=storage.conflicts,
     submissions_table=storage.submissions,
     audit_table=storage.audit,

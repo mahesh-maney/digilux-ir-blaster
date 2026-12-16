@@ -51,7 +51,8 @@ os.environ.setdefault("AWS_REGION", CONFIG["region"])
 os.environ.setdefault("AWS_DEFAULT_REGION", CONFIG["region"])
 os.environ.update(
     CODES_TABLE=f"{PREFIX}-codes", BUTTONS_TABLE=f"{PREFIX}-buttons",
-    CONFLICTS_TABLE=f"{PREFIX}-conflicts", LOG_LEVEL="ERROR",
+    CONFLICTS_TABLE=f"{PREFIX}-conflicts",
+    MANUFACTURERS_TABLE=f"{PREFIX}-manufacturers", LOG_LEVEL="ERROR",
     DICTIONARY_VERSION=str(CONFIG.get("dictionaryVersion", 1)),
 )
 sys.path.insert(0, os.path.join(INFRA, "lambda"))

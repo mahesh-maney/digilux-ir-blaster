@@ -245,7 +245,7 @@ pm.test('message mentions replay', () =>
                   body=dict(LEARN, button_id="POWER_ON"), pre=REPLAY_PRE, tests="""\
 pm.test('reuse refused', () => pm.response.to.have.status(409));
 pm.test('idempotency conflict code', () =>
-    pm.expect(pm.response.json().error.error_code).to.eql('IDEMPOTENCY_KEY_CONFLICT'));
+    pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_CONFLICT'));
 """, **kw),
         learn_req("Invalid button for device  [expect 422]", body=dict(LEARN, button_id="TURBO"),
                   tests="pm.test('inapplicable button refused', () => pm.response.to.have.status(422));",
@@ -312,7 +312,7 @@ pm.test('written to the master table', () => {
         pm.expect(b.data.review_status).to.eql('APPROVED');
         pm.expect(b.data.master_action).to.be.oneOf(['INSERTED', 'ALREADY_MASTER']);
     } else {
-        pm.expect(b.error.error_code).to.eql('SUBMISSION_ALREADY_REVIEWED');
+        pm.expect(b.code).to.eql('SUBMISSION_ALREADY_REVIEWED');
     }
 });
 """, description="Approve copies the code into the master table and the catalog."),
@@ -320,7 +320,7 @@ pm.test('written to the master table', () => {
                 "/{{otherSubmissionId}}/approve", auth, body={}, tests="""\
 pm.test('refused with 409', () => pm.response.to.have.status(409));
 pm.test('MASTER_CODE_EXISTS, with both codes', () => {
-    const e = pm.response.json().error;
+    const e = pm.response.json();
     pm.expect(e.error_code).to.eql('MASTER_CODE_EXISTS');
     pm.expect(e.details.master_code).to.be.an('object');
     pm.expect(e.details.submitted_code).to.be.an('object');
@@ -341,7 +341,7 @@ pm.test('rejected', () =>
         sub_req("Unknown submission  [expect 404]", "GET", "/" + "0" * 32, auth, tests="""\
 pm.test('not found', () => pm.response.to.have.status(404));
 pm.test('SUBMISSION_NOT_FOUND', () =>
-    pm.expect(pm.response.json().error.error_code).to.eql('SUBMISSION_NOT_FOUND'));
+    pm.expect(pm.response.json().code).to.eql('SUBMISSION_NOT_FOUND'));
 """),
     ]}
 
@@ -349,7 +349,7 @@ pm.test('SUBMISSION_NOT_FOUND', () =>
 NOT_REVIEWER = """\
 pm.test('refused with 403', () => pm.response.to.have.status(403));
 pm.test('REVIEWER_NOT_AUTHORIZED', () =>
-    pm.expect(pm.response.json().error.error_code).to.eql('REVIEWER_NOT_AUTHORIZED'));
+    pm.expect(pm.response.json().code).to.eql('REVIEWER_NOT_AUTHORIZED'));
 """
 
 

@@ -314,14 +314,14 @@
                 "exec": [
                   "pm.test('reuse refused', () => pm.response.to.have.status(409));",
                   "pm.test('idempotency conflict code', () =>",
-                  "    pm.expect(pm.response.json().error.error_code).to.eql('IDEMPOTENCY_KEY_CONFLICT'));"
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR208'));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Invalid button for device  [expect 422]",
+          "name": "Unknown device type  [expect 400]",
           "request": {
             "method": "POST",
             "header": [
@@ -357,10 +357,10 @@
                 "learn"
               ]
             },
-            "description": "TURBO is an AC button and cannot be learned for a TV.",
+            "description": "TV1 is not a supported device type; learn rejects it with 400.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TURBO\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"TV1\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TURBO\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -391,7 +391,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('inapplicable button refused', () => pm.response.to.have.status(422));"
+                  "pm.test('unknown device type refused (400)', () => pm.response.to.have.status(400));",
+                  "pm.test('names the device_type field', () => pm.expect(pm.response.json().details.field).to.eql('device_type'));"
                 ]
               }
             }
@@ -709,7 +710,7 @@
                   "        pm.expect(b.data.review_status).to.eql('APPROVED');",
                   "        pm.expect(b.data.master_action).to.be.oneOf(['INSERTED', 'ALREADY_MASTER']);",
                   "    } else {",
-                  "        pm.expect(b.error.error_code).to.eql('SUBMISSION_ALREADY_REVIEWED');",
+                  "        pm.expect(b.code).to.eql('DGIR203');",
                   "    }",
                   "});"
                 ]
@@ -774,8 +775,8 @@
                 "exec": [
                   "pm.test('refused with 409', () => pm.response.to.have.status(409));",
                   "pm.test('MASTER_CODE_EXISTS, with both codes', () => {",
-                  "    const e = pm.response.json().error;",
-                  "    pm.expect(e.error_code).to.eql('MASTER_CODE_EXISTS');",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e.code).to.eql('DGIR204');",
                   "    pm.expect(e.details.master_code).to.be.an('object');",
                   "    pm.expect(e.details.submitted_code).to.be.an('object');",
                   "});"
@@ -954,8 +955,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('not found', () => pm.response.to.have.status(404));",
-                  "pm.test('SUBMISSION_NOT_FOUND', () =>",
-                  "    pm.expect(pm.response.json().error.error_code).to.eql('SUBMISSION_NOT_FOUND'));"
+                  "pm.test('DGIR202', () =>",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR202'));"
                 ]
               }
             }
@@ -1175,7 +1176,14 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
-                  "pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));",
+                  "    pm.test('returns {name, id} objects', () => {",
+                  "        const m = pm.response.json().data.manufacturers;",
+                  "        pm.expect(m).to.be.an('array');",
+                  "        m.forEach(x => {",
+                  "            pm.expect(x.name).to.be.a('string');",
+                  "            pm.expect(x.id).to.be.a('number');",
+                  "        });",
+                  "    });",
                   "pm.test('plain JSON envelope', () =>",
                   "    pm.expect(pm.response.json().format).to.be.undefined);"
                 ]
@@ -1232,7 +1240,14 @@
                   "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
                   "pm.test('filtered by device type', () =>",
                   "    pm.expect(pm.response.json().data.device_type).to.eql(pm.variables.get('deviceType').toUpperCase()));",
-                  "pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));"
+                  "    pm.test('returns {name, id} objects', () => {",
+                  "        const m = pm.response.json().data.manufacturers;",
+                  "        pm.expect(m).to.be.an('array');",
+                  "        m.forEach(x => {",
+                  "            pm.expect(x.name).to.be.a('string');",
+                  "            pm.expect(x.id).to.be.a('number');",
+                  "        });",
+                  "    });"
                 ]
               }
             }
@@ -1581,8 +1596,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('refused with 403', () => pm.response.to.have.status(403));",
-                  "pm.test('REVIEWER_NOT_AUTHORIZED', () =>",
-                  "    pm.expect(pm.response.json().error.error_code).to.eql('REVIEWER_NOT_AUTHORIZED'));"
+                  "pm.test('DGIR102', () =>",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR102'));"
                 ]
               }
             }

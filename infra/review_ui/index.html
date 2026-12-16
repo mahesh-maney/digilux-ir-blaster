@@ -256,11 +256,22 @@ async function refreshSession() {
 }
 
 // ── API calls ──────────────────────────────────────────────────────────────
+// The API sends structured error codes (DGIR###). The page branches on the
+// symbolic names it knows; this map is the only place the numbers appear.
+const ERROR_SYMBOLS = {
+  DGIR102: "REVIEWER_NOT_AUTHORIZED",
+  DGIR203: "SUBMISSION_ALREADY_REVIEWED",
+  DGIR204: "MASTER_CODE_EXISTS",
+  DGIR205: "BUTTON_DECISION_REQUIRED",
+  DGIR206: "BUTTON_ALREADY_EXISTS",
+};
+const errorSymbol = (code) => ERROR_SYMBOLS[code] || code;
+
 class ApiError extends Error {
   constructor(status, body) {
-    const e = (body && body.error) || {};
-    super(e.message || (body && body.message) || `Request failed (${status})`);
-    this.status = status; this.code = e.error_code || ""; this.details = e.details || {};
+    const b = body || {};
+    super(b.message || `Request failed (${status})`);
+    this.status = status; this.code = errorSymbol(b.code || ""); this.details = b.details || {};
   }
 }
 
@@ -681,9 +692,10 @@ async function runBulk(action, ids, extra, progress) {
 }
 
 function describeFailure(r) {
-  if (r.code === "MASTER_CODE_EXISTS") return "differs from the master code — review it on its own";
-  if (r.code === "BUTTON_DECISION_REQUIRED") return "its button isn't in the dictionary — open it to choose one";
-  if (r.code === "SUBMISSION_ALREADY_REVIEWED") {
+  const code = errorSymbol(r.code);
+  if (code === "MASTER_CODE_EXISTS") return "differs from the master code — review it on its own";
+  if (code === "BUTTON_DECISION_REQUIRED") return "its button isn't in the dictionary — open it to choose one";
+  if (code === "SUBMISSION_ALREADY_REVIEWED") {
     const d = r.details || {};
     return `already ${String(d.review_status || "reviewed").toLowerCase()}${d.reviewed_by ? " by " + d.reviewed_by : ""}`;
   }

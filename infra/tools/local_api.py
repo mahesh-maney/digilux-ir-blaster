@@ -72,6 +72,7 @@ TABLES = {
     "idem": [("pk", "HASH"), ("sk", "RANGE")],
     "rate": [("pk", "HASH"), ("sk", "RANGE")],
     "buttons": [("button_id", "HASH")],
+    "manufacturers": [("pk", "HASH"), ("sk", "RANGE")],
 }
 
 # (method, path) -> (module, authorizer)
@@ -122,6 +123,7 @@ def configure(args):
         "CONTROLLER_THING_TYPES": "digilux-network-controller",
         "CODES_TABLE": "codes",
         "BUTTONS_TABLE": "buttons",
+        "MANUFACTURERS_TABLE": "manufacturers",
         "CONFLICTS_TABLE": "conflicts",
         "AUDIT_TABLE": "audit",
         "IDEMPOTENCY_TABLE": "idem",

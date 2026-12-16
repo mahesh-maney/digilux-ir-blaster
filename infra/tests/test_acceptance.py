@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, "lambda"))
 
 os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
-    CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
+    CODES_TABLE="codes", BUTTONS_TABLE="buttons", MANUFACTURERS_TABLE="ir-manufacturers", CONFLICTS_TABLE="conflicts",
     AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
     LOG_LEVEL="ERROR",
     RATE_LIMIT_ENABLED="true", RATE_LIMIT_AGGREGATE="20",

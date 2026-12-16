@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lambda"))
 
 os.environ.update(
-    CODES_TABLE="t-codes", CONFLICTS_TABLE="t-conf", BUTTONS_TABLE="t-btn",
+    CODES_TABLE="t-codes", CONFLICTS_TABLE="t-conf", BUTTONS_TABLE="t-btn", MANUFACTURERS_TABLE="ir-manufacturers",
     AUDIT_TABLE="t-audit", RATE_LIMIT_TABLE="t-rate",
     RATE_LIMIT_ENABLED="false", AUDIT_ENABLED="false", LOG_LEVEL="ERROR",
     IDEMPOTENCY_TABLE="t-idem", SUBSCRIPTIONS_TABLE="t-subs", VERIFY_CONTROLLER="false",
@@ -25,6 +25,7 @@ import ir_shared.idempotency as idem     # noqa: E402
 import ir_shared.registry as registry    # noqa: E402
 import ir_shared.pagination as pag       # noqa: E402
 import ir_shared.device_types as device_types  # noqa: E402
+import ir_shared.errors as errors            # noqa: E402
 import ir_shared.dictionary as dict_     # noqa: E402
 
 # #5: runtime validation reads the table; stub it for the harness.
@@ -258,8 +259,9 @@ r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups
                         body=learn_body(device_type="TV1")))
 check("an unknown device_type -> 400 naming device_type",
       r["statusCode"] == 400
-      and json.loads(r["body"])["error"]["details"]["field"] == "device_type"
-      and "Unknown device_type" in json.loads(r["body"])["message"], r.get("body"))
+      and json.loads(r["body"])["details"]["field"] == "device_type"
+      and json.loads(r["body"])["message"]
+      == errors.ERRORS["INVALID_REQUEST"].message, r.get("body"))
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-00sp1"},
                         body=learn_body(button_id="power on")))
@@ -298,7 +300,7 @@ idem.claim = lambda *a, **k: {"state": "REPLAY",
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0010"}, body=learn_body()))
 check("a stored pre-review 409 still replays as 409",
-      r["statusCode"] == 409 and json.loads(r["body"])["error"]["error_code"] == "IR_CODE_CONFLICT",
+      r["statusCode"] == 409 and json.loads(r["body"])["code"] == errors.ERRORS["IR_CODE_CONFLICT"].wire_code,
       r.get("body"))
 
 
@@ -402,9 +404,10 @@ check("CAT-06 Television served as TV", r["statusCode"] == 200 and '"TV"' in r["
       r.get("statusCode"))
 check("CAT-08 dictionary version is served", '"dictionary_version": 7' in r["body"], r["body"][:80])
 
-# ── rate limiting is write-path only ────────────────────────────────────────
-# The stack sets RATE_LIMIT_ENABLED per function: true for learn, false for the
-# read routes. Pin that contract so a config regression is caught here.
+# ── rate limiting covers every API function ────────────────────────────────
+# The stack sets RATE_LIMIT_ENABLED per function: true for every API route
+# (learn, catalog, codes, review), false for the event-driven notifier and
+# bootstrap. Pin that contract so a config regression is caught here.
 import json as _json  # noqa: E402
 
 _config = _json.loads(
@@ -417,6 +420,8 @@ check("#9 catalog rate limiting enabled",
       _settings["catalog"]["rateLimitEnabled"] is True)
 check("#9 codes rate limiting enabled",
       _settings["codes"]["rateLimitEnabled"] is True)
+check("#9 review rate limiting enabled",
+      _settings["review"]["rateLimitEnabled"] is True)
 
 # The middleware must honour the switch without touching DynamoDB.
 import ir_shared.config as _cfg  # noqa: E402

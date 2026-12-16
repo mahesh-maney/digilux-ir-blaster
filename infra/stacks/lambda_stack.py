@@ -101,6 +101,7 @@ class LambdaStack(Stack):
         config: dict,
         codes_table: dynamodb.Table,
         buttons_table: dynamodb.Table,
+        manufacturers_table: dynamodb.Table,
         conflicts_table: dynamodb.Table,
         submissions_table: dynamodb.Table,
         audit_table: dynamodb.Table,
@@ -158,6 +159,7 @@ class LambdaStack(Stack):
         common_env = {
             "CODES_TABLE": codes_table.table_name,
             "BUTTONS_TABLE": buttons_table.table_name,
+            "MANUFACTURERS_TABLE": manufacturers_table.table_name,
             "CONFLICTS_TABLE": conflicts_table.table_name,
             "SUBMISSIONS_TABLE": submissions_table.table_name,
             "REVIEWER_GROUP": config.get("reviewerGroup", "admin"),
@@ -178,7 +180,6 @@ class LambdaStack(Stack):
             "CONTROLLER_ROLE_NAME": config["controllerRoleName"],
             "AWS_ACCOUNT_ID": self.account,
             "IDEMPOTENCY_TTL_SECONDS": str(config.get("idempotencyTtlSeconds", 86400)),
-            "API_VERSION": "1.0",
             "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
             "LOG_LEVEL": config.get("logLevel", "INFO"),
             "IDEMPOTENCY_LEASE_SECONDS": str(config.get("idempotencyLeaseSeconds", 15)),
@@ -252,8 +253,13 @@ class LambdaStack(Stack):
                 "rateLimitEnabled",
                 name.lower() in ("learn", "catalog", "codes", "review"),
             )
+            # One config block feeds both the gateway throttle (api_stack) and
+            # this bucket; the handler reads these two values.
+            limits = config.get("rateLimits", {}).get(name.lower(), {})
             fn_env = {**common_env,
                       "RATE_LIMIT_ENABLED": str(rate_limit_enabled).lower(),
+                      "RATE_LIMIT_LIMIT": str(limits.get("limit", 20)),
+                      "RATE_LIMIT_BURST": str(limits.get("burst", 40)),
             "RATE_LIMIT_AGGREGATE": str(config.get("rateLimitAggregate", 0)),
             "RATE_LIMIT_FAIL_CLOSED": str(config.get("rateLimitFailClosed", True)).lower(),
             "RATE_LIMIT_TTL_SECONDS": str(config.get("rateLimitTtlSeconds", 3600)),
@@ -313,8 +319,14 @@ class LambdaStack(Stack):
             grant_kms(role)
             return role
 
-        self.catalog_fn = make_fn("Catalog", "catalog.handler.handler",
-                                  read_role("Catalog"))
+        catalog_role = read_role("Catalog")
+        # The catalog lists manufacturers with their ids. The table is the id
+        # registry only, so the read path may allocate a missing id (self-heal)
+        # without gaining any access to codes or buttons.
+        manufacturers_table.grant_read_data(catalog_role)
+        manufacturers_table.grant(catalog_role,
+                                  "dynamodb:PutItem", "dynamodb:UpdateItem")
+        self.catalog_fn = make_fn("Catalog", "catalog.handler.handler", catalog_role)
         codes_role = read_role("Codes")
         # POST /codes/download maps the signing certificate to its controller.
         codes_role.add_to_policy(iam.PolicyStatement(
@@ -363,6 +375,9 @@ class LambdaStack(Stack):
                                assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         codes_table.grant_read_write_data(review_role)
         submissions_table.grant_read_write_data(review_role)
+        # Approving a code into the master can be the first sighting of a
+        # manufacturer; the id is allocated here.
+        manufacturers_table.grant_read_write_data(review_role)
         # Approval can add a button, an alias or a device type to the
         # dictionary: read, put and update only (never delete).
         buttons_table.grant_read_data(review_role)

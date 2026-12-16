@@ -11,6 +11,11 @@ Tables
     Catalog items PK "~CATALOG~#..." (markers written on first insert)
     One key space, no GSI, no Scans: every access pattern is a Query.
 
+{dp}-manufacturers
+    Manufacturer registry: PK "~REGISTRY~", SK "M#<NAME>" with a stable
+    `manufacturer_id`; SK "~NEXT-ID~" is the allocation counter. Ids are
+    allocated once and never reused (gaps are possible; not reused).
+
 {dp}-submissions
     Learned codes awaiting review. PK submission_id; GSI status-index
     (review_status, queued_at) lists a status without a Scan. Learn writes
@@ -72,6 +77,21 @@ class StorageStack(Stack):
             "IrButtons",
             table_name=f"{prefix}-buttons",
             partition_key=dynamodb.Attribute(name="button_id", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            point_in_time_recovery_specification=_retained_pitr(),
+            **enc_kwargs,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        # Manufacturer registry. The id is a stable handle for the app; the
+        # canonical name stays the key segment in the codes table, so nothing
+        # about stored codes depends on this table.
+        self.manufacturers = dynamodb.Table(
+            self,
+            "IrManufacturers",
+            table_name=f"{prefix}-manufacturers",
+            partition_key=dynamodb.Attribute(name="pk", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery_specification=_retained_pitr(),
             **enc_kwargs,

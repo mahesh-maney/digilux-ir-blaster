@@ -434,7 +434,7 @@
                 "exec": [
                   "pm.test('reuse refused', () => pm.response.to.have.status(409));",
                   "pm.test('idempotency conflict code', () =>",
-                  "    pm.expect(pm.response.json().error.error_code).to.eql('IDEMPOTENCY_KEY_CONFLICT'));"
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR208'));"
                 ]
               }
             }
@@ -543,7 +543,7 @@
                 "exec": [
                   "pm.test('unknown device type refused (400)', () => pm.response.to.have.status(400));",
                   "pm.test('names the device_type field', () =>",
-                  "    pm.expect(pm.response.json().error.details.field).to.eql('device_type'));"
+                  "    pm.expect(pm.response.json().details.field).to.eql('device_type'));"
                 ]
               }
             }
@@ -903,7 +903,7 @@
                   "        pm.expect(b.data.review_status).to.eql('APPROVED');",
                   "        pm.expect(b.data.master_action).to.be.oneOf(['INSERTED', 'ALREADY_MASTER']);",
                   "    } else {",
-                  "        pm.expect(b.error.error_code).to.eql('SUBMISSION_ALREADY_REVIEWED');",
+                  "        pm.expect(b.code).to.eql('DGIR203');",
                   "    }",
                   "});"
                 ]
@@ -962,8 +962,8 @@
                 "exec": [
                   "pm.test('refused with 409', () => pm.response.to.have.status(409));",
                   "pm.test('MASTER_CODE_EXISTS, with both codes', () => {",
-                  "    const e = pm.response.json().error;",
-                  "    pm.expect(e.error_code).to.eql('MASTER_CODE_EXISTS');",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e.error_code).to.eql('DGIR204');",
                   "    pm.expect(e.details.master_code).to.be.an('object');",
                   "    pm.expect(e.details.submitted_code).to.be.an('object');",
                   "});"
@@ -1124,8 +1124,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('not found', () => pm.response.to.have.status(404));",
-                  "pm.test('SUBMISSION_NOT_FOUND', () =>",
-                  "    pm.expect(pm.response.json().error.error_code).to.eql('SUBMISSION_NOT_FOUND'));"
+                  "pm.test('DGIR202', () =>",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR202'));"
                 ]
               }
             }
@@ -1435,7 +1435,14 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
-                  "pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));",
+                  "    pm.test('returns {name, id} objects', () => {",
+                  "        const m = pm.response.json().data.manufacturers;",
+                  "        pm.expect(m).to.be.an('array');",
+                  "        m.forEach(x => {",
+                  "            pm.expect(x.name).to.be.a('string');",
+                  "            pm.expect(x.id).to.be.a('number');",
+                  "        });",
+                  "    });",
                   "pm.test('plain JSON envelope', () =>",
                   "    pm.expect(pm.response.json().format).to.be.undefined);"
                 ]
@@ -1492,7 +1499,14 @@
                   "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
                   "pm.test('filtered by device type', () =>",
                   "    pm.expect(pm.response.json().data.device_type).to.eql(pm.variables.get('deviceType').toUpperCase()));",
-                  "pm.test('returns an array', () => pm.expect(pm.response.json().data.manufacturers).to.be.an('array'));"
+                  "    pm.test('returns {name, id} objects', () => {",
+                  "        const m = pm.response.json().data.manufacturers;",
+                  "        pm.expect(m).to.be.an('array');",
+                  "        m.forEach(x => {",
+                  "            pm.expect(x.name).to.be.a('string');",
+                  "            pm.expect(x.id).to.be.a('number');",
+                  "        });",
+                  "    });"
                 ]
               }
             }
@@ -1546,6 +1560,171 @@
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
                   "pm.test('has device types', () => pm.expect(pm.response.json().data.device_types).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List all device types (no filter)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/device-types",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "device-types"
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('all seven canonical types, no next page', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.next_token).to.eql(null);",
+                  "    pm.expect(d.device_types).to.eql(['AC','AUDIO','FAN','MEDIA','PROJECTOR','STB','TV']);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "All device types (page 1 of 2)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/device-types?limit=4",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "device-types"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "4",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('first page of four', () => pm.expect(d.device_types).to.eql(['AC','AUDIO','FAN','MEDIA']));",
+                  "pm.test('a next token is issued', () => pm.expect(d.next_token).to.be.a('string'));",
+                  "pm.collectionVariables.set('dtNextToken', d.next_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "All device types (page 2 of 2)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/device-types?limit=4&next_token={{dtNextToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "device-types"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "4",
+                  "description": null
+                },
+                {
+                  "key": "next_token",
+                  "value": "{{dtNextToken}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('second page completes the list', () => pm.expect(d.device_types).to.eql(['PROJECTOR','STB','TV']));",
+                  "pm.test('no more pages', () => pm.expect(d.next_token).to.eql(null));"
                 ]
               }
             }
@@ -1843,7 +2022,7 @@
                   "pm.test('view-only listed viewer (200) or non-reviewer (403)', () => {",
                   "    pm.expect(pm.response.code).to.be.oneOf([200, 403]);",
                   "    if (pm.response.code === 403) {",
-                  "        pm.expect(pm.response.json().error.error_code).to.eql('REVIEWER_NOT_AUTHORIZED');",
+                  "        pm.expect(pm.response.json().code).to.eql('DGIR102');",
                   "    } else {",
                   "        pm.expect(pm.response.json().data).to.have.property('submissions');",
                   "    }",
@@ -3108,7 +3287,7 @@
                 "exec": [
                   "pm.test('400', () => pm.response.to.have.status(400));",
                   "pm.test('points at the namespace field', () =>",
-                  "    pm.expect(pm.response.json().error.details.field).to.eql('namespace'));"
+                  "    pm.expect(pm.response.json().details.field).to.eql('namespace'));"
                 ]
               }
             }
@@ -3395,7 +3574,7 @@
                 "exec": [
                   "pm.test('409 BUTTON_DECISION_REQUIRED', () => {",
                   "    pm.response.to.have.status(409);",
-                  "    pm.expect(pm.response.json().code).to.eql('BUTTON_DECISION_REQUIRED');",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR205');",
                   "});"
                 ]
               }
@@ -3623,7 +3802,7 @@
                 "exec": [
                   "pm.test('422 INVALID_BUTTON_ID', () => {",
                   "    pm.response.to.have.status(422);",
-                  "    pm.expect(pm.response.json().code).to.eql('INVALID_BUTTON_ID');",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR003');",
                   "});"
                 ]
               }
@@ -4184,6 +4363,11 @@
     {
       "key": "btnOp3",
       "value": ""
+    },
+    {
+      "key": "dtNextToken",
+      "value": "",
+      "type": "string"
     }
   ]
 }

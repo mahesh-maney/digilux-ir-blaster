@@ -82,8 +82,10 @@ class ApiStack(Stack):
                 tracing_enabled=True,
                 method_options={
                     "/api/v1/ir/codes/learn/POST": apigw.MethodDeploymentOptions(
-                        throttling_rate_limit=config.get("learnRateLimit", 10),
-                        throttling_burst_limit=config.get("learnBurstLimit", 20),
+                        throttling_rate_limit=config.get("rateLimits", {}).get(
+                            "learn", {}).get("limit", 10),
+                        throttling_burst_limit=config.get("rateLimits", {}).get(
+                            "learn", {}).get("burst", 20),
                     ),
                 },
             ),

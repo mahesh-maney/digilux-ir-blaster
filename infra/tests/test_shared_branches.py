@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lambda"))
 os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
-    CODES_TABLE="a", CONFLICTS_TABLE="b", BUTTONS_TABLE="c", LOG_LEVEL="DEBUG",
+    CODES_TABLE="a", CONFLICTS_TABLE="b", BUTTONS_TABLE="c", MANUFACTURERS_TABLE="ir-manufacturers", LOG_LEVEL="DEBUG",
     AUDIT_TABLE="audit",
 )
 

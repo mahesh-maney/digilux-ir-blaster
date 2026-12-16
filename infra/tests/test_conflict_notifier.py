@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(ROOT, "lambda"))
 os.environ.update(
     ALERTS_TOPIC_ARN="arn:aws:sns:test:1:topic",
     AUDIT_TABLE="", LOG_LEVEL="ERROR", ALERT_CAP_PER_MINUTE="3",
-    CODES_TABLE="t", CONFLICTS_TABLE="t", BUTTONS_TABLE="t",
+    CODES_TABLE="t", CONFLICTS_TABLE="t", BUTTONS_TABLE="t", MANUFACTURERS_TABLE="ir-manufacturers",
     AWS_DEFAULT_REGION="ap-south-1",
 )
 

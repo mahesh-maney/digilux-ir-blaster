@@ -81,7 +81,7 @@ controller certificate in Postman so the collection fetches them itself.
 | 1. Controller: learn | 7 | submit → 202, replay, a different code for the same button → 202 (own submission), key reuse 409, unknown device type 400, opaque code 422, missing key 400 |
 | 2. Reviewer: approve or reject | 7 | list pending, detail, approve, approve over a different master → 409 `MASTER_CODE_EXISTS`, reject without reason → 400, reject, unknown → 404 |
 | 3. Controller: download | 3 | model, cursor, unknown model 404 |
-| 4. App: catalog | 7 | manufacturers, manufacturers for a device type, device types, models, buttons, next page, GET codes |
+| 4. App: catalog | 10 | manufacturers, manufacturers for a device type, device types (by manufacturer), all device types (no filter), all device types pages 1+2, models, buttons, next page, GET codes |
 | 5. Security and errors | 8 | no token → 401, app token on learn/download → 403, non-reviewer on `/submissions` → 403 `REVIEWER_NOT_AUTHORIZED`, 4 validation errors |
 | 6. Namespaces | 12 | learn tagged `acme` → ACME, untagged → GENERAL; detail shows the tag; approve keeps it, approve with `"namespace": "beta"` re-tags; GET codes and download return ACME / BETA / GENERAL; older codes read GENERAL; invalid tag → 400; same key + other tag → 409. Needs controller and reviewer set up. Each run learns into a new test model `IR-NS-<time>` under `DigiluxTest` / `TV` |
 | 7. Learned buttons | 9 | learn `"pwr btn"` → 202 `NEW_BUTTON` (no `operation_id`); approve without a decision → 409 `BUTTON_DECISION_REQUIRED`; approve with `"button_id": "TV_POWER"` → saved under it; learn `"PWR-BTN"` again → `KNOWN` via the alias; unknown `button_id` → 422; reject (clean-up); learn and approve `ZZ_POSTMAN_TEST` as a `new_button` → `operation_id` ≥ 10000; GET codes shows both. The first run in dev permanently adds the button `ZZ_POSTMAN_TEST` and the alias `PWR_BTN` → `TV_POWER`; later runs take the `KNOWN` path. New test model `IR-BTN-<time>` per run |
@@ -128,8 +128,8 @@ certificate belongs to a controller.
 
 ## Expected results
 
-- **Local under newman:** 34 requests, 63 assertions, 0 failures.
-- **Dev under newman:** 53 requests, 99 assertions, 0 failures (run 2026-12-15 with access tokens; add `--ssl-client-cert` / `--ssl-client-key` for the controller folders).
+- **Local under newman:** 34 requests, 64 assertions, 0 failures.
+- **Dev under newman:** 56 requests, 108 assertions, 0 failures (access tokens since 2026-12-15; add `--ssl-client-cert` / `--ssl-client-key` for the controller folders).
 
 ## Regenerating
 

@@ -28,8 +28,8 @@ Unapproved codes are visible only here: download, GET /codes and the catalog
 read the master table, which only an approval writes.
 """
 from ir_shared import (
-    applog, audit, device_types, errors, metrics, middleware, pagination, repository,
-    submissions, validators,
+    applog, audit, config, device_types, errors, metrics, middleware, pagination,
+    repository, submissions, validators,
 )
 from ir_shared.validators import (
     validate_approve,
@@ -247,14 +247,15 @@ def _bulk(request):
                             "review_status": data.get("review_status"),
                             "master_action": data.get("master_action")})
         except errors.AppError as exc:
-            results.append({"submission_id": sid, "ok": False, "code": exc.code,
+            results.append({"submission_id": sid, "ok": False,
+                            "code": getattr(exc, "wire_code", exc.code),
                             "message": exc.message, "details": exc.details})
         except Exception as exc:  # noqa: BLE001 - one item must not sink the batch
             applog.error("bulk review item failed", request_id=request.request_id,
                          submission_id=sid, error=type(exc).__name__)
             results.append({"submission_id": sid, "ok": False,
-                            "code": "SERVICE_UNAVAILABLE",
-                            "message": "This submission could not be processed; retry it"})
+                            "code": errors.wire_code_for("SERVICE_UNAVAILABLE"),
+                            "message": errors.message_for("SERVICE_UNAVAILABLE")})
     done = sum(1 for r in results if r["ok"])
     applog.info("bulk review", request_id=request.request_id, action=fields["action"],
                 requested=len(results), succeeded=done, reviewer=request.actor)
@@ -290,4 +291,4 @@ def _dispatch(request):
 
 
 handler = middleware.handle(_dispatch, permission="review:view", route_class="review",
-                            limit=20, burst=40)
+                            limit=config.RATE_LIMIT_LIMIT, burst=config.RATE_LIMIT_BURST)

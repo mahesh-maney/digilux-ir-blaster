@@ -224,7 +224,8 @@ def _fail(event, rid, identity, route_class, exc: errors.AppError, started):
         metrics.emit("ValidationFailed", 1, Route=route_class)
 
     applog.warn("request rejected", request_id=rid, route=route_class,
-                status=exc.status, app_code=exc.code)
+                status=exc.status, app_code=exc.code,
+                detail=exc.detail_message if exc.detail_message else None)
 
     envelope = response.error(exc.status, exc.code, exc.message, rid,
                               retryable=exc.retryable, details=exc.details)

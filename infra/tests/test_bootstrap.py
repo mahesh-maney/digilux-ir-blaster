@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(ROOT, "lambda"))
 os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_REGION="ap-south-1",
     AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
-    BUTTONS_TABLE="buttons", AUDIT_TABLE="audit", STAGING_TABLE="",
+    BUTTONS_TABLE="buttons", MANUFACTURERS_TABLE="ir-manufacturers", AUDIT_TABLE="audit", STAGING_TABLE="",
 )
 
 import boto3  # noqa: E402

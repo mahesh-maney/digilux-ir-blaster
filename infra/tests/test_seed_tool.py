@@ -50,7 +50,8 @@ with mock_aws():
     ddb = boto3.client("dynamodb")
     for name, keys in (("digilux-ir-codes", [("catalog_key", "HASH"), ("sk", "RANGE")]),
                        ("digilux-ir-conflicts", [("conflict_id", "HASH")]),
-                       ("digilux-ir-buttons", [("button_id", "HASH")])):
+                       ("digilux-ir-buttons", [("button_id", "HASH")]),
+                       ("digilux-ir-manufacturers", [("pk", "HASH"), ("sk", "RANGE")])):
         ddb.create_table(TableName=name,
                          KeySchema=[{"AttributeName": a, "KeyType": k} for a, k in keys],
                          AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}

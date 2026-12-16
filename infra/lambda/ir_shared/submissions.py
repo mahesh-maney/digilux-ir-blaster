@@ -553,6 +553,11 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
             raise
         return _explain_lost_race(sid, exc)
 
+    # The master write has committed. Give the manufacturer its stable id (the
+    # first sighting of a brand usually happens here); a registry failure must
+    # not fail the approval, the catalog read path heals it.
+    repository.note_manufacturer(item["manufacturer"])
+
     return {"master_action": action,
             "previous_master": master if action == "REPLACED" else None,
             "button_decision": decision, "submission": get(sid)}

@@ -14,7 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lambda"))
 os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
-    CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
+    CODES_TABLE="codes", BUTTONS_TABLE="buttons", MANUFACTURERS_TABLE="ir-manufacturers", CONFLICTS_TABLE="conflicts",
     SUBMISSIONS_TABLE="submissions",
     AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem", RATE_LIMIT_TABLE="rate",
     LOG_LEVEL="ERROR", PAGINATION_SECRET="pag",
@@ -93,6 +93,7 @@ with mock_aws():
     import ir_shared.button_dictionary as bdict
     import ir_shared.dictionary as dictionary
     import ir_shared.idempotency as idem
+    import ir_shared.errors as errors
     import ir_shared.pagination as pagination
     import ir_shared.ratelimit as rl
     import ir_shared.repository as repo
@@ -222,11 +223,35 @@ with mock_aws():
 
     # ══ response.py ═══════════════════════════════════════════════════════
     env = response.ok({"x": 1}, "C", "m", request_id="r")
-    check("ok envelope is success", json.loads(env["body"])["success"] is True)
-    err = response.error(400, "INVALID_REQUEST", "bad", "r", details={"f": "x"})
-    check("error envelope is failure",
-          json.loads(err["body"])["success"] is False)
-    check("retryable error carries the flag", "retryable" in err["body"])
+    env_body = json.loads(env["body"])
+    check("ok envelope is success", env_body["success"] is True)
+    check("ok envelope has no error or meta keys",
+          "error" not in env_body and "meta" not in env_body, env_body)
+    err = response.error(400, "INVALID_REQUEST", "bad", "r",
+                         retryable=True, details={"f": "x"})
+    err_body = json.loads(err["body"])
+    check("error envelope is failure", err_body["success"] is False)
+    check("error details and retryable are top level",
+          err_body["details"] == {"f": "x"} and err_body["retryable"] is True, err_body)
+    check("error message comes from the code mapping",
+          err_body["code"] == errors.ERRORS["INVALID_REQUEST"].wire_code
+          and err_body["message"] == errors.ERRORS["INVALID_REQUEST"].message, err_body)
+    app_err = errors.AppError("INVALID_REQUEST", "internal context")
+    check("a custom AppError message never reaches the wire message",
+          app_err.message == errors.ERRORS["INVALID_REQUEST"].message
+          and app_err.detail_message == "internal context")
+    check("every error code has a standard message",
+          all(spec.message.strip() for spec in errors.ERRORS.values()))
+    wire_codes = [spec.wire_code for spec in errors.ERRORS.values()]
+    check("every error has a DGIR### wire code",
+          all(c.startswith("DGIR") and len(c) == 7 and c[4:].isdigit()
+              for c in wire_codes), wire_codes)
+    check("wire codes are unique", len(wire_codes) == len(set(wire_codes)), wire_codes)
+    check("the wire code is the mapping's DGIR code",
+          err_body["code"] == "DGIR001")
+    lean = json.loads(response.error(400, "INVALID_REQUEST", "bad", "r")["body"])
+    check("an error without details stays lean",
+          "details" not in lean and "retryable" not in lean, lean)
     check("malformed JSON body raises",
           code_of(lambda: response.body({"body": "{nope"})) == "INVALID_REQUEST")
     check("non-object body raises",
@@ -290,7 +315,26 @@ with mock_aws():
                                 query={"manufacturer": "Sony"}), None)
     check("models without device_type is 400", r["statusCode"] == 400)
     r = catalog_h.handler(event(resource="/api/v1/ir/device-types", query={}), None)
-    check("device-types without manufacturer is 400", r["statusCode"] == 400)
+    body = json.loads(r["body"])
+    check("device-types without manufacturer lists the whole vocabulary",
+          r["statusCode"] == 200
+          and body["data"]["device_types"] == sorted(
+              ("TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA"))
+          and body["data"]["next_token"] is None, body)
+    r = catalog_h.handler(event(resource="/api/v1/ir/device-types",
+                                query={"limit": "4"}), None)
+    body = json.loads(r["body"])
+    first, token = body["data"]["device_types"], body["data"]["next_token"]
+    check("device-types without manufacturer pages with limit",
+          r["statusCode"] == 200
+          and first == ["AC", "AUDIO", "FAN", "MEDIA"] and token, body)
+    r = catalog_h.handler(event(resource="/api/v1/ir/device-types",
+                                query={"limit": "4", "next_token": token}), None)
+    body = json.loads(r["body"])
+    check("device-types follows its next_token",
+          r["statusCode"] == 200
+          and body["data"]["device_types"] == ["PROJECTOR", "STB", "TV"]
+          and body["data"]["next_token"] is None, body)
     r = catalog_h.handler(event(resource="/api/v1/ir/buttons", query={}), None)
     check("buttons without device_type is 400", r["statusCode"] == 400)
     r = catalog_h.handler(event(resource="/api/v1/ir/manufacturers",

@@ -10,6 +10,12 @@
   "logRetentionDays": 30,
   "readRateLimit": 20,
   "readBurstLimit": 40,
+  "rateLimits": {
+    "catalog": {"limit": 20, "burst": 40},
+    "codes": {"limit": 20, "burst": 40},
+    "review": {"limit": 20, "burst": 40},
+    "learn": {"limit": 10, "burst": 20}
+  },
   "subscriptionsTable": "digilux_controller_subscriptions",
   "controllerThingTypes": [
     "digilux-network-controller",
@@ -68,8 +74,6 @@
   "rateLimitAggregate": 40,
   "rateLimitFailClosed": true,
   "rateLimitTtlSeconds": 3600,
-  "learnRateLimit": 10,
-  "learnBurstLimit": 20,
   "controllerRoleName": "digilux-ir-controller-role",
   "controllerRoleAlias": "digilux-ir-controller",
   "controllerCredentialSeconds": 3600,

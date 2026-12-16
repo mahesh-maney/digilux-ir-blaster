@@ -43,8 +43,8 @@ flowchart LR
 
 ## 3. Who can call what
 - **App user:** a Cognito **access token** from the existing pool (`ap-south-1_h1o8s7257`) carrying the platform scope `smarthome_server/read`. ID tokens are rejected (401). Read-only: the five GET routes.
-- **Reviewer:** the same access token with the `smarthome_server/write` scope, and a user in the existing Cognito group **`admin`** ("Application administrators"; the group name is `reviewerGroup` in `infra/config/<env>.json`). Only reviewers may list, approve or reject submissions. Anyone else gets **403 `REVIEWER_NOT_AUTHORIZED`**.
-- **Viewer:** the same access token, for a user whose Cognito `sub` is listed in `reviewViewers` in `infra/config/<env>.json`. Viewers may list and open submissions but not approve, reject or bulk-review (403 `REVIEWER_NOT_AUTHORIZED`). No Cognito group is involved; adding a viewer is a config change and a deploy.
+- **Reviewer:** the same access token with the `smarthome_server/write` scope, and a user in the existing Cognito group **`admin`** ("Application administrators"; the group name is `reviewerGroup` in `infra/config/<env>.json`). Only reviewers may list, approve or reject submissions. Anyone else gets **403 `DGIR102` (REVIEWER_NOT_AUTHORIZED)**.
+- **Viewer:** the same access token, for a user whose Cognito `sub` is listed in `reviewViewers` in `infra/config/<env>.json`. Viewers may list and open submissions but not approve, reject or bulk-review (403 `DGIR102`, REVIEWER_NOT_AUTHORIZED). No Cognito group is involved; adding a viewer is a config change and a deploy.
 - **Controller:** its IoT device certificate, the same one it uses for MQTT. No Cognito, no new secret.
   1. It calls the IoT credentials provider with mutual TLS, role alias `digilux-ir-controller`.
   2. It receives 1-hour AWS credentials for `digilux-ir-controller-role`. That role may call only learn and download.
@@ -96,6 +96,7 @@ flowchart LR
   - `~CATALOG~#<MANUFACTURER>` / `D#<DEVICE_TYPE>`
   - `~CATALOG~#<MANUFACTURER>#<DEVICE_TYPE>` / `M#<MODEL>`
   - `~CATALOG~#~TYPE~#<DEVICE_TYPE>` / `M#<MANUFACTURER>` (manufacturers by device type)
+- **Manufacturer ids** (`digilux-ir-manufacturers`): PK `~REGISTRY~`, SK `M#<MANUFACTURER>` holds a stable numeric `manufacturer_id`; SK `~NEXT-ID~` is the allocation counter. Ids are allocated when a code is approved (or seeded) and healed on read; `GET /manufacturers` returns `{name, id}` objects. The canonical name stays the key segment in the codes table — no stored code depends on the registry.
 - **Submission item** (`digilux-ir-submissions`, PK `submission_id`): the code and its master-table key, `review_status`, `queued_at`, `submission_count`, `controller_count`, `controllers_sample`, first and last controller, and after review `reviewed_by`, `reviewed_at`, `review_note`, `master_action`. Index `status-index` (`review_status`, `queued_at`) lists a status oldest first.
 - No scans. Every read is a Query or GetItem; lists page with an HMAC-signed `next_token`.
 
@@ -109,7 +110,7 @@ flowchart LR
 - **Approve** (reviewer): marks the row APPROVED and writes the master in one transaction.
   - No master yet → the code is inserted and the model appears in the catalog.
   - Same code already the master → nothing changes but the approval details.
-  - **A different master exists** → refused with **409 `MASTER_CODE_EXISTS`**, showing both codes. The reviewer either rejects the submission or approves again with `"replace_master": true`. The replaced code is kept in the audit table and on its own (now SUPERSEDED) submission row.
+  - **A different master exists** → refused with **409 `DGIR204` (MASTER_CODE_EXISTS)**, showing both codes. The reviewer either rejects the submission or approves again with `"replace_master": true`. The replaced code is kept in the audit table and on its own (now SUPERSEDED) submission row.
 - **Reject** (reviewer, reason required): marks the row REJECTED. The master is untouched.
 - **Learning the same code again:**
   - PENDING or APPROVED → only the count and last controller change.
@@ -155,13 +156,13 @@ flowchart LR
 ## 8. API
 - **Base URL:** `https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev/api/v1/ir`
 - **Every response** uses one envelope:
-  `{"success":true,"code":"…","message":"…","data":{…},"error":null,"meta":{"request_id":"…","timestamp":"…","api_version":"1.0"}}`
-- **Errors** set `"success":false`, `"data":null` and `"error":{"error_code","message","retryable","details"}`.
+  `{"success":true,"code":"…","message":"…","data":{…}}`
+- **Errors** set `"success":false` and `"data":null`. `"code"` is a structured error code — `DG` (company) + `IR` (module) + class digit + sequence, e.g. `DGIR204` — and `"message"` is the standard message for that code. One mapping, `ERRORS` in `infra/lambda/ir_shared/errors.py` (symbolic name → DGIR code, message, HTTP status, retryability, Retry-After), is the only source. Classes: `0xx` input, `1xx` identity, `2xx` state/conflict, `4xx` throttling, `5xx` server. `"details"` is present when the error has any. There is no `error` or `meta` object; the request id is in the `X-Request-Id` header.
 
 | Method | Route | Caller | Input |
 |---|---|---|---|
 | GET | `/manufacturers` | app | optional `device_type`, `limit`, `next_token` |
-| GET | `/device-types` | app | `manufacturer` |
+| GET | `/device-types` | app | `manufacturer` (optional; omitted returns every supported type, paginated with `limit`/`next_token`) |
 | GET | `/models` | app | `manufacturer`, `device_type` |
 | GET | `/buttons` | app | `device_type` |
 | GET | `/codes` | app | `manufacturer`, `device_type`, `model_number`, optional `button_id` |
@@ -202,25 +203,25 @@ flowchart LR
 - **Approve** `POST /submissions/{id}/approve` `{"note":"checked on the TV"}` → 200 `IR_SUBMISSION_APPROVED`, `data.master_action` = `INSERTED`, `ALREADY_MASTER` or `REPLACED`.
 - **Approve over a different master** without `replace_master` → 409:
   ```json
-  {"success":false,"code":"MASTER_CODE_EXISTS",
-   "error":{"error_code":"MASTER_CODE_EXISTS","details":{"submission_id":"9c1f0e6a…",
+  {"success":false,"code":"DGIR204","message":"…","data":null,
+   "details":{"submission_id":"9c1f0e6a…",
             "submitted_code":{…},"master_code":{…},"master_approved_by":"…","master_approved_at":"…",
-            "hint":"Approve again with replace_master=true to replace it, or reject this submission"}}}
+            "hint":"Approve again with replace_master=true to replace it, or reject this submission"}}
   ```
 - **Reject** `POST /submissions/{id}/reject` `{"reason":"wrong button captured"}` → 200 `IR_SUBMISSION_REJECTED`.
 - **Bulk** `POST /submissions/bulk` `{"action":"reject","submission_ids":["9c1f…","4ab2…"],"reason":"Wrong button"}` → 200 `IR_SUBMISSIONS_BULK_REVIEWED`. Each submission is reviewed on its own (no all-or-nothing) and gets its own audit row:
   ```json
   {"action":"approve","requested":3,"succeeded":1,"failed":2,
    "results":[{"submission_id":"9c1f…","ok":true,"code":"IR_SUBMISSION_APPROVED","review_status":"APPROVED","master_action":"INSERTED"},
-              {"submission_id":"4ab2…","ok":false,"code":"MASTER_CODE_EXISTS","message":"…","details":{…}},
+              {"submission_id":"4ab2…","ok":false,"code":"DGIR204","message":"…","details":{…}},
               {"submission_id":"77e0…","ok":false,"code":"SUBMISSION_ALREADY_REVIEWED","message":"…","details":{…}}]}
   ```
-  Bulk approve **never replaces a master**: a code that differs from its master comes back as `MASTER_CODE_EXISTS` and is approved on its own with `replace_master`. `replace_master` in a bulk body is a 400.
+  Bulk approve **never replaces a master**: a code that differs from its master comes back as `DGIR204` (MASTER_CODE_EXISTS) and is approved on its own with `replace_master`. `replace_master` in a bulk body is a 400.
 - **Not a reviewer** → 403:
   ```json
-  {"success":false,"code":"REVIEWER_NOT_AUTHORIZED",
-   "error":{"error_code":"REVIEWER_NOT_AUTHORIZED","message":"Your account is not permitted to review IR codes",
-            "details":{"required":"review","identity":"user","required_group":"admin"}}}
+  {"success":false,"code":"DGIR102",
+   "message":"Your account is not permitted to review IR codes","data":null,
+   "details":{"required":"review","identity":"user","required_group":"admin"}}
   ```
 
 ### Download — `POST /codes/download` (same response as `GET /codes`)
@@ -239,7 +240,7 @@ flowchart LR
 - Only approved codes are returned. No approved codes for the model → 404 `IR_RESOURCE_NOT_FOUND`; the controller can then start learning.
 
 ### Catalog — GET routes (`data` shown)
-- `/manufacturers?device_type=TV` → `{"manufacturers":["SAMSUNG"],"device_type":"TV","next_token":null}`
+- `/manufacturers?device_type=TV` → `{"manufacturers":[{"name":"SAMSUNG","id":1}],"device_type":"TV","next_token":null}`
 - `/device-types?manufacturer=Samsung` → `{"manufacturer":"Samsung","device_types":["TV"],"next_token":null}`
 - `/models?manufacturer=Samsung&device_type=TV` → `{"manufacturer":"Samsung","device_type":"TV","models":["UA43AU7700"],"next_token":null}`
 - `/buttons?device_type=TV&limit=2` → `{"dictionary_version":1,"device_type":"TV","buttons":[{"button_name":"POWER_ON","operation_id":1,"display_name":"Power On"},{"button_name":"POWER_OFF","operation_id":2,"display_name":"Power Off"}],"next_token":"v1.k1.…"}`
@@ -247,22 +248,24 @@ flowchart LR
 
 ### Status codes
 - **200 / 202:** success. 202 = learn accepted and waiting for review.
-- **400 `INVALID_REQUEST`:** a bad or missing field, an unsupported `device_type`, or a bad `next_token`.
-- **401 `AUTHENTICATION_FAILED`:** the signature isn't from a registered controller certificate.
-- **403 `CONTROLLER_NOT_AUTHORIZED`:**
+- **400 `DGIR001` (INVALID_REQUEST):** a bad or missing field, an unsupported `device_type`, or a bad `next_token`.
+- **401 `DGIR101` (AUTHENTICATION_FAILED):** the signature isn't from a registered controller certificate.
+- **403 `DGIR103` (CONTROLLER_NOT_AUTHORIZED):**
   - The device is unregistered, its certificate is inactive, or its subscription has lapsed.
   - Also returned when an app user calls learn.
-- **403 `REVIEWER_NOT_AUTHORIZED`:** a signed-in user outside the reviewer group called a `/submissions` route.
-- **404 `IR_RESOURCE_NOT_FOUND`:** no approved codes for the model.
-- **404 `SUBMISSION_NOT_FOUND`:** no submission with that id.
+- **403 `DGIR102` (REVIEWER_NOT_AUTHORIZED):** a signed-in user outside the reviewer group called a `/submissions` route.
+- **404 `DGIR201` (IR_RESOURCE_NOT_FOUND):** no approved codes for the model.
+- **404 `DGIR202` (SUBMISSION_NOT_FOUND):** no submission with that id.
 - **409:**
-  - `IDEMPOTENCY_KEY_CONFLICT`: send a new key.
-  - `SUBMISSION_ALREADY_REVIEWED`: another reviewer decided first; the details say how.
-  - `MASTER_CODE_EXISTS`: a different master code exists; reject, or approve with `replace_master`.
+  - `DGIR208` `IDEMPOTENCY_KEY_CONFLICT`: send a new key.
+  - `DGIR203` `SUBMISSION_ALREADY_REVIEWED`: another reviewer decided first; the details say how.
+  - `DGIR204` `MASTER_CODE_EXISTS`: a different master code exists; reject, or approve with `replace_master`.
+  - `DGIR205` `BUTTON_DECISION_REQUIRED`: approve with `button_id` or `new_button`.
+  - `DGIR206` `BUTTON_ALREADY_EXISTS`: choose the existing button.
 - **422:**
-  - `INVALID_BUTTON_ID`: unknown, or not valid for the device type.
-  - `INVALID_BUTTON_CODE`: a malformed code.
-- **429 `RATE_LIMITED`:** wait for `Retry-After`.
+  - `DGIR003` `INVALID_BUTTON_ID`: unknown, or not valid for the device type.
+  - `DGIR002` `INVALID_BUTTON_CODE`: a malformed code.
+- **429 `DGIR401` (RATE_LIMIT_EXCEEDED):** wait for `Retry-After`.
 - **5xx or timeout:** retry learn with the same `Idempotency-Key`.
 
 ## 9. Encryption

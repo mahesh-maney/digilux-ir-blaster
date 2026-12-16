@@ -1,19 +1,16 @@
 """Response envelope and request helpers shared by all IR handlers.
 
 Wire contract: plain JSON in the envelope, protected in transit by TLS.
+
+Every response carries exactly `success`, `code`, `message` and `data`.
+There is no `error` object and no `meta` object: the error code is the
+top-level `code`, error details are top-level `details` when present, and the
+request id travels in the `X-Request-Id` header.
 """
 import json
-import os
-import time
 from decimal import Decimal
 
 from . import errors
-
-API_VERSION = os.environ.get("API_VERSION", "1.0")
-
-
-def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 class _JsonEncoder(json.JSONEncoder):
@@ -49,12 +46,6 @@ def ok(data: dict, code: str, message: str, status: int = 200,
                 "code": code,
                 "message": message,
                 "data": data,
-                "error": None,
-                "meta": {
-                    "request_id": request_id,
-                    "timestamp": _now(),
-                    "api_version": API_VERSION,
-                },
             },
             cls=_JsonEncoder,
         ),
@@ -63,6 +54,22 @@ def ok(data: dict, code: str, message: str, status: int = 200,
 
 def error(status: int, code: str, message: str, request_id: str = "unknown",
           retryable: bool = False, details=None) -> dict:
+    # The wire code and message are the standard ones for the code
+    # (errors.ERRORS, e.g. DGIR204); caller-supplied text is internal only.
+    wire_code = code
+    if code in errors.ERRORS:
+        message = errors.message_for(code)
+        wire_code = errors.wire_code_for(code)
+    payload = {
+        "success": False,
+        "code": wire_code,
+        "message": message,
+        "data": None,
+    }
+    if details is not None:
+        payload["details"] = details
+    if retryable:
+        payload["retryable"] = True
     return {
         "statusCode": status,
         "headers": {
@@ -70,26 +77,7 @@ def error(status: int, code: str, message: str, request_id: str = "unknown",
             "Cache-Control": "no-store",
             "X-Request-Id": request_id,
         },
-        "body": json.dumps(
-            {
-                "success": False,
-                "code": code,
-                "message": message,
-                "data": None,
-                "error": {
-                    "error_code": code,
-                    "message": message,
-                    "retryable": retryable,
-                    "details": details,
-                },
-                "meta": {
-                    "request_id": request_id,
-                    "timestamp": _now(),
-                    "api_version": API_VERSION,
-                },
-            },
-            cls=_JsonEncoder,
-        ),
+        "body": json.dumps(payload, cls=_JsonEncoder),
     }
 
 

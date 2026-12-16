@@ -45,6 +45,7 @@ env = cdk.Environment(account=config["account"], region=config["region"])
 kw = dict(config=config, env=env)
 storage = StorageStack(app, "s", **kw)
 lambdas = LambdaStack(app, "l", codes_table=storage.codes, buttons_table=storage.buttons,
+                      manufacturers_table=storage.manufacturers,
                       conflicts_table=storage.conflicts,
                       submissions_table=storage.submissions, audit_table=storage.audit,
                       rate_limit_table=storage.rate_limit,
@@ -93,6 +94,14 @@ check("submissions is retained on stack delete",
       tables["digilux-ir-submissions"].get("DeletionPolicy") == "Retain")
 check("master table has no GSI (unchanged design)",
       "GlobalSecondaryIndexes" not in tables["digilux-ir-codes"]["Properties"])
+man = tables.get("digilux-ir-manufacturers", {}).get("Properties", {})
+check("manufacturer registry table exists", man, sorted(tables))
+check("manufacturer registry keys are pk/sk",
+      man.get("KeySchema") == [{"AttributeName": "pk", "KeyType": "HASH"},
+                               {"AttributeName": "sk", "KeyType": "RANGE"}], man)
+check("manufacturer registry is encrypted and retained",
+      man.get("SSESpecification", {}).get("SSEType") == "KMS"
+      and tables["digilux-ir-manufacturers"].get("DeletionPolicy") == "Retain", man)
 
 
 # ── IAM: who can reach which table ────────────────────────────────────────────
@@ -104,6 +113,7 @@ def table_logical(name):
 CODES = table_logical("digilux-ir-codes")
 SUBS = table_logical("digilux-ir-submissions")
 BUTTONS = table_logical("digilux-ir-buttons")
+MANUFACTURERS = table_logical("digilux-ir-manufacturers")
 WRITE = {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem",
          "dynamodb:BatchWriteItem"}
 
@@ -118,7 +128,7 @@ def role_access(role_prefix):
         for stmt in policy["Properties"]["PolicyDocument"]["Statement"]:
             actions = stmt["Action"] if isinstance(stmt["Action"], list) else [stmt["Action"]]
             resource = json.dumps(stmt.get("Resource"))
-            for table in (CODES, SUBS, BUTTONS):
+            for table in (CODES, SUBS, BUTTONS, MANUFACTURERS):
                 if table in resource:
                     access.setdefault(table, set()).update(actions)
     return access
@@ -138,6 +148,16 @@ check("catalog role cannot write the master",
 check("codes role cannot write the master", not (WRITE & codes.get(CODES, set())), codes)
 check("review role can write the master", WRITE & review.get(CODES, set()), review)
 check("review role can write submissions", WRITE & review.get(SUBS, set()), review)
+check("catalog role can allocate a manufacturer id",
+      {"dynamodb:PutItem", "dynamodb:UpdateItem"} <= catalog.get(MANUFACTURERS, set()),
+      catalog)
+check("codes role cannot touch the manufacturer registry",
+      MANUFACTURERS not in codes, codes)
+check("learn role cannot touch the manufacturer registry",
+      MANUFACTURERS not in learn, learn)
+check("review role can write the manufacturer registry",
+      {"dynamodb:PutItem", "dynamodb:UpdateItem"} <= review.get(MANUFACTURERS, set()),
+      review)
 
 check("review role can add to the button dictionary (put, update)",
       {"dynamodb:PutItem", "dynamodb:UpdateItem"} <= review.get(BUTTONS, set()), review)
@@ -158,6 +178,10 @@ check("review is the only API Lambda that writes the master", writers == {"revie
 fns = {v["Properties"]["FunctionName"]: v["Properties"]
        for v in of_type(lt, "AWS::Lambda::Function").values()
        if "FunctionName" in v["Properties"]}
+check("catalog and review Lambdas know the manufacturer registry",
+      all("MANUFACTURERS_TABLE" in fns[n]["Environment"]["Variables"]
+          for n in ("digilux-ir-catalog", "digilux-ir-review")),
+      {n: fns[n]["Environment"]["Variables"].get("MANUFACTURERS_TABLE") for n in fns})
 rv = fns.get("digilux-ir-review", {})
 check("review Lambda exists with the review handler",
       rv.get("Handler") == "review.handler.handler", sorted(fns))
@@ -168,6 +192,27 @@ check("review Lambda gets the retention config",
       json.loads(env_vars.get("SUBMISSION_RETENTION_DAYS", "{}"))
       == config["submissionRetentionDays"], env_vars.get("SUBMISSION_RETENTION_DAYS"))
 check("review Lambda is rate limited", env_vars.get("RATE_LIMIT_ENABLED") == "true")
+
+# Rate limiting is per Lambda, so a new API function that forgets the flag
+# would silently go unlimited. Pin the contract for every API route.
+api_functions = ["digilux-ir-learn", "digilux-ir-catalog",
+                 "digilux-ir-codes", "digilux-ir-review"]
+api_rate = {n: fns.get(n, {}).get("Environment", {}).get("Variables", {}).get("RATE_LIMIT_ENABLED")
+            for n in api_functions}
+check("every API Lambda has rate limiting on", all(v == "true" for v in api_rate.values()), api_rate)
+expected_limits = {f"digilux-ir-{name}": (str(v.get("limit")), str(v.get("burst")))
+                   for name, v in config.get("rateLimits", {}).items()}
+actual_limits = {n: (fns[n]["Environment"]["Variables"].get("RATE_LIMIT_LIMIT"),
+                     fns[n]["Environment"]["Variables"].get("RATE_LIMIT_BURST"))
+                 for n in api_functions}
+check("Lambda bucket numbers come from config.rateLimits",
+      all(actual_limits.get(n) == e for n, e in expected_limits.items()), actual_limits)
+event_functions = [n for n in fns if n not in api_functions]
+check("event-driven Lambdas do not spend limiter writes",
+      all(fns[n].get("Environment", {}).get("Variables", {}).get("RATE_LIMIT_ENABLED") == "false"
+          for n in event_functions),
+      {n: fns[n].get("Environment", {}).get("Variables", {}).get("RATE_LIMIT_ENABLED")
+       for n in event_functions})
 check("review Lambda gets the read-only viewers' Cognito subs from config",
       env_vars.get("REVIEW_VIEWERS") == ",".join(v["sub"] for v in config.get("reviewViewers", []))
       and "@" not in env_vars.get("REVIEW_VIEWERS", ""), env_vars.get("REVIEW_VIEWERS"))

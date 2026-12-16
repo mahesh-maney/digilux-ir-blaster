@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(ROOT, "lambda"))
 os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_REGION="ap-south-1",
     AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
-    CODES_TABLE="codes", BUTTONS_TABLE="buttons", CONFLICTS_TABLE="conflicts",
+    CODES_TABLE="codes", BUTTONS_TABLE="buttons", MANUFACTURERS_TABLE="manufacturers", CONFLICTS_TABLE="conflicts",
     SUBMISSIONS_TABLE="submissions", AUDIT_TABLE="audit", IDEMPOTENCY_TABLE="idem",
     RATE_LIMIT_TABLE="rate", LOG_LEVEL="ERROR",
     RATE_LIMIT_ENABLED="false", AUDIT_ENABLED="true", VERIFY_CONTROLLER="false",
@@ -70,6 +70,7 @@ with mock_aws():
         ("audit", [("record_type", "HASH"), ("sk", "RANGE")]),
         ("idem", [("pk", "HASH"), ("sk", "RANGE")]),
         ("rate", [("pk", "HASH"), ("sk", "RANGE")]),
+        ("manufacturers", [("pk", "HASH"), ("sk", "RANGE")]),
         ("buttons", [("button_id", "HASH")]),
     ):
         client.create_table(
@@ -98,6 +99,7 @@ with mock_aws():
                           "is_active": True})
 
     import ir_shared.audit as audit
+    import ir_shared.errors as errors
     import ir_shared.pagination as pagination
     import ir_shared.repository as repo
     import ir_shared.submissions as subs
@@ -181,9 +183,9 @@ with mock_aws():
         status, body = call("GET", "/api/v1/ir/submissions", groups=groups, sub="u-1")
         check(f"{label}: list -> 403", status == 403, (status, body))
         check(f"{label}: REVIEWER_NOT_AUTHORIZED with a message",
-              body["error"]["error_code"] == "REVIEWER_NOT_AUTHORIZED"
-              and body["error"]["message"] == "Your account is not permitted to review IR codes"
-              and body["error"]["details"]["required_group"] == "admin", body)
+              body["code"] == errors.ERRORS["REVIEWER_NOT_AUTHORIZED"].wire_code
+              and body["message"] == "Your account is not permitted to review IR codes"
+              and body["details"]["required_group"] == "admin", body)
     denials = [a for a in res.Table("audit").scan()["Items"]
                if a["record_type"] == "SECURITY" and a["outcome"] == "REVIEWER_NOT_AUTHORIZED"]
     check("denied review attempts are audited as SECURITY", len(denials) == 3, len(denials))
@@ -286,7 +288,7 @@ with mock_aws():
           and body["data"]["master"] is None, body)
     status, body = call("GET", "/api/v1/ir/submissions/" + "0" * 32, sid="0" * 32)
     check("unknown submission -> 404 SUBMISSION_NOT_FOUND",
-          status == 404 and body["error"]["error_code"] == "SUBMISSION_NOT_FOUND", body)
+          status == 404 and body["code"] == errors.ERRORS["SUBMISSION_NOT_FOUND"].wire_code, body)
     status, _ = call("GET", "/api/v1/ir/submissions/not-an-id", sid="not-an-id")
     check("malformed submission id -> 400", status == 400, status)
 
@@ -313,6 +315,10 @@ with mock_aws():
           and row(sid_a)["reviewed_by_name"] == "reviewer@example.com"
           and row(sid_a)["review_note"] == "verified on the bench"
           and "expires_at" not in row(sid_a), row(sid_a))
+    manufacturers = app_get(catalog_h, "/api/v1/ir/manufacturers", {})[1]["data"]["manufacturers"]
+    check("the approved manufacturer is listed with its stable id",
+          len(manufacturers) == 1 and manufacturers[0]["name"] == "ACME"
+          and isinstance(manufacturers[0]["id"], int), manufacturers)
     check("after approval GET /codes serves exactly the approved code",
           served_codes() == (200, ["00ff00ff"]), served_codes())
     check("after approval the catalog lists the model", served_models() == ["RM-1"])
@@ -321,8 +327,8 @@ with mock_aws():
 
     status, body = approve(sid_a)
     check("approving twice -> 409 SUBMISSION_ALREADY_REVIEWED",
-          status == 409 and body["error"]["error_code"] == "SUBMISSION_ALREADY_REVIEWED"
-          and body["error"]["details"]["review_status"] == "APPROVED", body)
+          status == 409 and body["code"] == errors.ERRORS["SUBMISSION_ALREADY_REVIEWED"].wire_code
+          and body["details"]["review_status"] == "APPROVED", body)
     status, _ = reject(sid_a)
     check("rejecting an approved submission -> 409", status == 409, status)
 
@@ -333,9 +339,9 @@ with mock_aws():
 
     status, body = approve(sid_b)
     check("approving over a different master -> 409 MASTER_CODE_EXISTS",
-          status == 409 and body["error"]["error_code"] == "MASTER_CODE_EXISTS"
-          and body["error"]["details"]["master_code"]["data"] == "00ff00ff"
-          and body["error"]["details"]["submitted_code"]["data"] == "11ee11ee", body)
+          status == 409 and body["code"] == errors.ERRORS["MASTER_CODE_EXISTS"].wire_code
+          and body["details"]["master_code"]["data"] == "00ff00ff"
+          and body["details"]["submitted_code"]["data"] == "11ee11ee", body)
     check("the refused approval left both rows as they were",
           row(sid_b)["review_status"] == "PENDING"
           and master()["button_code"]["data"] == "00ff00ff")
@@ -392,7 +398,7 @@ with mock_aws():
           master()["button_code"]["data"] == "11ee11ee")
     status, body = reject(sid_c)
     check("rejecting twice -> 409", status == 409
-          and body["error"]["details"]["review_status"] == "REJECTED", body)
+          and body["details"]["review_status"] == "REJECTED", body)
     status, _ = approve(sid_c)
     check("approving a rejected submission -> 409", status == 409, status)
     status, _ = reject("f" * 32)
@@ -582,7 +588,7 @@ with mock_aws():
     status, body = call("GET", "/api/v1/ir/submissions")
     os.environ["SUBMISSIONS_TABLE"] = "submissions"
     check("missing SUBMISSIONS_TABLE -> 500 CONFIGURATION_ERROR",
-          status == 500 and body["error"]["error_code"] == "CONFIGURATION_ERROR", body)
+          status == 500 and body["code"] == errors.ERRORS["CONFIGURATION_ERROR"].wire_code, body)
     broken = learn("ctrl-a", "15151515", model="RM-8")
     approvals_before = len(audits("APPROVED"))
 
@@ -653,14 +659,14 @@ with mock_aws():
           and results[new_a]["master_action"] == "INSERTED"
           and master(button="TV_SOURCE", model="BULK-1") is not None, results)
     check("bulk approve never replaces a master: differing code refused",
-          results[differs]["ok"] is False and results[differs]["code"] == "MASTER_CODE_EXISTS"
+          results[differs]["ok"] is False and results[differs]["code"] == errors.ERRORS["MASTER_CODE_EXISTS"].wire_code
           and row(differs)["review_status"] == "PENDING"
           and master(button="MUTE", model="BULK-1")["code_hash"] == row(base)["code_hash"],
           results[differs])
     check("bulk approve reports an already-reviewed submission",
-          results[done_already]["code"] == "SUBMISSION_ALREADY_REVIEWED", results[done_already])
+          results[done_already]["code"] == errors.ERRORS["SUBMISSION_ALREADY_REVIEWED"].wire_code, results[done_already])
     check("bulk approve reports an unknown submission",
-          results[unknown]["code"] == "SUBMISSION_NOT_FOUND", results[unknown])
+          results[unknown]["code"] == errors.ERRORS["SUBMISSION_NOT_FOUND"].wire_code, results[unknown])
     check("bulk counts succeeded and failed",
           data.get("succeeded") == 2 and data.get("failed") == 3, data)
     check("each bulk approval is audited like a single one",
@@ -669,13 +675,13 @@ with mock_aws():
 
     status, body = bulk({"action": "approve", "submission_ids": [differs], "replace_master": True})
     check("bulk refuses replace_master",
-          status == 400 and body["error"]["details"]["field"] == "replace_master", (status, body))
+          status == 400 and body["details"]["field"] == "replace_master", (status, body))
 
     rej_a = learn("ctrl-a", "B0000006", button="HOME", model="BULK-2")["submission_id"]
     rej_b = learn("ctrl-b", "B0000007", button="MENU", model="BULK-2")["submission_id"]
     status, body = bulk({"action": "reject", "submission_ids": [rej_a, rej_b]})
     check("bulk reject without a reason -> 400",
-          status == 400 and body["error"]["details"]["field"] == "reason", (status, body))
+          status == 400 and body["details"]["field"] == "reason", (status, body))
     check("nothing rejected when the reason is missing",
           row(rej_a)["review_status"] == "PENDING")
     status, body = bulk({"action": "reject", "submission_ids": [rej_a, rej_b],
@@ -697,7 +703,7 @@ with mock_aws():
         check(f"bulk {label} -> 400", status == 400, (status, body))
     status, body = bulk({"action": "approve", "submission_ids": [differs]}, groups="sub-user")
     check("bulk by a non-reviewer -> 403",
-          status == 403 and body["error"]["error_code"] == "REVIEWER_NOT_AUTHORIZED", (status, body))
+          status == 403 and body["code"] == errors.ERRORS["REVIEWER_NOT_AUTHORIZED"].wire_code, (status, body))
     status, body = call("GET", "/api/v1/ir/submissions/bulk")
     check("GET on the bulk route is refused", status == 400, (status, body))
 
@@ -706,7 +712,7 @@ with mock_aws():
     status, body = bulk({"action": "approve", "submission_ids": [differs, new_a]})
     subs.approve = real_approve
     check("an unexpected error on one item does not sink the batch",
-          status == 200 and all(r["code"] == "SERVICE_UNAVAILABLE" for r in body["data"]["results"])
+          status == 200 and all(r["code"] == errors.ERRORS["SERVICE_UNAVAILABLE"].wire_code for r in body["data"]["results"])
           and body["data"]["failed"] == 2, (status, body))
 
     # ══ read-only viewers (REVIEW_VIEWERS) ═════════════════════════════════
@@ -726,8 +732,8 @@ with mock_aws():
         status, body = call(method, path, groups="sub-user", sub="viewer-1", body=payload,
                             sid=sid_v if "{" not in path and sid_v in path else None)
         check(f"viewer: {label} -> 403 REVIEWER_NOT_AUTHORIZED",
-              status == 403 and body["error"]["error_code"] == "REVIEWER_NOT_AUTHORIZED"
-              and body["error"]["details"]["required"] == "review", (status, body))
+              status == 403 and body["code"] == errors.ERRORS["REVIEWER_NOT_AUTHORIZED"].wire_code
+              and body["details"]["required"] == "review", (status, body))
     check("viewer: nothing was reviewed", row(sid_v)["review_status"] == "PENDING", row(sid_v))
     status, _ = call("GET", "/api/v1/ir/submissions", groups=None, sub="viewer-3")
     check("a user not in the viewer list is still refused", status == 403, status)
@@ -758,7 +764,7 @@ with mock_aws():
     subs.get = _get_then_truth
     status, body = approve(d["submission_id"])
     check("losing the race to another reviewer -> 409",
-          status == 409 and body["error"]["error_code"] == "SUBMISSION_ALREADY_REVIEWED", body)
+          status == 409 and body["code"] == errors.ERRORS["SUBMISSION_ALREADY_REVIEWED"].wire_code, body)
     subs.get = real_get
 
     e = learn("ctrl-a", "55aa55aa", button="MUTE", model="RM-3")
@@ -848,7 +854,7 @@ with mock_aws():
     for bad in ("has space", "a#b", "x" * 65, 7, "ä"):
         status, body = approve(sid, namespace=bad)
         check(f"namespace: approve refuses {bad!r}", status == 400
-              and body["error"]["details"].get("field") == "namespace", body)
+              and body["details"].get("field") == "namespace", body)
     check("namespace: refused approvals leave the row pending",
           row(sid)["review_status"] == "PENDING" and master(model="NS-5") is None)
 
@@ -962,8 +968,8 @@ with mock_aws():
 
     status, body = approve(sid)
     check("approve NEW_BUTTON without a decision -> 409 BUTTON_DECISION_REQUIRED",
-          status == 409 and body["code"] == "BUTTON_DECISION_REQUIRED"
-          and body["error"]["details"]["learned_button_name"] == "PWR"
+          status == 409 and body["code"] == errors.ERRORS["BUTTON_DECISION_REQUIRED"].wire_code
+          and body["details"]["learned_button_name"] == "PWR"
           and row(sid)["review_status"] == "PENDING" and served_buttons("BT-1") == 404, body)
     check("the refusal is audited",
           any(a["details"].get("submission_id") == sid
@@ -973,7 +979,7 @@ with mock_aws():
     for bad, why in (({"button_id": "NOT_A_BUTTON"}, "unknown button_id -> 422"),
                      ({"button_id": "TEMP_UP"}, "a button for another type -> 422")):
         status, body = approve(sid, **bad)
-        check(f"correct: {why}", status == 422 and body["code"] == "INVALID_BUTTON_ID"
+        check(f"correct: {why}", status == 422 and body["code"] == errors.ERRORS["INVALID_BUTTON_ID"].wire_code
               and row(sid)["review_status"] == "PENDING", body)
     for bad, field in (({"button_id": "TV_POWER", "new_button": {}}, "new_button"),
                        ({"add_device_type": True}, "add_device_type"),
@@ -989,7 +995,7 @@ with mock_aws():
                        ({"button_id": "a*b"}, "button_id")):
         status, body = approve(sid, **bad)
         check(f"approve refuses {bad} -> 400 on {field}",
-              status == 400 and body["error"]["details"].get("field") == field, body)
+              status == 400 and body["details"].get("field") == field, body)
 
     # Correct to an existing button: code goes in under it, alias remembered.
     status, body = approve(sid, button_id="tv_power")
@@ -1037,7 +1043,7 @@ with mock_aws():
     clash = btn_learn("bt0000ff", "BT-1", "POWER BUTTON")
     status, body = approve(clash, button_id="TV_POWER")
     check("correcting onto a button with a different master -> 409 MASTER_CODE_EXISTS",
-          status == 409 and body["code"] == "MASTER_CODE_EXISTS"
+          status == 409 and body["code"] == errors.ERRORS["MASTER_CODE_EXISTS"].wire_code
           and row(clash)["button_id"] == "POWER_BUTTON"
           and button_row(dictionary.ALIAS_PREFIX + "POWER_BUTTON") is None, body)
 
@@ -1080,11 +1086,11 @@ with mock_aws():
     sid5 = btn_learn("bt000005", "BT-5", "HOTSTAR", device_type="AC")
     status, body = approve(sid5, new_button={"display_name": "Hotstar", "device_types": ["AC"]})
     check("adding a name that already exists -> 409 BUTTON_ALREADY_EXISTS",
-          status == 409 and body["code"] == "BUTTON_ALREADY_EXISTS"
+          status == 409 and body["code"] == errors.ERRORS["BUTTON_ALREADY_EXISTS"].wire_code
           and row(sid5)["review_status"] == "PENDING", body)
     status, body = approve(sid5, button_id="HOTSTAR")
     check("correcting to a button not for this type, without add_device_type -> 422",
-          status == 422 and body["code"] == "INVALID_BUTTON_ID", body)
+          status == 422 and body["code"] == errors.ERRORS["INVALID_BUTTON_ID"].wire_code, body)
     status, body = approve(sid5, button_id="HOTSTAR", add_device_type=True)
     check("add_device_type extends HOTSTAR to AC and approves",
           status == 200 and body["data"]["button_decision"] == "DEVICE_TYPE_ADDED"
@@ -1098,7 +1104,7 @@ with mock_aws():
                         body={"action": "approve", "submission_ids": [pending_new, plain]})
     by_sid = {r["submission_id"]: r for r in body["data"]["results"]}
     check("bulk approve: NEW_BUTTON -> BUTTON_DECISION_REQUIRED, the known one approves",
-          status == 200 and by_sid[pending_new]["code"] == "BUTTON_DECISION_REQUIRED"
+          status == 200 and by_sid[pending_new]["code"] == errors.ERRORS["BUTTON_DECISION_REQUIRED"].wire_code
           and by_sid[plain]["ok"] and row(pending_new)["review_status"] == "PENDING", body)
     for field, value in (("button_id", "TV_POWER"), ("new_button", {"display_name": "x"}),
                          ("add_device_type", True)):
@@ -1106,7 +1112,7 @@ with mock_aws():
                             body={"action": "approve", "submission_ids": [pending_new],
                                   field: value})
         check(f"bulk refuses {field}", status == 400
-              and body["error"]["details"]["field"] == field, body)
+              and body["details"]["field"] == field, body)
 
     # Two reviewers adding buttons at once: the counter guards the id.
     a = btn_learn("bt000008", "BT-7", "RACE ONE")

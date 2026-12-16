@@ -8,7 +8,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lambda"))
-os.environ.update(BUTTONS_TABLE="t-btn", AUDIT_TABLE="", LOG_LEVEL="ERROR",
+os.environ.update(BUTTONS_TABLE="t-btn", MANUFACTURERS_TABLE="ir-manufacturers", AUDIT_TABLE="", LOG_LEVEL="ERROR",
                   CODES_TABLE="t-codes", CONFLICTS_TABLE="t-conf")
 
 from ir_shared import button_dictionary as bd, device_types as dt  # noqa: E402

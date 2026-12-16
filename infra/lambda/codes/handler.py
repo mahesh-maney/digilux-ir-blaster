@@ -10,7 +10,7 @@
 
 Both share one retrieval function and one 5 MB response cap.
 """
-from ir_shared import audit, errors, middleware, repository, response
+from ir_shared import audit, config, errors, middleware, repository, response
 from ir_shared.validators import validate_download
 
 # R3-21: a full model payload must fit an API Gateway response (10 MB max,
@@ -97,4 +97,4 @@ def _dispatch(request):
 
 
 handler = middleware.handle(_dispatch, permission="read", route_class="codes",
-                            limit=20, burst=40)
+                            limit=config.RATE_LIMIT_LIMIT, burst=config.RATE_LIMIT_BURST)

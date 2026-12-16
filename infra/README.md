@@ -85,7 +85,7 @@ run by `tests/test_stacks.py`.
 | Method | Path | Caller | Lambda |
 |---|---|---|---|
 | GET | `/api/v1/ir/manufacturers[?device_type=]` | app | catalog |
-| GET | `/api/v1/ir/device-types?manufacturer=` | app | catalog |
+| GET | `/api/v1/ir/device-types[?manufacturer=][&limit=&next_token=]` | app | catalog |
 | GET | `/api/v1/ir/models?manufacturer=&device_type=` | app | catalog |
 | GET | `/api/v1/ir/buttons?device_type=` | app | catalog |
 | GET | `/api/v1/ir/codes?manufacturer=&device_type=&model_number=[&button_id=]` | app | codes |
@@ -263,8 +263,9 @@ with the same `operation_id`.
 | `auditRetentionDays` | Days audit rows are kept (90) |
 | `verifyController`, `subscriptionsTable`, `controllerThingTypes` | Controller registration checks |
 | `lambdaSettings.<fn>` | `memory`, `timeout`, `reservedConcurrency`, `rateLimitEnabled` per Lambda |
-| `readRateLimit`, `readBurstLimit`, `learnRateLimit`, `learnBurstLimit` | API Gateway throttling |
-| `rateLimitAggregate`, `rateLimitFailClosed` | Per-identity limiter |
+| `readRateLimit`, `readBurstLimit` | API Gateway stage throttling |
+| `rateLimits.<fn>` | `limit`/`burst` for each API Lambda's token bucket (`learn` also sets the gateway method throttle) |
+| `rateLimitAggregate`, `rateLimitFailClosed`, `rateLimitTtlSeconds` | Per-identity limiter |
 | `alertEmails` | Alert recipients; synth fails if empty |
 | `dictionaryVersion` | Button dictionary version to apply |
 | `logRetentionDays`, `logLevel` | Lambda logs |

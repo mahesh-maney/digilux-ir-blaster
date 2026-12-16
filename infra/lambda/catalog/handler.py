@@ -9,7 +9,7 @@ invalid tokens and limits are rejected rather than ignored (CAT-04/05/10), the
 device-type vocabulary is canonical (CAT-06), and the button dictionary is read
 from its authoritative table with a real version (CAT-07/08/09).
 """
-from ir_shared import device_types, dictionary, errors, middleware, pagination, repository
+from ir_shared import config, device_types, dictionary, errors, middleware, pagination, repository
 from ir_shared.validators import validate_device_type, validate_query_int
 
 PAGE_DEFAULT = 50
@@ -43,7 +43,9 @@ def _manufacturers(request):
                 details={"device_type": request.query["device_type"],
                          "supported": device_types.supported()})
     names, key = repository.list_manufacturers(limit, last_key, device_type=device_type)
-    data = {"manufacturers": sorted(names),
+    names = sorted(names)
+    ids = repository.manufacturer_ids(names)
+    data = {"manufacturers": [{"name": n, "id": ids.get(n)} for n in names],
             "next_token": pagination.encode(route, request.query, key) if key else None}
     if device_type:
         data["device_type"] = device_type
@@ -52,9 +54,27 @@ def _manufacturers(request):
 
 
 def _device_types(request):
-    route, limit, last_key = _state(request, _limit(request))
-    manufacturer = validate_device_type(request.query.get("manufacturer"),
-                                        field="manufacturer")
+    route = _route(request)
+    limit = _limit(request)
+    manufacturer = (request.query.get("manufacturer") or "").strip()
+
+    # No manufacturer: the whole supported vocabulary, paged with the same
+    # signed offset cursor as /buttons. The list is small today but may grow,
+    # so callers get a stable contract now.
+    if not manufacturer:
+        all_types = device_types.supported()
+        state = pagination.decode(request.query.get("next_token"), route, request.query)
+        offset = int(state.get("offset", 0)) if state else 0
+        if offset < 0 or offset > len(all_types):
+            raise errors.AppError("INVALID_REQUEST", "next_token is malformed")
+        page = all_types[offset:offset + limit]
+        nxt = offset + limit
+        token = pagination.encode(route, request.query, {"offset": nxt}) if nxt < len(all_types) else None
+        return ({"device_types": page, "next_token": token},
+                "IR_DEVICE_TYPES_RETRIEVED", "Device types retrieved", 200)
+
+    route, limit, last_key = _state(request, limit)
+    manufacturer = validate_device_type(manufacturer, field="manufacturer")
     types, key = repository.list_device_types(manufacturer, limit, last_key)
     return ({"manufacturer": manufacturer, "device_types": sorted(types),
              "next_token": pagination.encode(route, request.query, key) if key else None},
@@ -116,4 +136,4 @@ def _dispatch(request):
 
 
 handler = middleware.handle(_dispatch, permission="read", route_class="catalog",
-                            limit=20, burst=40)
+                            limit=config.RATE_LIMIT_LIMIT, burst=config.RATE_LIMIT_BURST)

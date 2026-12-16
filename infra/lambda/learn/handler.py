@@ -159,4 +159,4 @@ def _dispatch(request):
 
 
 handler = middleware.handle(_dispatch, permission="learn", route_class=ROUTE,
-                            limit=10, burst=20)
+                            limit=config.RATE_LIMIT_LIMIT, burst=config.RATE_LIMIT_BURST)

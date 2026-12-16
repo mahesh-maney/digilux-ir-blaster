@@ -15,7 +15,7 @@ os.environ.update(
     AWS_DEFAULT_REGION="ap-south-1", AWS_ACCESS_KEY_ID="t", AWS_SECRET_ACCESS_KEY="t",
     LOG_LEVEL="ERROR", ALERTS_TOPIC_ARN="arn:aws:sns:x:1:t", AUDIT_TABLE="audit",
     RATE_LIMIT_TABLE="rate", ALERT_CAP_PER_MINUTE="10", ALERT_CLAIM_LEASE_SECONDS="60",
-    CODES_TABLE="a", CONFLICTS_TABLE="b", BUTTONS_TABLE="c",
+    CODES_TABLE="a", CONFLICTS_TABLE="b", BUTTONS_TABLE="c", MANUFACTURERS_TABLE="ir-manufacturers",
 )
 
 import boto3  # noqa: E402

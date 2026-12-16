@@ -42,11 +42,18 @@ REGION = os.environ.get("AWS_REGION", "ap-south-1")
 CODES_TABLE = os.environ["CODES_TABLE"]
 BUTTONS_TABLE = os.environ["BUTTONS_TABLE"]
 CONFLICTS_TABLE = os.environ["CONFLICTS_TABLE"]
+MANUFACTURERS_TABLE = os.environ.get("MANUFACTURERS_TABLE", "")
 
 _ddb = boto3.resource("dynamodb", region_name=REGION)
 
 CATALOG_ROOT = "~CATALOG~"
 BY_TYPE = "~TYPE~"
+
+# Manufacturer registry: one partition, one item per canonical name, plus the
+# allocation counter. Ids are stable; gaps are possible and never reused.
+REGISTRY_PK = "~REGISTRY~"
+REGISTRY_ITEM_PREFIX = "M#"
+REGISTRY_COUNTER_SK = "~NEXT-ID~"
 
 # UpdateExpression uses these aliases; kept here so tests can import them.
 _UPDATE_EXPR = (
@@ -72,6 +79,12 @@ def buttons_table():
 
 def conflicts_table():
     return _ddb.Table(CONFLICTS_TABLE)
+
+
+def manufacturers_table():
+    if not MANUFACTURERS_TABLE:
+        raise RuntimeError("MANUFACTURERS_TABLE is not configured")
+    return _ddb.Table(MANUFACTURERS_TABLE)
 
 
 # ── identifiers ───────────────────────────────────────────────────────────────
@@ -286,6 +299,7 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         idem=idem, base=values,
     )
     if written is not None:
+        note_manufacturer(manufacturer)
         return {"action": "INSERTED", "operation_id": operation_id,
                 "catalog_maintained": True, "completion_recorded": idem is not None}
 
@@ -337,6 +351,7 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         from . import metrics
         metrics.emit("CatalogMarkerFailure", 1, Route="learn")
 
+    note_manufacturer(manufacturer)
     return {"action": "UPDATED", "operation_id": operation_id,
             "catalog_maintained": True, "completion_recorded": idem is not None}
 
@@ -597,6 +612,87 @@ def list_manufacturers(limit: int = 50, start: dict = None, device_type: str | N
         pk = f"{CATALOG_ROOT}#MANUFACTURERS"
     items, next_key = _query_all(pk, "M#", limit, start)
     return [i["brand"] for i in items], next_key
+
+
+def _manufacturer_key(name: str) -> dict:
+    return {"pk": REGISTRY_PK, "sk": f"{REGISTRY_ITEM_PREFIX}{normalize(name)}"}
+
+
+def get_manufacturer(name: str) -> dict | None:
+    return manufacturers_table().get_item(
+        Key=_manufacturer_key(name), ConsistentRead=True).get("Item")
+
+
+def ensure_manufacturer(name: str) -> int:
+    """Return the stable id for `name`, allocating one on first sight.
+
+    The counter is incremented first, then the name row is written with a
+    condition. Two concurrent firsts can both increment; the loser reads the
+    winner's id, so an id may be skipped but is never reused.
+    """
+    table = manufacturers_table()
+    key = _manufacturer_key(name)
+    for _ in range(3):
+        existing = table.get_item(Key=key, ConsistentRead=True).get("Item")
+        if existing:
+            return int(existing["manufacturer_id"])
+        allocated = int(table.update_item(
+            Key={"pk": REGISTRY_PK, "sk": REGISTRY_COUNTER_SK},
+            UpdateExpression="ADD #v :one",
+            ExpressionAttributeNames={"#v": "value"},
+            ExpressionAttributeValues={":one": 1},
+            ReturnValues="UPDATED_NEW",
+        )["Attributes"]["value"])
+        try:
+            table.put_item(
+                Item={**key, "name": normalize(name),
+                      "manufacturer_id": allocated, "created_at": _now()},
+                ConditionExpression="attribute_not_exists(sk)")
+            return allocated
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            # Another writer allocated first; loop and read its id.
+    raise RuntimeError("manufacturer id allocation could not settle")
+
+
+def note_manufacturer(name: str) -> None:
+    """Allocate an id for a manufacturer a write just created.
+
+    The code write has already committed, so a registry failure must not turn
+    a successful approval into an error. The read path allocates a missing id
+    on first sight, so this self-heals.
+    """
+    try:
+        ensure_manufacturer(name)
+    except Exception as exc:  # noqa: BLE001 - never fail the business write
+        applog.warn("manufacturer id allocation failed",
+                    manufacturer=normalize(name), error=type(exc).__name__)
+
+
+def manufacturer_ids(names: list[str]) -> dict:
+    """Map names to ids, allocating any that are missing (self-heal)."""
+    if not names:
+        return {}
+    table = manufacturers_table()
+    keys = [{"pk": REGISTRY_PK,
+             "sk": f"{REGISTRY_ITEM_PREFIX}{normalize(n)}"} for n in names]
+    found: dict[str, int] = {}
+    pending = {MANUFACTURERS_TABLE: {"Keys": keys, "ConsistentRead": True}}
+    for _ in range(3):
+        if not pending:
+            break
+        resp = table.meta.client.batch_get_item(RequestItems=pending)
+        for item in resp.get("Responses", {}).get(MANUFACTURERS_TABLE, []):
+            found[item["sk"]] = int(item["manufacturer_id"])
+        pending = resp.get("UnprocessedKeys") or {}
+    ids = {}
+    for name in names:
+        pk_sk = f"{REGISTRY_ITEM_PREFIX}{normalize(name)}"
+        ids[name] = found.get(pk_sk)
+        if ids[name] is None:
+            ids[name] = ensure_manufacturer(name)
+    return ids
 
 
 def list_device_types(manufacturer: str, limit: int = 50, start: dict = None):
