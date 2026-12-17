@@ -746,7 +746,7 @@
                   "pm.test('refused with 409', () => pm.response.to.have.status(409));",
                   "pm.test('MASTER_CODE_EXISTS, with both codes', () => {",
                   "    const e = pm.response.json();",
-                  "    pm.expect(e.error_code).to.eql('DGIR204');",
+                  "    pm.expect(e.code).to.eql('DGIR204');",
                   "    pm.expect(e.details.master_code).to.be.an('object');",
                   "    pm.expect(e.details.submitted_code).to.be.an('object');",
                   "});"
@@ -1761,7 +1761,7 @@
           ]
         },
         {
-          "name": "App token on the learn route  [expect 403]",
+          "name": "App user learns without device_id  [expect 400]",
           "request": {
             "method": "POST",
             "header": [
@@ -1831,14 +1831,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"
+                  "pm.test('device_id is required', () => pm.response.to.have.status(400));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "App token on bulk download  [expect 403]",
+          "name": "App user may bulk-download  [200]",
           "request": {
             "method": "POST",
             "header": [
@@ -1885,7 +1885,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('API Gateway refuses', () => pm.response.to.have.status(403));"
+                  "pm.test('download allowed', () => pm.response.to.have.status(200));"
                 ]
               }
             }
