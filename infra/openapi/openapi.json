@@ -10,10 +10,20 @@
   "components": {
     "securitySchemes": {
       "cognito": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "JWT",
-        "description": "Cognito access token from the platform pool. ID tokens are rejected."
+        "type": "oauth2",
+        "description": "Cognito sign-in (authorization code + PKCE). Use Authorize; the access token is sent as Bearer.",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "https://auth.digilux.co.in/oauth2/authorize",
+            "tokenUrl": "https://auth.digilux.co.in/oauth2/token",
+            "scopes": {
+              "openid": "Sign-in",
+              "email": "Email label",
+              "smarthome_server/read": "Read the catalog and codes",
+              "smarthome_server/write": "Learn, download and review"
+            }
+          }
+        }
       }
     },
     "parameters": {
@@ -304,6 +314,14 @@
         "operationId": "apiDocs",
         "security": [],
         "responses": {"200": {"description": "Swagger UI page"}}
+      }
+    },
+    "/docs/oauth2-redirect.html": {
+      "get": {
+        "summary": "OAuth redirect helper for Swagger UI",
+        "operationId": "apiDocsOAuthRedirect",
+        "security": [],
+        "responses": {"200": {"description": "OAuth2 redirect page"}}
       }
     }
   }

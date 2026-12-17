@@ -95,13 +95,22 @@ DOCS_TEMPLATE = """<!doctype html>
   <div id="swagger-ui"></div>
   <script src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"></script>
   <script>
-    window.onload = () => SwaggerUIBundle({
-      spec: __SPEC__,
-      dom_id: "#swagger-ui",
-      deepLinking: true,
-      persistAuthorization: true,
-      defaultModelsExpandDepth: -1
-    });
+    window.onload = () => {
+      const ui = SwaggerUIBundle({
+        spec: __SPEC__,
+        dom_id: "#swagger-ui",
+        deepLinking: true,
+        persistAuthorization: true,
+        defaultModelsExpandDepth: -1,
+        oauth2RedirectUrl: location.origin
+          + location.pathname.replace(/\/docs\/?$/, "/docs/oauth2-redirect.html")
+      });
+      ui.initOAuth({
+        clientId: "__CLIENT__",
+        scopes: "openid email smarthome_server/read smarthome_server/write",
+        usePkceWithAuthorizationCodeGrant: true
+      });
+    };
   </script>
 </body>
 </html>
@@ -109,16 +118,44 @@ DOCS_TEMPLATE = """<!doctype html>
 
 DOCS_CSP = ("default-src 'none'; script-src https://unpkg.com 'unsafe-inline'; "
             "style-src https://unpkg.com 'unsafe-inline'; img-src data:; "
-            "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+            "connect-src 'self' https://auth.digilux.co.in; base-uri 'none'; "
+            "frame-ancestors 'none'")
+
+REDIRECT_HTML = """<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>OAuth redirect</title></head>
+<body>
+<script>
+  "use strict";
+  (function () {
+    const oauth2 = window.opener.swaggerUIRedirectOauth2;
+    const redirectUrl = oauth2.redirectUrl;
+    const raw = /code|token|error/.test(window.location.hash)
+      ? window.location.hash.substring(1) : location.search.substring(1);
+    const query = raw ? JSON.parse('{"' + raw.replace(/&/g, '","')
+      .replace(/=/g, '":"') + '"}', (key, value) =>
+        key === "" ? value : decodeURIComponent(value)) : {};
+    const isValid = query.state === oauth2.state;
+    window.opener.swaggerUIRedirectOauth2.callback({
+      auth: oauth2, token: query, isValid: isValid, redirectUrl: redirectUrl
+    });
+    if (!isValid) alert("Invalid OAuth state");
+    window.close();
+  })();
+</script>
+</body>
+</html>
+"""
 
 
-def render_docs(spec_path: str) -> tuple[str, str]:
-    """Return (html, content_security_policy) for the Swagger UI page.
+def render_docs(spec_path: str, client_id: str) -> tuple[str, str, str]:
+    """Return (html, content_security_policy, oauth_redirect_html).
 
-    The OpenAPI document is embedded so the page needs no extra request and no
-    CORS. Swagger UI itself comes from a pinned unpkg version.
+    The OpenAPI document is embedded; Swagger UI runs the Cognito authorization
+    code flow with PKCE, so no credentials are in the page.
     """
     with open(spec_path, encoding="utf-8") as fh:
         spec = json.load(fh)
-    html = DOCS_TEMPLATE.replace("__SPEC__", json.dumps(spec))
-    return html, DOCS_CSP
+    html = DOCS_TEMPLATE.replace("__SPEC__", json.dumps(spec)).replace(
+        "__CLIENT__", client_id)
+    return html, DOCS_CSP, REDIRECT_HTML

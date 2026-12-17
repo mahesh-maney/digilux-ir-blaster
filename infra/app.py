@@ -102,6 +102,7 @@ api = ApiStack(
     review_ui_bucket=review_ui.bucket,
     review_ui_key=review_ui.page_key,
     docs_key=review_ui.docs_key,
+    docs_redirect_key=review_ui.docs_redirect_key,
     **stack_kwargs,
 )
 

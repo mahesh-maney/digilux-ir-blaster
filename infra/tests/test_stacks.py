@@ -54,7 +54,8 @@ ui = ReviewUiStack(app, "u", **kw)
 api = ApiStack(app, "a", catalog_fn=lambdas.catalog_fn, codes_fn=lambdas.codes_fn,
                learn_fn=lambdas.learn_fn, review_fn=lambdas.review_fn,
                review_ui_bucket=ui.bucket, review_ui_key=ui.page_key,
-               docs_key=ui.docs_key, **kw)
+               docs_key=ui.docs_key,
+               docs_redirect_key=ui.docs_redirect_key, **kw)
 alarms = AlarmsStack(app, "m", rest_api=api.rest_api, learn_fn=lambdas.learn_fn,
                      codes_fn=lambdas.codes_fn, catalog_fn=lambdas.catalog_fn,
                      review_fn=lambdas.review_fn,
@@ -284,7 +285,8 @@ check("learn and download are app routes on Cognito with the write scope",
 check("no other route changed authorizer",
       all(auth == "COGNITO_USER_POOLS" for (verb, path), (auth, _, _) in methods.items()
           if (not path.startswith("/api/v1/ir/codes/") or verb == "GET")
-          and (verb, path) not in (("GET", "/review"), ("GET", "/docs"))))
+          and (verb, path) not in (("GET", "/review"), ("GET", "/docs"),
+                                   ("GET", "/docs/oauth2-redirect.html"))))
 # Access token mode: a Cognito method with no scopes would validate an ID token.
 # Every app/review route must declare exactly one scope (matching is "any of").
 app_routes = [("GET", "/api/v1/ir/" + n) for n in
@@ -306,7 +308,8 @@ check("no Cognito route is left in ID-token mode",
        if auth == "COGNITO_USER_POOLS" and not scopes])
 check("the review page and the API docs are the only routes without sign-in",
       sorted(r for r, (auth, _, _) in methods.items() if auth == "NONE")
-      == sorted([("GET", "/review"), ("GET", "/docs")]),
+      == sorted([("GET", "/review"), ("GET", "/docs"),
+                   ("GET", "/docs/oauth2-redirect.html")]),
       sorted(r for r, (auth, _, _) in methods.items() if auth == "NONE"))
 check("POST /submissions/bulk is a review route on Cognito",
       methods.get(("POST", base + "/bulk"), ("",))[0] == "COGNITO_USER_POOLS")

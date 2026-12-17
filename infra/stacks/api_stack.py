@@ -57,6 +57,7 @@ class ApiStack(Stack):
         review_ui_bucket: s3.IBucket | None = None,
         review_ui_key: str = "review/index.html",
         docs_key: str = "docs/index.html",
+        docs_redirect_key: str = "docs/oauth2-redirect.html",
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -154,7 +155,7 @@ class ApiStack(Stack):
         # ── the review web page (private S3, same origin as the API) ───────
         if review_ui_bucket is not None:
             self._review_page(review_ui_bucket, review_ui_key)
-            self._docs_page(review_ui_bucket, docs_key)
+            self._docs_page(review_ui_bucket, docs_key, docs_redirect_key)
 
         # ── app learn/download (Cognito access token) ─────────────────────
         # The Flutter app invokes both; the controller role below is retained
@@ -250,14 +251,14 @@ class ApiStack(Stack):
             ],
         )
 
-    def _docs_page(self, bucket: s3.IBucket, key: str) -> None:
+    def _docs_page(self, bucket: s3.IBucket, key: str, redirect_key: str) -> None:
         """GET /docs -> the Swagger UI page, read from the same private bucket."""
         role = iam.Role(
             self, "DocsPageReadRole",
             assumed_by=iam.ServicePrincipal("apigateway.amazonaws.com"),
             description="IR API: read the API docs page from its private bucket",
         )
-        bucket.grant_read(role, key)
+        bucket.grant_read(role, [key, redirect_key])
         headers = {
             "Content-Type": "integration.response.header.Content-Type",
             "Cache-Control": "'no-cache'",
@@ -290,8 +291,42 @@ class ApiStack(Stack):
                 ],
             ),
         )
-        self.rest_api.root.add_resource("docs").add_method(
+        docs_resource = self.rest_api.root.add_resource("docs")
+        docs_resource.add_method(
             "GET", integration,
+            authorization_type=apigw.AuthorizationType.NONE,
+            method_responses=[
+                apigw.MethodResponse(status_code="200", response_parameters={
+                    f"method.response.header.{k}": True for k in headers}),
+                apigw.MethodResponse(status_code="404"),
+                apigw.MethodResponse(status_code="502"),
+            ],
+        )
+        redirect_integration = apigw.AwsIntegration(
+            service="s3",
+            integration_http_method="GET",
+            path=f"{bucket.bucket_name}/{redirect_key}",
+            options=apigw.IntegrationOptions(
+                credentials_role=role,
+                integration_responses=[
+                    apigw.IntegrationResponse(
+                        status_code="200",
+                        response_parameters={f"method.response.header.{k}": v
+                                             for k, v in headers.items()},
+                    ),
+                    apigw.IntegrationResponse(
+                        status_code="404", selection_pattern=r"4\d{2}",
+                        response_templates={"application/json": '{"message":"Not found"}'},
+                    ),
+                    apigw.IntegrationResponse(
+                        status_code="502", selection_pattern=r"5\d{2}",
+                        response_templates={"application/json": '{"message":"Page unavailable"}'},
+                    ),
+                ],
+            ),
+        )
+        docs_resource.add_resource("oauth2-redirect.html").add_method(
+            "GET", redirect_integration,
             authorization_type=apigw.AuthorizationType.NONE,
             method_responses=[
                 apigw.MethodResponse(status_code="200", response_parameters={

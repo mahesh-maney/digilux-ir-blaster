@@ -26,6 +26,7 @@ from review_ui.render import logo_data_uri, render, render_docs  # noqa: E402
 
 PAGE_KEY = "review/index.html"
 DOCS_KEY = "docs/index.html"
+DOCS_REDIRECT_KEY = "docs/oauth2-redirect.html"
 SPEC_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "openapi", "openapi.json")
@@ -48,8 +49,10 @@ class ReviewUiStack(Stack):
             "logoAlt": config.get("reviewUiLogoAlt", "Digilux"),
         })
         self.page_key = PAGE_KEY
-        docs_html, self.docs_content_security_policy = render_docs(SPEC_PATH)
+        docs_html, self.docs_content_security_policy, redirect_html = render_docs(
+            SPEC_PATH, client_id)
         self.docs_key = DOCS_KEY
+        self.docs_redirect_key = DOCS_REDIRECT_KEY
 
         self.bucket = s3.Bucket(
             self, "ReviewUiBucket",
@@ -79,7 +82,8 @@ class ReviewUiStack(Stack):
         s3deploy.BucketDeployment(
             self, "ApiDocsPage",
             destination_bucket=self.bucket,
-            sources=[s3deploy.Source.data(DOCS_KEY, docs_html)],
+            sources=[s3deploy.Source.data(DOCS_KEY, docs_html),
+                     s3deploy.Source.data(DOCS_REDIRECT_KEY, redirect_html)],
             content_type="text/html; charset=utf-8",
             cache_control=[s3deploy.CacheControl.from_string("no-cache")],
             metadata={"csp": self.docs_content_security_policy},

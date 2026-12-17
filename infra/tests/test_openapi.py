@@ -54,7 +54,8 @@ ui = ReviewUiStack(app, "u", **kw)
 api = ApiStack(app, "a", catalog_fn=lambdas.catalog_fn, codes_fn=lambdas.codes_fn,
                learn_fn=lambdas.learn_fn, review_fn=lambdas.review_fn,
                review_ui_bucket=ui.bucket, review_ui_key=ui.page_key,
-               docs_key=ui.docs_key, **kw)
+               docs_key=ui.docs_key,
+               docs_redirect_key=ui.docs_redirect_key, **kw)
 at = Template.from_stack(api).to_json()["Resources"]
 
 # ── the document ────────────────────────────────────────────────────────────
