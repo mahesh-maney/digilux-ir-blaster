@@ -258,7 +258,8 @@ class ApiStack(Stack):
             assumed_by=iam.ServicePrincipal("apigateway.amazonaws.com"),
             description="IR API: read the API docs page from its private bucket",
         )
-        bucket.grant_read(role, [key, redirect_key])
+        bucket.grant_read(role, key)
+        bucket.grant_read(role, redirect_key)
         headers = {
             "Content-Type": "integration.response.header.Content-Type",
             "Cache-Control": "'no-cache'",
