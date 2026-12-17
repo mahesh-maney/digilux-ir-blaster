@@ -34,7 +34,7 @@ All on-demand, encrypted with the IR KMS key, retained if the stack is deleted.
 
 | Table | Holds | Written by |
 |---|---|---|
-| `-codes` | **The master table.** Approved codes (`PK catalog_key = MFR#DEVICE#MODEL`, `SK BUTTON#<id>`) and catalog entries (`~CATALOG~#…`) | `review` (approve) and the seed tool only |
+| `-codes` | **The master table.** Approved codes (`PK catalog_key = MFR#DEVICE#MODEL`, `SK BUTTON#<id>`) and catalog entries (`~CATALOG~#…`) | `review` (approve) only |
 | `-submissions` | Learned codes awaiting or after review (`PK submission_id`, GSI `status-index` on `review_status` + `queued_at`), plus one small marker row per controller per code | `learn`, `review` |
 | `-buttons` | Button dictionary (`PK button_id`) | `dictionary-bootstrap` |
 | `-audit` | SECURITY and BUSINESS audit rows (`PK record_type`, `SK time#request`) | every Lambda |
@@ -292,6 +292,6 @@ with the same `operation_id`.
 
 ## Tests
 
-`tests/run_all.py` runs all 16 suites (655 checks) against moto, plus the
+`tests/run_all.py` runs all 16 suites (774 checks) against moto, plus the
 synthesized stacks; details in `README_tests.md`. Local end-to-end runs:
 `tools/local_api.py` with the collections in `postman/`.

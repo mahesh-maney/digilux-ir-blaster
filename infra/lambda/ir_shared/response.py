@@ -22,10 +22,6 @@ class _JsonEncoder(json.JSONEncoder):
         return super().default(obj)
 
 
-def _encoder():
-    return _JsonEncoder
-
-
 def measure_bytes(payload) -> int:
     """#3: exact serialised size using the response encoder."""
     return len(json.dumps(payload, cls=_JsonEncoder, separators=(",", ":")).encode("utf-8"))

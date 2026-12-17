@@ -1,6 +1,6 @@
 # Postman collections
 
-Two collections. `tools/build_postman.py` is **out of date** (it predates folders 5–7 and the access-token login); until it is ported, edit the JSON directly and do not re-run the generator.
+Two collections, maintained directly as JSON (there is no generator).
 
 | Collection | Target | Who it acts as |
 |---|---|---|
@@ -130,8 +130,3 @@ certificate belongs to a controller.
 
 - **Local under newman:** 34 requests, 64 assertions, 0 failures.
 - **Dev under newman:** 56 requests, 108 assertions, 0 failures (access tokens since 2026-12-15; add `--ssl-client-cert` / `--ssl-client-key` for the controller folders).
-
-## Regenerating
-
-Do not run `tools/build_postman.py` yet: it is stale and would drop folders 5–7 and
-the access-token login. Port those changes into the generator first.

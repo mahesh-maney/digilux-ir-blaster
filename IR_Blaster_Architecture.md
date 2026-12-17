@@ -273,11 +273,8 @@ flowchart LR
 - **At rest:** every table uses a customer-managed KMS key.
 - **No response encryption:** responses are plain JSON. Application-level JWE was removed (10 Dec 2026) as not needed; TLS protects them in transit.
 
-## 10. Seeding from public IR databases
-- `scripts/07_convert_to_api_format.py` converts IRDB and Flipper-IRDB into learn-ready RAW records: **23,672 codes for 1,918 models**.
-- Results and gaps: `docs/ir-data-conversion-report.md`.
-- **Dev sample loaded (7 Dec 2026):** 4,026 codes for 240 models (top 15 manufacturers) were written straight into the dev master table by `infra/tools/seed_public_codes.py`, attributed to `SEED-PUBLIC-IRDB`. The seed tool is a trusted admin path and does not go through review. A reviewer can replace any seeded code with `replace_master`. `seed_public_codes.py remove --yes` takes the sample out again.
-- **Before a full load:** a review of the mapping tables, and the IRDB licence steps (notify the project, add its attribution).
+## 10. Data sources
+- No public IR data is bundled or loaded by this repository. Codes enter the master only through a controller learn (a submission) and a reviewer's approval.
 
 ## 11. Open items
 - **Duplicate submissions on DECODED codes:** `repeat_count` and `frequency_hz` are in `code_hash`, so a longer press of the same button becomes a separate submission that differs from the master. Proposed fix: compare only `protocol`, `bit_length` and `data`.

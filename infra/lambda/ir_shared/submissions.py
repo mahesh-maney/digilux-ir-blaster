@@ -376,7 +376,6 @@ def _button_decision(item: dict, button_id: str | None, new_button: dict | None,
     learned = item.get("learned_button_id") or item["button_id"]
     device_type = item["device_type"]
     principal = reviewer["principal"]
-    alias = []
 
     def remember(target):
         # Map the learned name only when it isn't itself a dictionary button.

@@ -95,10 +95,6 @@ def token_groups(claims: dict) -> set:
         return {str(g).strip() for g in raw if str(g).strip()}
     return {g for g in re.split(r"[\s,]+", str(raw).strip("[]")) if g}
 
-REQUIRED_LEARN = ("manufacturer", "device_type", "model_number", "button_id", "button_code")
-REQUIRED_DOWNLOAD = ("manufacturer", "device_type", "model_number")
-
-
 # ── identity and authorization ────────────────────────────────────────────────
 
 def identity(event) -> dict:

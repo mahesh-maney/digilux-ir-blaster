@@ -25,7 +25,6 @@ import ir_shared.idempotency as idem     # noqa: E402
 import ir_shared.registry as registry    # noqa: E402
 import ir_shared.pagination as pag       # noqa: E402
 import ir_shared.device_types as device_types  # noqa: E402
-import ir_shared.errors as errors            # noqa: E402
 import ir_shared.dictionary as dict_     # noqa: E402
 
 # #5: runtime validation reads the table; stub it for the harness.
