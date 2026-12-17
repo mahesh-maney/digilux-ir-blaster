@@ -1,22 +1,25 @@
 # Digilux IR Blaster
 
-Serverless IR code repository for the Digilux platform. Controllers learn IR
-codes over HTTPS; reviewers approve them; approved codes are served to
-controllers and the mobile app.
+Serverless IR code repository for the Digilux platform. The mobile app submits
+learned IR codes over HTTPS; reviewers approve them; approved codes are served
+to the app. There is no bundled or pre-collected IR data.
 
-There is no bundled or pre-collected IR data: every code in the master was
-learned by a controller and approved by a reviewer.
+## Documentation
 
-## What is here
+Everything — architecture, authentication, API reference, data model, review
+page, configuration, deployment, tests, Postman and history — is in one file:
+
+**[`IR_Blaster_Documentation.md`](IR_Blaster_Documentation.md)**
+
+API contract: `infra/openapi/openapi.json`; Swagger UI at `/docs` on the API
+(e.g. `…/dev/docs`).
+
+## Layout
 
 | Path | What |
 |---|---|
 | `infra/` | Python AWS CDK app (storage, Lambdas, REST API, alarms, review UI), handlers, tests, Postman and tools |
-| `IR_Blaster_Architecture.md` | Deployed architecture: API, authentication, data model, error codes |
-| `IR_API_Development_Spec.md` | API specification |
-| `docs/` | Controller HTTPS guide, IoT policy draft, storage decision, DynamoDB schema |
-
-Start with `infra/README.md` for how the service is built and operated.
+| `IR_Blaster_Documentation.md` | The complete reference |
 
 ## Tests
 

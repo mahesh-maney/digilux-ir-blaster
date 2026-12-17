@@ -6,7 +6,7 @@
   },
   "item": [
     {
-      "name": "1. Controller: learn",
+      "name": "1. App: learn",
       "item": [
         {
           "name": "Learn a code  [new key]",
@@ -26,10 +26,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -46,39 +45,9 @@
               ]
             },
             "description": "POST /api/v1/ir/codes/learn, signed by the controller. The pre-request script mints a fresh Idempotency-Key.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -139,10 +108,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -159,39 +127,9 @@
               ]
             },
             "description": "A retry after a timeout must never write twice.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -242,10 +180,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -262,39 +199,9 @@
               ]
             },
             "description": "Nothing is rejected at learn time: the different code waits for a reviewer next to the first one.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -355,10 +262,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -375,39 +281,9 @@
               ]
             },
             "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -458,10 +334,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -478,39 +353,9 @@
               ]
             },
             "description": "TV1 is not a device type (TV, AC, STB, FAN, AUDIO, PROJECTOR, MEDIA). Button names are not refused any more: an unknown one goes to review (folder 7).",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"TV1\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"TV1\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -567,10 +412,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -587,39 +431,9 @@
               ]
             },
             "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": \"E0E040BF\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": \"E0E040BF\",\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -668,10 +482,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -688,39 +501,9 @@
               ]
             },
             "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1134,7 +917,7 @@
       ]
     },
     {
-      "name": "3. Controller: download",
+      "name": "3. App: download",
       "item": [
         {
           "name": "Download a model",
@@ -1148,10 +931,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -1168,36 +950,6 @@
               ]
             },
             "description": "POST /api/v1/ir/codes/download, signed by the controller. Plain JSON over HTTPS.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
               "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
@@ -1234,10 +986,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -1254,36 +1005,6 @@
               ]
             },
             "description": "after_operation_id returns only codes after it (resume a download).",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
               "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"after_operation_id\": 0\n}",
@@ -1318,10 +1039,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -1338,36 +1058,6 @@
               ]
             },
             "description": "",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
               "raw": "{\n  \"manufacturer\": \"Nobody\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"X1\"\n}",
@@ -2434,10 +2124,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -2454,39 +2143,9 @@
               ]
             },
             "description": "Learn with \"namespace\": \"acme\". The tag is stored upper-case. The first request of this folder picks a new test model ({{nsModel}}) so the folder can be run again and again.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"acme\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"acme\",\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2543,10 +2202,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -2563,39 +2221,9 @@
               ]
             },
             "description": "No namespace in the body: the code is GENERAL.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E09966\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E09966\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2650,10 +2278,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -2670,39 +2297,9 @@
               ]
             },
             "description": "Another untagged code; it is approved without a tag and stays GENERAL.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_VOLUME_UP\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0E01F\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_VOLUME_UP\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0E01F\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3035,7 +2632,7 @@
           ]
         },
         {
-          "name": "Controller: download  [ACME / BETA / GENERAL]",
+          "name": "App: download  [ACME / BETA / GENERAL]",
           "request": {
             "method": "POST",
             "header": [
@@ -3046,10 +2643,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -3066,36 +2662,6 @@
               ]
             },
             "description": "The controller download returns the same tags.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
               "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\"\n}",
@@ -3207,10 +2773,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -3227,39 +2792,9 @@
               ]
             },
             "description": "Tags are 1-64 characters of A-Z, 0-9, '_' or '-'.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"has space\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"has space\",\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3311,10 +2846,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -3331,39 +2865,9 @@
               ]
             },
             "description": "Same key and body as 'Learn, tagged acme' but tagged OTHER: a different request, so it is refused instead of replayed.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"other\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"other\",\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3417,10 +2921,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -3437,39 +2940,9 @@
               ]
             },
             "description": "Any button name is accepted and normalised (\"pwr btn\" -> PWR_BTN). The first run gets button_status NEW_BUTTON and no operation_id. After a reviewer has corrected PWR_BTN once (the next request does that), later learns map to TV_POWER by themselves (KNOWN). Each run uses a new test model ({{btnModel}}).",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"pwr btn\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A15E\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"pwr btn\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A15E\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3662,10 +3135,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -3682,39 +3154,9 @@
               ]
             },
             "description": "Same learned name (another spelling) after the correction: KNOWN, stored under TV_POWER with operation_id 1. No reviewer decision needed.",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"PWR-BTN\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0B24D\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"PWR-BTN\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0B24D\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3882,10 +3324,9 @@
                 "disabled": false
               },
               {
-                "key": "X-Amz-Security-Token",
-                "value": "{{sessionToken}}",
-                "type": "text",
-                "disabled": false
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
               }
             ],
             "url": {
@@ -3902,39 +3343,9 @@
               ]
             },
             "description": "A name to add as a new button. The first run in dev gets NEW_BUTTON; once the next request has added it, it is a dictionary button for good (KNOWN on later runs).",
-            "auth": {
-              "type": "awsv4",
-              "awsv4": [
-                {
-                  "key": "accessKey",
-                  "value": "{{accessKeyId}}",
-                  "type": "string"
-                },
-                {
-                  "key": "secretKey",
-                  "value": "{{secretAccessKey}}",
-                  "type": "string"
-                },
-                {
-                  "key": "sessionToken",
-                  "value": "{{sessionToken}}",
-                  "type": "string"
-                },
-                {
-                  "key": "region",
-                  "value": "{{region}}",
-                  "type": "string"
-                },
-                {
-                  "key": "service",
-                  "value": "execute-api",
-                  "type": "string"
-                }
-              ]
-            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"ZZ_POSTMAN_TEST\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0C33C\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"ZZ_POSTMAN_TEST\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0C33C\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4125,9 +3536,7 @@
           "//       refresh token. One-time sign-in: infra/tools/oauth_login.py app",
           "//   reviewer requests (Authorization: {{reviewerAccessToken}}) -> the same,",
           "//       from infra/tools/oauth_login.py reviewer",
-          "//   controller requests (AWS Signature auth) -> AWS credentials from the IoT",
-          "//       credentials provider (unchanged).",
-          "// The API now validates access tokens only; an ID token is rejected (401).",
+          "// The API validates access tokens only; an ID token is rejected (401).",
           "const get = (k) => pm.variables.get(k);",
           "const store = (k, v) => {",
           "    if (pm.environment && pm.environment.name) { pm.environment.set(k, v); }",
@@ -4143,11 +3552,9 @@
           "    } catch (e) { return 0; }",
           "}",
           "",
-          "const isController = !!(pm.request.auth && pm.request.auth.type === 'awsv4');",
           "const authHeader = pm.request.headers.get('Authorization') || '';",
-          "const login = isController ? null",
-          "    : authHeader.indexOf('reviewerAccessToken') >= 0",
-          "        ? { token: 'reviewerAccessToken', refresh: 'reviewerRefreshToken', who: 'reviewer' }",
+          "const login = authHeader.indexOf('reviewerAccessToken') >= 0",
+          "    ? { token: 'reviewerAccessToken', refresh: 'reviewerRefreshToken', who: 'reviewer' }",
           "    : authHeader.indexOf('accessToken') >= 0",
           "        ? { token: 'accessToken', refresh: 'refreshToken', who: 'app' } : null;",
           "",
@@ -4180,31 +3587,7 @@
           "        });",
           "    }",
           "}",
-          "",
-          "if (isController) {",
-          "    const expires = Date.parse(get('credentialsExpire') || '') || 0;",
-          "    if (!get('accessKeyId') || expires - Date.now() < SKEW_MS) {",
-          "        pm.sendRequest({",
-          "            url: 'https://' + get('credentialsEndpoint') + '/role-aliases/' + get('roleAlias') + '/credentials',",
-          "            method: 'GET',",
-          "            header: { 'x-amzn-iot-thingname': get('controllerId') }",
-          "        }, (err, res) => {",
-          "            if (!err && res.code === 200) {",
-          "                const c = res.json().credentials;",
-          "                store('accessKeyId', c.accessKeyId);",
-          "                store('secretAccessKey', c.secretAccessKey);",
-          "                store('sessionToken', c.sessionToken);",
-          "                store('credentialsExpire', c.expiration);",
-          "                console.log('controller credentials refreshed until', c.expiration);",
-          "            } else {",
-          "                console.error('Controller credentials unavailable (' + (err || res.code) + '). '",
-          "                    + 'Configure the controller certificate for ' + get('credentialsEndpoint')",
-          "                    + ' in Postman Settings -> Certificates, or re-run '",
-          "                    + 'tools/dev_test_controller.py postman-env and re-import the environment.');",
-          "            }",
-          "        });",
-          "    }",
-          "}"
+          ""
         ]
       }
     }
@@ -4223,16 +3606,6 @@
     {
       "key": "cognitoClientId",
       "value": "q7189jitfkk4ttesepkgls491",
-      "type": "string"
-    },
-    {
-      "key": "username",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "password",
-      "value": "",
       "type": "string"
     },
     {
@@ -4256,52 +3629,7 @@
       "type": "string"
     },
     {
-      "key": "reviewerUsername",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "reviewerPassword",
-      "value": "",
-      "type": "string"
-    },
-    {
       "key": "reviewerAccessToken",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "credentialsEndpoint",
-      "value": "c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com",
-      "type": "string"
-    },
-    {
-      "key": "roleAlias",
-      "value": "digilux-ir-controller",
-      "type": "string"
-    },
-    {
-      "key": "controllerId",
-      "value": "ir-test-controller",
-      "type": "string"
-    },
-    {
-      "key": "accessKeyId",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "secretAccessKey",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "sessionToken",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "credentialsExpire",
       "value": "",
       "type": "string"
     },
@@ -4367,6 +3695,11 @@
     {
       "key": "dtNextToken",
       "value": "",
+      "type": "string"
+    },
+    {
+      "key": "deviceId",
+      "value": "dev-postman-device",
       "type": "string"
     }
   ]

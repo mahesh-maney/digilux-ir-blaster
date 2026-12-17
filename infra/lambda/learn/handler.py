@@ -24,8 +24,8 @@ Flow (mirrors the required learning order):
  10 status           middleware
 """
 from ir_shared import (
-    applog, audit, config, errors, idempotency, ir_code, metrics, middleware,
-    registry, repository, submissions,
+    applog, audit, config, device_ownership, errors, idempotency, ir_code, metrics,
+    middleware, registry, repository, submissions,
 )
 from ir_shared.validators import (
     GENERAL_NAMESPACE,
@@ -64,12 +64,24 @@ def _dispatch(request):
 
         fingerprint = hashlib.sha256(f"{fingerprint}|namespace={namespace}".encode()).hexdigest()
 
+    # The callers are the Flutter app (Cognito user) and, for now, controllers.
+    # The app sends a device_id; the user id always comes from the token.
+    is_user = request.identity.get("kind") == "user"
+    device_id = fields.get("device_id") or (None if is_user else request.controller_id)
+    if is_user and not device_id:
+        raise errors.AppError("INVALID_REQUEST", "device_id is required",
+                              details={"field": "device_id"})
+    ownership = {"verified": None, "thing_name": None}
+    if is_user:
+        ownership = device_ownership.verify(request.actor, device_id)
+    device_actor = request.controller_id if not is_user else device_id
+
     claimed = idempotency.claim(request.actor, ROUTE, idem_key, fingerprint)
     # #4: credentials are checked before any replay. Returning a stored outcome
     # to a revoked controller would let it keep collecting learned codes after
     # its subscription lapsed. The mutation is not re-run — only the right to
     # receive a response is re-established.
-    if config.VERIFY_CONTROLLER:
+    if not is_user and config.VERIFY_CONTROLLER:
         registry.verify(request.controller_id)
 
     if claimed["state"] == "REPLAY":
@@ -101,6 +113,9 @@ def _dispatch(request):
         "learned_button_name": learned_button,
         "legacy_code": button.get("legacy_code"),
         "namespace": namespace,
+        "device_id": device_id,
+        "submitted_by_user_id": request.actor if is_user else None,
+        "device_verified": ownership["verified"],
     }
 
     def response_data(result):
@@ -119,7 +134,7 @@ def _dispatch(request):
                 "fingerprint": fingerprint}
     try:
         result = submissions.record(
-            controller_id=request.controller_id,
+            controller_id=device_actor,
             manufacturer=fields["manufacturer"],
             device_type=fields["device_type"],
             model_number=fields["model_number"],
@@ -130,6 +145,10 @@ def _dispatch(request):
             learned_button_id=learned_button,
             button_status=button["status"],
             legacy_code=button.get("legacy_code"),
+            submitted_by_user_id=request.actor if is_user else None,
+            device_id=device_id,
+            device_verified=ownership["verified"],
+            device_thing_name=ownership["thing_name"],
             idem=idem_ctx,
             completion=completion,
         )

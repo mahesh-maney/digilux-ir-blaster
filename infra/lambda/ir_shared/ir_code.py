@@ -22,6 +22,7 @@ This is NOT full protocol-aware matching — it removes jitter, not genuinely
 different encodings. Anything beyond that still surfaces as a conflict, which
 is the safe direction: a conflict is visible, a silent merge is not.
 """
+import json
 import re
 
 from . import errors
@@ -31,6 +32,28 @@ MAX_RAW_SAMPLES = 4096
 # #8: a single mark longer than two seconds is not an IR timing.
 MAX_RAW_US = 2_000_000
 MIN_FREQ_HZ, MAX_FREQ_HZ = 20_000, 60_000
+
+# Free-form metadata travels with a code but is NOT part of its identity:
+# code hashes, conflict comparison and idempotency ignore it.
+METADATA_FIELD = "metadata"
+MAX_METADATA_KEYS = 50
+MAX_METADATA_BYTES = 16 * 1024
+MAX_METADATA_DEPTH = 3
+_METADATA_KEY = re.compile(r"^[A-Za-z0-9_]{1,64}$")
+
+# Every key allowed at the top level of button_code. Anything else is rejected
+# rather than silently dropped; free-form data belongs under `metadata`.
+_ALLOWED_FIELDS = {
+    "format", "protocol", "frequency_hz", "frequency_khz", "frequency_unit",
+    "bit_length", "data", "timing_unit", "starts_with", "repeat_count",
+    METADATA_FIELD,
+}
+
+# The IR fields that define the code itself (used for hashing/equivalence).
+IDENTITY_FIELDS = (
+    "format", "protocol", "frequency_hz", "frequency_khz", "frequency_unit",
+    "bit_length", "data", "timing_unit", "starts_with", "repeat_count",
+)
 
 # Tolerance: up to 4% of the pulse length, floored at 10us and capped at 100us.
 # Quantising to half the tolerance keeps round-trip error within tolerance.
@@ -60,6 +83,15 @@ def validate(code) -> dict:
         raise errors.AppError(
             "INVALID_BUTTON_CODE",
             "button_code must be an object; opaque strings are not accepted",
+        )
+
+    unknown = sorted(set(code) - _ALLOWED_FIELDS)
+    if unknown:
+        raise errors.AppError(
+            "INVALID_BUTTON_CODE",
+            f"Unsupported button_code field(s): {', '.join(unknown)}",
+            details={"fields": unknown,
+                     "hint": "free-form data belongs under metadata"},
         )
 
     if "data" not in code:
@@ -121,14 +153,14 @@ def validate(code) -> dict:
         protocol = str(code.get("protocol") or "UNKNOWN").upper()
         if not re.match(r"^[A-Z0-9_]{1,32}$", protocol):
             raise errors.AppError("INVALID_BUTTON_CODE", "protocol has an invalid name")
-        return {
+        return _with_metadata({
             "format": "DECODED",
             "protocol": protocol,
             "frequency_hz": freq,
             "bit_length": bits,
             "data": hex_text,
             "repeat_count": repeat,
-        }
+        }, code)
 
     # RAW
     data = code.get("data")
@@ -173,7 +205,7 @@ def validate(code) -> dict:
     starts = str(code.get("starts_with") or "MARK").upper()
     if starts not in ("MARK", "SPACE"):
         raise errors.AppError("INVALID_BUTTON_CODE", "starts_with must be MARK or SPACE")
-    return {
+    return _with_metadata({
         "format": "RAW",
         "protocol": "RAW",
         "frequency_khz": round(freq / 1000),
@@ -181,7 +213,80 @@ def validate(code) -> dict:
         "starts_with": starts,
         "data": [quantise(d) for d in data],
         "repeat_count": repeat,
-    }
+    }, code)
+
+
+def _with_metadata(result: dict, code: dict) -> dict:
+    metadata = _validate_metadata(code.get(METADATA_FIELD))
+    if metadata is not None:
+        result[METADATA_FIELD] = metadata
+    return result
+
+
+def _check_metadata_value(value, depth: int) -> None:
+    if depth > MAX_METADATA_DEPTH:
+        raise errors.AppError(
+            "INVALID_BUTTON_CODE",
+            f"metadata nesting exceeds {MAX_METADATA_DEPTH} levels",
+        )
+    if isinstance(value, dict):
+        for key, nested in value.items():
+            if not isinstance(key, str) or not _METADATA_KEY.match(key):
+                raise errors.AppError(
+                    "INVALID_BUTTON_CODE",
+                    "metadata keys must be 1-64 characters of A-Z a-z 0-9 _",
+                )
+            _check_metadata_value(nested, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            _check_metadata_value(item, depth + 1)
+    elif value is None or isinstance(value, (str, int, float, bool)):
+        return
+    else:
+        raise errors.AppError(
+            "INVALID_BUTTON_CODE",
+            "metadata values must be JSON scalars, lists or objects",
+        )
+
+
+def _validate_metadata(value):
+    """Validate the optional free-form metadata block; return it unchanged."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise errors.AppError("INVALID_BUTTON_CODE", "metadata must be an object")
+    if len(value) > MAX_METADATA_KEYS:
+        raise errors.AppError(
+            "INVALID_BUTTON_CODE",
+            f"metadata exceeds {MAX_METADATA_KEYS} keys",
+        )
+    for key, nested in value.items():
+        if not isinstance(key, str) or not _METADATA_KEY.match(key):
+            raise errors.AppError(
+                "INVALID_BUTTON_CODE",
+                "metadata keys must be 1-64 characters of A-Z a-z 0-9 _",
+            )
+        _check_metadata_value(nested, 2)
+    try:
+        blob = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    except (TypeError, ValueError) as exc:
+        raise errors.AppError(
+            "INVALID_BUTTON_CODE", "metadata must be JSON-serialisable"
+        ) from exc
+    if len(blob.encode("utf-8")) > MAX_METADATA_BYTES:
+        raise errors.AppError(
+            "INVALID_BUTTON_CODE",
+            f"metadata exceeds {MAX_METADATA_BYTES} bytes",
+        )
+    return value
+
+
+def identity_code(button_code):
+    """Only the IR fields: metadata never changes a code's identity."""
+    if not isinstance(button_code, dict):
+        return button_code
+    return {key: button_code[key] for key in IDENTITY_FIELDS
+            if key in button_code}
 
 
 def tolerance_us(duration: int) -> int:

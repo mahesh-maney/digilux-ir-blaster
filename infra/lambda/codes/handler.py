@@ -44,15 +44,6 @@ def _dispatch(request):
     target = "/".join((fields["manufacturer"], fields["device_type"],
                        fields["model_number"]))
 
-    # Bulk download is a controller operation. The app reads with GET; a POST
-    # from anything but a certificate-proven controller is refused.
-    if request.method == "POST" and not request.is_controller:
-        audit.record("SECURITY", "codes:download", "ACCESS_DENIED",
-                     actor=request.actor, target=target,
-                     request_id=request.request_id)
-        raise errors.AppError(
-            "ACCESS_DENIED", "IR code download requires a controller identity")
-
     items = repository.list_codes(
         fields["manufacturer"], fields["device_type"],
         fields["model_number"], fields["button_id"],

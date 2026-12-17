@@ -101,6 +101,7 @@ api = ApiStack(
     review_fn=lambdas.review_fn,
     review_ui_bucket=review_ui.bucket,
     review_ui_key=review_ui.page_key,
+    docs_key=review_ui.docs_key,
     **stack_kwargs,
 )
 

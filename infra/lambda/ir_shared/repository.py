@@ -36,7 +36,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from . import applog, device_types
+from . import applog, device_types, ir_code
 
 REGION = os.environ.get("AWS_REGION", "ap-south-1")
 CODES_TABLE = os.environ["CODES_TABLE"]
@@ -152,7 +152,8 @@ def canonical_code(button_code) -> str:
     compare-and-swap; see the design notes).
     """
     if isinstance(button_code, dict):
-        return json.dumps(button_code, sort_keys=True, separators=(",", ":"))
+        return json.dumps(ir_code.identity_code(button_code),
+                          sort_keys=True, separators=(",", ":"))
     return str(button_code)
 
 
@@ -178,7 +179,7 @@ def raw_signature(button_code) -> str | None:
 def codes_equivalent(existing: dict, incoming) -> bool:
     """#11: equivalence check used instead of a strict hash compare."""
     existing_code = existing.get("button_code")
-    if existing_code == incoming:
+    if ir_code.identity_code(existing_code) == ir_code.identity_code(incoming):
         return True
     sig = raw_signature(incoming)
     if sig is not None and sig == existing.get("raw_signature"):
@@ -320,6 +321,14 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
                                 button_id, operation_id, button_code, idem=idem)
 
     # ── Path 2: UPDATE ────────────────────────────────────────────────────
+    # metadata is mutable and not part of the code identity: merge it
+    # shallowly, last write wins. The IR fields themselves never change here.
+    incoming_meta = button_code.get("metadata") if isinstance(button_code, dict) else None
+    merged_meta = None
+    if incoming_meta is not None:
+        existing_meta = (existing.get("button_code") or {}).get("metadata") or {}
+        merged_meta = {**existing_meta, **incoming_meta}
+
     update_expr = {
         "UpdateExpression": _UPDATE_EXPR,
         "ConditionExpression": "code_hash = :h OR raw_signature = :sig",
@@ -332,6 +341,11 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
             ":rid": request_id, ":sig": raw_signature(button_code) or "__none__",
         },
     }
+    if merged_meta is not None:
+        update_expr["UpdateExpression"] += ", #bc.#md = :md"
+        update_expr["ExpressionAttributeNames"]["#bc"] = "button_code"
+        update_expr["ExpressionAttributeNames"]["#md"] = "metadata"
+        update_expr["ExpressionAttributeValues"][":md"] = merged_meta
     updated = _transact_code_write(
         manufacturer, device_type, model_number, sk,
         put_item=None, update=update_expr, condition=None,

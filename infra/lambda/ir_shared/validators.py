@@ -71,9 +71,9 @@ MAX_STRING_BYTES = 8 * 1024
 #   controller  a device proven by its IoT certificate (AWS-signed)  -> read+learn
 # A user token can never learn or bulk-download, whatever groups it carries,
 # and a controller can never review.
-USER_PERMISSIONS = frozenset({"read"})
-VIEWER_PERMISSIONS = frozenset({"read", "review:view"})
-REVIEWER_PERMISSIONS = frozenset({"read", "review", "review:view"})
+USER_PERMISSIONS = frozenset({"read", "learn"})
+VIEWER_PERMISSIONS = frozenset({"read", "learn", "review:view"})
+REVIEWER_PERMISSIONS = frozenset({"read", "learn", "review", "review:view"})
 CONTROLLER_PERMISSIONS = frozenset({"read", "learn"})
 
 
@@ -255,6 +255,14 @@ def validate_learn(payload: dict) -> dict:
         raise errors.AppError("INVALID_BUTTON_CODE", "button_code must be a string or object")
     validated["button_code"] = code
     validated["namespace"] = validate_namespace(payload) or GENERAL_NAMESPACE
+    device_id = payload.get("device_id")
+    if device_id is not None:
+        if (not isinstance(device_id, str)
+                or not re.match(r"^[A-Za-z0-9][A-Za-z0-9:_\-]{0,127}$", device_id.strip())):
+            raise errors.AppError("INVALID_REQUEST", "device_id is invalid",
+                                  details={"field": "device_id"})
+        device_id = device_id.strip()
+    validated["device_id"] = device_id
     return validated
 
 

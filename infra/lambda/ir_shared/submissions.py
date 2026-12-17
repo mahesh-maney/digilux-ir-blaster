@@ -140,7 +140,10 @@ def record(controller_id: str, manufacturer: str, device_type: str,
            model_number: str, button_id: str, button_code, operation_id: int,
            idem: dict | None = None, completion=None,
            namespace: str = GENERAL_NAMESPACE, learned_button_id: str | None = None,
-           button_status: str = "KNOWN", legacy_code: int | None = None) -> dict:
+           button_status: str = "KNOWN", legacy_code: int | None = None,
+           submitted_by_user_id: str | None = None, device_id: str | None = None,
+           device_verified: bool | None = None, device_thing_name: str | None = None,
+           device_site_id: str | None = None) -> dict:
     """Record a learned code. Never reads or writes the master table.
 
     `namespace` is taken from the learn that creates the row, or reopens it
@@ -209,6 +212,14 @@ def record(controller_id: str, manufacturer: str, device_type: str,
                 del fields["operation_id"]  # NEW_BUTTON: assigned on approval
             if legacy_code is not None:
                 fields["legacy_code"] = legacy_code
+            for key, value in (
+                    ("submitted_by_user_id", submitted_by_user_id),
+                    ("device_id", device_id),
+                    ("device_verified", device_verified),
+                    ("device_thing_name", device_thing_name),
+                    ("device_site_id", device_site_id)):
+                if value is not None:
+                    fields[key] = value
             signature = repository.raw_signature(button_code)
             if signature:
                 fields["raw_signature"] = signature
@@ -350,10 +361,18 @@ def _master_item(item: dict, reviewer: dict, now: str, sid: str,
         "first_learned_by": item["first_submitted_by"],
         "last_learned_by": item["last_submitted_by"],
         "submission_count": item.get("submission_count", 1),
-        "created_at": now, "updated_at": now,
+        "created_at": item.get("first_submitted_at", now), "updated_at": now,
         "approved_submission_id": sid,
         "approved_by": reviewer["principal"], "approved_at": now,
     }
+    for source, target in (
+            ("submitted_by_user_id", "created_by_user_id"),
+            ("device_id", "created_by_device_id"),
+            ("device_verified", "device_verified"),
+            ("device_thing_name", "device_thing_name"),
+            ("device_site_id", "device_site_id")):
+        if item.get(source) is not None:
+            master[target] = item[source]
     if item.get("raw_signature"):
         master["raw_signature"] = item["raw_signature"]
     if item.get("legacy_code") is not None:

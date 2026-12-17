@@ -62,6 +62,10 @@ def _summary(item: dict, relation: str) -> dict:
         else None,
         "namespace": submissions.namespace_of(item),
         "master_comparison": relation,
+        # Identity of the code, so the page can flag duplicate submissions
+        # even when their model strings differ.
+        "code_hash": item.get("code_hash"),
+        "raw_signature": item.get("raw_signature"),
         "submitted_by": item.get("first_submitted_by"),
         "last_submitted_by": item.get("last_submitted_by"),
         "submission_count": int(item.get("submission_count", 0)),

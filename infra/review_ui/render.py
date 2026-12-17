@@ -80,3 +80,45 @@ def render(settings: dict) -> tuple[str, str]:
         "frame-ancestors 'none'",
     ))
     return html, csp
+
+
+DOCS_TEMPLATE = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Digilux IR API</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css">
+  <style>body { margin: 0; } .topbar { display: none; }</style>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"></script>
+  <script>
+    window.onload = () => SwaggerUIBundle({
+      spec: __SPEC__,
+      dom_id: "#swagger-ui",
+      deepLinking: true,
+      persistAuthorization: true,
+      defaultModelsExpandDepth: -1
+    });
+  </script>
+</body>
+</html>
+"""
+
+DOCS_CSP = ("default-src 'none'; script-src https://unpkg.com 'unsafe-inline'; "
+            "style-src https://unpkg.com 'unsafe-inline'; img-src data:; "
+            "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+
+
+def render_docs(spec_path: str) -> tuple[str, str]:
+    """Return (html, content_security_policy) for the Swagger UI page.
+
+    The OpenAPI document is embedded so the page needs no extra request and no
+    CORS. Swagger UI itself comes from a pinned unpkg version.
+    """
+    with open(spec_path, encoding="utf-8") as fh:
+        spec = json.load(fh)
+    html = DOCS_TEMPLATE.replace("__SPEC__", json.dumps(spec))
+    return html, DOCS_CSP

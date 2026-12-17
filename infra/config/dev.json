@@ -17,6 +17,8 @@
     "learn": {"limit": 10, "burst": 20}
   },
   "subscriptionsTable": "digilux_controller_subscriptions",
+  "deviceDataTable": "digilux_device_data",
+  "deviceInventoryTable": "digilux_device_inventory",
   "controllerThingTypes": [
     "digilux-network-controller",
     "digilux-honeywell-network-controller"

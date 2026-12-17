@@ -194,7 +194,8 @@ with mock_aws():
         ident = validators.user_identity({"sub": "x", "cognito:groups": groups})
         check(f"group claim {groups!r} grants review", "review" in ident["roles"], ident)
     ident = validators.user_identity({"sub": "x", "cognito:groups": "sub-user"})
-    check("a plain user can still read", ident["roles"] == {"read"}, ident)
+    check("a plain user can still read and learn",
+          ident["roles"] == {"read", "learn"}, ident)
     os.environ["REVIEWER_GROUP"] = "ir-reviewers"
     ident = validators.user_identity({"sub": "x", "cognito:groups": "admin"})
     check("the reviewer group comes from configuration", "review" not in ident["roles"])
@@ -740,9 +741,11 @@ with mock_aws():
     ident = validators.user_identity({"sub": "viewer-2", "cognito:groups": "admin"})
     check("a reviewer listed as viewer keeps full review", "review" in ident["roles"], ident)
     ident = validators.user_identity({"sub": "viewer-2", "email": "viewer-1"})
-    check("viewers match on sub, never on email", ident["roles"] == {"read", "review:view"}, ident)
+    check("viewers match on sub, never on email",
+          ident["roles"] == {"read", "learn", "review:view"}, ident)
     ident = validators.user_identity({"sub": "someone", "email": "Viewer-1"})
-    check("an email equal to a viewer sub grants nothing", ident["roles"] == {"read"}, ident)
+    check("an email equal to a viewer sub grants nothing",
+          ident["roles"] == {"read", "learn"}, ident)
     os.environ["REVIEW_VIEWERS"] = ""
     status, _ = call("GET", "/api/v1/ir/submissions", groups=None, sub="viewer-1")
     check("removing a viewer from config takes their access away", status == 403, status)

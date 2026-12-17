@@ -143,18 +143,19 @@ r = invoke(codes, event(groups=""))
 check("read allowed for any signed-in user (no groups)", r["statusCode"] != 403,
       r.get("statusCode"))
 
-# A real Cognito token carrying the old group name is still only a user: the
-# REST entry point never grants learn, whatever groups the token has.
+# A Cognito user may learn now; a body without the required fields is a 400,
+# not a permission failure.
 r = learn.handler(event(method="POST", resource="/api/v1/ir/codes/learn",
                         body={"manufacturer": "Sony"}, groups="controller:learn",
                         headers={"Idempotency-Key": "group-token-1"}), None)
-check("Cognito group cannot grant learn on the REST path", r["statusCode"] == 403,
+check("a Cognito user learn with a bad body -> 400", r["statusCode"] == 400,
       r.get("statusCode"))
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn",
                         body={"manufacturer": "Sony"}, groups="ir:read",
                         headers={"Idempotency-Key": "k1"}))
-check("learn denied for read-only role", r["statusCode"] == 403, r.get("statusCode"))
+check("a read-only-group user learn with a bad body -> 400",
+      r["statusCode"] == 400, r.get("statusCode"))
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn",
                         body={}, sub=None))
@@ -172,7 +173,7 @@ check("valid download -> 200", r["statusCode"] == 200, r.get("statusCode"))
 r = invoke(codes, event(method="POST", resource="/api/v1/ir/codes/download",
                         body={"manufacturer": "Sony", "device_type": "TV",
                               "model_number": "Bravia"}, groups="ir:read"))
-check("#15 non-controller POST download -> 403", r["statusCode"] == 403,
+check("#15 a signed-in user may POST download", r["statusCode"] == 200,
       r.get("statusCode"))
 
 r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",

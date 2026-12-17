@@ -213,13 +213,14 @@ with mock_aws():
     check("refusals are audited as SECURITY", len(audits) >= len(refused) + 2, len(audits))
     check("refused callers wrote nothing", res.Table("codes").scan()["Count"] == 0)
 
-    # ══ the app's token reads but never writes ═══════════════════════════
+    # ══ the app's token now learns and downloads ══════════════════════════
     status, body = parse(learn(cognito("POST", LEARN_PATH, LEARN), None))
-    check("app user cannot learn -> 403", status == 403, (status, body))
-    check("app user learn -> CONTROLLER_NOT_AUTHORIZED",
-          error_code(body) == "CONTROLLER_NOT_AUTHORIZED", body)
+    check("app user learn without a device_id -> 400", status == 400, (status, body))
+    check("app user learn names the device_id field",
+          error_code(body) == "INVALID_REQUEST"
+          and body["details"]["field"] == "device_id", body)
     status, body = parse(download(cognito("POST", DOWNLOAD_PATH, QUERY), None))
-    check("app user cannot bulk-download -> 403", status == 403, (status, body))
+    check("app user may bulk-download", status in (200, 404), (status, body))
 
     # ══ learn ════════════════════════════════════════════════════════════
     status, body = parse(learn(signed("POST", LEARN_PATH, LEARN, certs["ctrl-a"],

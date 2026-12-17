@@ -183,6 +183,23 @@ with mock_aws():
     healed = repo.manufacturer_ids(["Never Seen"])
     check("a read allocates a missing id", isinstance(healed["Never Seen"], int), healed)
 
+    # ── button_code metadata: identity-neutral, shallow merge on update ─────
+    meta_learn = lambda meta, rid: repo.upsert_code(
+        controller_id="ctrl-meta", request_id=rid, manufacturer="Meta",
+        device_type="TV", model_number="M1", button_id="POWER_ON",
+        button_code={**GOOD, "metadata": meta}, operation_id=1)
+    first_meta = meta_learn({"a": 1, "keep": "x"}, "meta-1")
+    second_meta = meta_learn({"a": 2, "b": 3}, "meta-2")
+    stored = repo.get_code("Meta", "TV", "M1", "POWER_ON")
+    check("a second learn with different metadata is an UPDATE",
+          first_meta["action"] == "INSERTED" and second_meta["action"] == "UPDATED",
+          (first_meta, second_meta))
+    check("metadata merges shallowly, last write wins",
+          stored["button_code"]["metadata"] == {"a": 2, "keep": "x", "b": 3},
+          stored["button_code"].get("metadata"))
+    check("metadata does not change the code hash",
+          stored["code_hash"] == repo.code_hash(GOOD))
+
     # ── REP-09: distinct identifiers stay distinct ──────────────────────────
     check("REP-09 'A_B' and 'A B' are different identities",
           repo.normalize("A_B") != repo.normalize("A B"),

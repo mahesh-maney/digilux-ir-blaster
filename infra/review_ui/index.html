@@ -328,6 +328,7 @@ const COLUMNS = [
   { key: "button_name", label: "Button name", search: true,
     render: r => [r.button_name,
       isNewButton(r) && r.review_status === "PENDING" ? el("span", { class: "badge newbtn", title: "Not in the button dictionary: open it to correct or add the button" }, "New button") : null,
+      r._same > 1 && r.review_status === "PENDING" ? el("span", { class: "badge", title: "Other pending submissions share this exact code" }, `${r._same} same`) : null,
       r.learned_button_name && r.learned_button_name !== r.button_name ? el("span", { class: "muted" }, ` (learned as ${r.learned_button_name})`) : null] },
   { key: "submitted_by", label: "Submitted by", search: true,
     render: r => [r.submitted_by || "", r.controller_count > 1 ? el("span", { class: "muted" }, ` +${r.controller_count - 1} more`) : null] },
@@ -339,6 +340,13 @@ const COLUMNS = [
   { key: "reviewed_at", label: "Reviewed on", history: true, render: r => fmtDate(r.reviewed_at) },
 ];
 const visibleColumns = () => COLUMNS.filter(c => !c.history || state.status !== "PENDING");
+
+// Duplicate detection: the same code can arrive under different model strings
+// (custom learns), so group on the code identity and button, not the model.
+function duplicateKey(r) {
+  return [r.manufacturer, r.device_type, r.button_name,
+          r.code_hash || r.raw_signature || ""].join("|");
+}
 
 const minChars = (col) => col.minChars || MIN_CHARS;
 
@@ -377,6 +385,12 @@ function viewRows() {
       return x.localeCompare(y, undefined, { sensitivity: "base", numeric: true }) * mul;
     });
   }
+  const same = new Map();
+  for (const r of state.rows) {
+    const k = duplicateKey(r);
+    same.set(k, (same.get(k) || 0) + 1);
+  }
+  for (const r of rows) r._same = same.get(duplicateKey(r)) || 1;
   return rows;
 }
 
@@ -862,6 +876,8 @@ async function openDetail(sid) {
   catch (e) { bodyNode.replaceChildren(el("div", { class: "msg error" }, e.message)); return; }
 
   const [cmpText, cmpClass] = COMPARISON[d.master_comparison] || [d.master_comparison || "—", "new"];
+  const others = state.rows.filter(r => r.submission_id !== sid
+    && duplicateKey(r) === duplicateKey(d));
   const rows = [
     ["Status", d.review_status], ["Manufacturer", d.manufacturer], ["Device type", d.device_type],
     ["Model number", d.model_number], ["Button name", [`${d.button_name} `, d.operation_id != null ? el("span", { class: "muted" }, `(operation ${d.operation_id})`) : null,
@@ -869,6 +885,7 @@ async function openDetail(sid) {
     d.learned_button_name && d.learned_button_name !== d.button_name ? ["Learned as", d.learned_button_name] : null,
     d.button_decision && d.button_decision !== "AS_LEARNED" ? ["Button decision", { CORRECTED: "Corrected to an existing button", DEVICE_TYPE_ADDED: `Existing button, extended to ${d.device_type}`, NEW_BUTTON_CREATED: "Added to the dictionary" }[d.button_decision] || d.button_decision] : null,
     ["Compared with master", el("span", { class: "badge " + cmpClass }, cmpText)],
+    others.length ? ["Same code", `${others.length} other submission${others.length > 1 ? "s" : ""} share${others.length > 1 ? "" : "s"} this exact code`] : null,
     ["Submitted by", d.submitted_by], ["Controllers", `${d.controller_count} (${(d.controllers_sample || []).join(", ")})`],
     ["Submission count", d.submission_count], ["First submitted", fmtDate(d.first_submitted_at)],
     ["Last submitted", fmtDate(d.last_submitted_at)],
@@ -891,13 +908,16 @@ async function openDetail(sid) {
   const note = el("input", { type: "text", maxlength: "500", placeholder: "Optional note", "aria-label": "Approval note" });
   const approve = el("button", { class: "ok", disabled: differs || undefined }, differs ? "Replace master and approve" : "Approve");
   const reject = el("button", { class: "danger" }, "Reject…");
+  const rejectDupes = others.length
+    ? el("button", { class: "danger" }, `Reject ${others.length} duplicate${others.length > 1 ? "s" : ""}…`)
+    : null;
   replace.addEventListener("change", () => { approve.disabled = !replace.checked; });
   const decision = buttonDecision(d);
   footer.replaceChildren(...[err, decision.node,
     differs ? el("label", { class: "check" }, replace,
       el("span", {}, "Replace the existing master code with this one. Controllers will receive the new code from now on.")) : null,
     note,
-    el("div", { class: "actions" }, reject, approve)].filter(Boolean));
+    el("div", { class: "actions" }, rejectDupes, reject, approve)].filter(Boolean));
   footer.hidden = false;
 
   approve.addEventListener("click", async () => {
@@ -941,6 +961,33 @@ async function openDetail(sid) {
         await api("POST", `/submissions/${encodeURIComponent(sid)}/reject`, { reason: reason.text.value.trim() });
         dlg.close(); changed = true; close(); toast("Rejected.");
       } catch (e) { derr.textContent = e.message; derr.hidden = false; go.disabled = false; }
+    });
+  });
+  if (rejectDupes) rejectDupes.addEventListener("click", () => {
+    const reason = reasonField("dupes");
+    const go = el("button", { class: "danger", disabled: true }, "Reject duplicates");
+    const derr = el("div", { class: "msg error", hidden: true });
+    const progress = el("div", { class: "muted" });
+    reason.text.addEventListener("input", () => { go.disabled = reason.text.value.trim().length < 5; });
+    const dlg = overlay([
+      el("h2", {}, `Reject ${others.length} duplicate submission${others.length > 1 ? "s" : ""}?`),
+      derr,
+      el("p", {}, "This submission stays pending; the others are rejected with the reason below."),
+      reason.node, progress,
+      el("div", { class: "actions" }, el("button", { onclick: () => dlg.close() }, "Cancel"), go)]);
+    reason.text.focus();
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      const text = reason.text.value.trim();
+      if (text.length < 5) {
+        derr.textContent = "Please give a reason of at least 5 characters.";
+        derr.hidden = false; go.disabled = false; return;
+      }
+      const results = await runBulk("reject", others.map(r => r.submission_id),
+                                    { reason: text }, progress);
+      const ok = results.filter(r => r.ok).length;
+      dlg.close(); changed = true; close();
+      toast(`Rejected ${ok} duplicate${ok === 1 ? "" : "s"}.`);
     });
   });
 }

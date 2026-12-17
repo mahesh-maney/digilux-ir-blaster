@@ -171,6 +171,9 @@ class LambdaStack(Stack):
             "RATE_LIMIT_TABLE": rate_limit_table.table_name,
             "IDEMPOTENCY_TABLE": idempotency_table.table_name,
             "SUBSCRIPTIONS_TABLE": config.get("subscriptionsTable", ""),
+            "DEVICE_DATA_TABLE": config.get("deviceDataTable", "digilux_device_data"),
+            "DEVICE_INVENTORY_TABLE": config.get("deviceInventoryTable",
+                                                 "digilux_device_inventory"),
             "VERIFY_CONTROLLER": str(config.get("verifyController", True)).lower(),
             "CONTROLLER_THING_TYPES": ",".join(
                 config.get("controllerThingTypes", ["digilux-network-controller"])),
@@ -358,6 +361,20 @@ class LambdaStack(Stack):
         subscriptions_table = _import_subscriptions(self, config)
         if subscriptions_table is not None:
             subscriptions_table.grant_read_data(write_role)
+
+        # App-invoked learns verify device ownership against the platform's
+        # device tables (read-only; the tables are platform-owned).
+        device_tables = [name for name in (
+            config.get("deviceDataTable", "digilux_device_data"),
+            config.get("deviceInventoryTable", "digilux_device_inventory")) if name]
+        write_role.add_to_policy(iam.PolicyStatement(
+            actions=["dynamodb:GetItem", "dynamodb:Query",
+                     "dynamodb:DescribeTable"],
+            resources=[f"arn:aws:dynamodb:{self.region}:{self.account}:table/{name}"
+                       for name in device_tables]
+                      + [f"arn:aws:dynamodb:{self.region}:{self.account}:table/{name}/index/*"
+                         for name in device_tables],
+        ))
         write_role.add_to_policy(iam.PolicyStatement(
             actions=["iot:DescribeThing", "iot:ListThingPrincipals",
                      "iot:DescribeCertificate", "iot:ListAttachedPolicies"],

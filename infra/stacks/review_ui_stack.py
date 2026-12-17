@@ -22,9 +22,13 @@ from aws_cdk import (
 from constructs import Construct
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from review_ui.render import logo_data_uri, render  # noqa: E402
+from review_ui.render import logo_data_uri, render, render_docs  # noqa: E402
 
 PAGE_KEY = "review/index.html"
+DOCS_KEY = "docs/index.html"
+SPEC_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "openapi", "openapi.json")
 
 
 class ReviewUiStack(Stack):
@@ -43,6 +47,8 @@ class ReviewUiStack(Stack):
             "logoAlt": config.get("reviewUiLogoAlt", "Digilux"),
         })
         self.page_key = PAGE_KEY
+        docs_html, self.docs_content_security_policy = render_docs(SPEC_PATH)
+        self.docs_key = DOCS_KEY
 
         self.bucket = s3.Bucket(
             self, "ReviewUiBucket",
@@ -65,5 +71,16 @@ class ReviewUiStack(Stack):
             cache_control=[s3deploy.CacheControl.from_string("no-cache")],
             # Served by the API as the Content-Security-Policy header.
             metadata={"csp": self.content_security_policy},
-            prune=True,
+            prune=False,
+        )
+
+        # Swagger UI for the API contract. Same private bucket, served at /docs.
+        s3deploy.BucketDeployment(
+            self, "ApiDocsPage",
+            destination_bucket=self.bucket,
+            sources=[s3deploy.Source.data(DOCS_KEY, docs_html)],
+            content_type="text/html; charset=utf-8",
+            cache_control=[s3deploy.CacheControl.from_string("no-cache")],
+            metadata={"csp": self.docs_content_security_policy},
+            prune=False,
         )

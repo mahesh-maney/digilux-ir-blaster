@@ -56,6 +56,7 @@ class ApiStack(Stack):
         review_fn: lambda_.Function,
         review_ui_bucket: s3.IBucket | None = None,
         review_ui_key: str = "review/index.html",
+        docs_key: str = "docs/index.html",
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -153,13 +154,15 @@ class ApiStack(Stack):
         # ── the review web page (private S3, same origin as the API) ───────
         if review_ui_bucket is not None:
             self._review_page(review_ui_bucket, review_ui_key)
+            self._docs_page(review_ui_bucket, docs_key)
 
-        # ── controller routes (AWS signature) ─────────────────────────────
-        controller_auth = dict(authorization_type=apigw.AuthorizationType.IAM)
+        # ── app learn/download (Cognito access token) ─────────────────────
+        # The Flutter app invokes both; the controller role below is retained
+        # for device credentials but no longer authorizes these routes.
         download = codes.add_resource("download").add_method(
-            "POST", codes_integration, **controller_auth)
+            "POST", codes_integration, **write_kwargs)
         learn = codes.add_resource("learn").add_method(
-            "POST", apigw.LambdaIntegration(learn_fn, proxy=True), **controller_auth)
+            "POST", apigw.LambdaIntegration(learn_fn, proxy=True), **write_kwargs)
 
         # The role the IoT credentials provider assumes for a controller. It
         # can invoke the two controller routes and nothing else; the Lambda
@@ -246,3 +249,56 @@ class ApiStack(Stack):
                 apigw.MethodResponse(status_code="502"),
             ],
         )
+
+    def _docs_page(self, bucket: s3.IBucket, key: str) -> None:
+        """GET /docs -> the Swagger UI page, read from the same private bucket."""
+        role = iam.Role(
+            self, "DocsPageReadRole",
+            assumed_by=iam.ServicePrincipal("apigateway.amazonaws.com"),
+            description="IR API: read the API docs page from its private bucket",
+        )
+        bucket.grant_read(role, key)
+        headers = {
+            "Content-Type": "integration.response.header.Content-Type",
+            "Cache-Control": "'no-cache'",
+            "Content-Security-Policy": "integration.response.header.x-amz-meta-csp",
+            "X-Content-Type-Options": "'nosniff'",
+            "X-Frame-Options": "'DENY'",
+            "Referrer-Policy": "'no-referrer'",
+            "Strict-Transport-Security": "'max-age=31536000'",
+        }
+        integration = apigw.AwsIntegration(
+            service="s3",
+            integration_http_method="GET",
+            path=f"{bucket.bucket_name}/{key}",
+            options=apigw.IntegrationOptions(
+                credentials_role=role,
+                integration_responses=[
+                    apigw.IntegrationResponse(
+                        status_code="200",
+                        response_parameters={f"method.response.header.{k}": v
+                                             for k, v in headers.items()},
+                    ),
+                    apigw.IntegrationResponse(
+                        status_code="404", selection_pattern=r"4\d{2}",
+                        response_templates={"application/json": '{"message":"Not found"}'},
+                    ),
+                    apigw.IntegrationResponse(
+                        status_code="502", selection_pattern=r"5\d{2}",
+                        response_templates={"application/json": '{"message":"Page unavailable"}'},
+                    ),
+                ],
+            ),
+        )
+        self.rest_api.root.add_resource("docs").add_method(
+            "GET", integration,
+            authorization_type=apigw.AuthorizationType.NONE,
+            method_responses=[
+                apigw.MethodResponse(status_code="200", response_parameters={
+                    f"method.response.header.{k}": True for k in headers}),
+                apigw.MethodResponse(status_code="404"),
+                apigw.MethodResponse(status_code="502"),
+            ],
+        )
+        CfnOutput(self, "ApiDocsUrl", value=f"{self.rest_api.url}docs",
+                  description="Swagger UI for the IR API")
