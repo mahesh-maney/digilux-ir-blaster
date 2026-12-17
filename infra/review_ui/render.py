@@ -89,27 +89,94 @@ DOCS_TEMPLATE = """<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Digilux IR API</title>
   <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css">
-  <style>body { margin: 0; } .topbar { display: none; }</style>
+  <style>
+    body { margin: 0; }
+    .topbar { display: none; }
+    #authbar { display: flex; gap: 12px; align-items: center; padding: 10px 16px;
+               font: 14px sans-serif; background: #1f2937; color: #fff; }
+    #authbar button { font: inherit; padding: 6px 12px; border-radius: 4px; border: 0;
+                      background: #2563eb; color: #fff; cursor: pointer; }
+    #authbar .err { color: #fca5a5; }
+  </style>
 </head>
 <body>
+  <div id="authbar">
+    <strong>Digilux IR API</strong>
+    <span id="who"></span>
+    <button id="signin" type="button">Sign in with Digilux</button>
+  </div>
   <div id="swagger-ui"></div>
   <script src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"></script>
   <script>
-    window.onload = () => {
+    const TOKEN_KEY = "ir.docsToken";
+    const clientId = "__CLIENT__";
+    const redirectUrl = () => location.origin
+      + location.pathname.replace(/\/docs\/?$/, "/docs/oauth2-redirect.html");
+    const b64url = (bytes) => btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const token = () => sessionStorage.getItem(TOKEN_KEY);
+
+    async function signIn() {
+      const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+      sessionStorage.setItem("ir.docsVerifier", verifier);
+      sessionStorage.setItem("ir.docsState", state);
+      const params = new URLSearchParams({
+        client_id: clientId, response_type: "code",
+        scope: "openid email smarthome_server/read smarthome_server/write",
+        redirect_uri: redirectUrl(),
+        code_challenge: b64url(new Uint8Array(digest)),
+        code_challenge_method: "S256", state,
+      });
+      location.assign("https://auth.digilux.co.in/oauth2/authorize?" + params.toString());
+    }
+
+    async function exchange(code, state) {
+      if (state !== sessionStorage.getItem("ir.docsState")) throw new Error("Sign-in state mismatch");
+      const res = await fetch("https://auth.digilux.co.in/oauth2/token", {
+        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code", client_id: clientId, code,
+          redirect_uri: redirectUrl(),
+          code_verifier: sessionStorage.getItem("ir.docsVerifier") || "",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.access_token) throw new Error(data.error_description || "Sign-in failed");
+      sessionStorage.setItem(TOKEN_KEY, data.access_token);
+      history.replaceState({}, "", location.pathname);
+    }
+
+    function bar(message) {
+      const who = document.getElementById("who");
+      const btn = document.getElementById("signin");
+      if (token()) { who.textContent = "Signed in"; btn.textContent = "Sign out"; }
+      else { who.textContent = message || ""; btn.textContent = "Sign in with Digilux"; }
+    }
+
+    function boot() {
       const ui = SwaggerUIBundle({
-        spec: __SPEC__,
-        dom_id: "#swagger-ui",
-        deepLinking: true,
-        persistAuthorization: true,
-        defaultModelsExpandDepth: -1,
-        oauth2RedirectUrl: location.origin
-          + location.pathname.replace(/\/docs\/?$/, "/docs/oauth2-redirect.html")
+        spec: __SPEC__, dom_id: "#swagger-ui",
+        deepLinking: true, persistAuthorization: true, defaultModelsExpandDepth: -1,
       });
-      ui.initOAuth({
-        clientId: "__CLIENT__",
-        scopes: "openid email smarthome_server/read smarthome_server/write",
-        usePkceWithAuthorizationCodeGrant: true
-      });
+      if (token()) ui.preauthorizeApiKey("cognito", token());
+      bar("");
+      document.getElementById("signin").onclick = () => {
+        if (token()) { sessionStorage.removeItem(TOKEN_KEY); location.reload(); }
+        else signIn();
+      };
+    }
+
+    window.onload = async () => {
+      const q = new URLSearchParams(location.search);
+      if (q.has("code")) {
+        try { await exchange(q.get("code"), q.get("state")); }
+        catch (e) { bar(e.message); }
+      } else if (q.has("error")) {
+        bar(q.get("error_description") || q.get("error"));
+      }
+      boot();
     };
   </script>
 </body>
@@ -123,24 +190,13 @@ DOCS_CSP = ("default-src 'none'; script-src https://unpkg.com 'unsafe-inline'; "
 
 REDIRECT_HTML = """<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>OAuth redirect</title></head>
+<head><meta charset="utf-8"><title>Signing in…</title></head>
 <body>
 <script>
   "use strict";
   (function () {
-    const oauth2 = window.opener.swaggerUIRedirectOauth2;
-    const redirectUrl = oauth2.redirectUrl;
-    const raw = /code|token|error/.test(window.location.hash)
-      ? window.location.hash.substring(1) : location.search.substring(1);
-    const query = raw ? JSON.parse('{"' + raw.replace(/&/g, '","')
-      .replace(/=/g, '":"') + '"}', (key, value) =>
-        key === "" ? value : decodeURIComponent(value)) : {};
-    const isValid = query.state === oauth2.state;
-    window.opener.swaggerUIRedirectOauth2.callback({
-      auth: oauth2, token: query, isValid: isValid, redirectUrl: redirectUrl
-    });
-    if (!isValid) alert("Invalid OAuth state");
-    window.close();
+    const q = location.search.substring(1);
+    location.replace("/docs" + (q ? "?" + q : ""));
   })();
 </script>
 </body>
@@ -149,11 +205,7 @@ REDIRECT_HTML = """<!doctype html>
 
 
 def render_docs(spec_path: str, client_id: str) -> tuple[str, str, str]:
-    """Return (html, content_security_policy, oauth_redirect_html).
-
-    The OpenAPI document is embedded; Swagger UI runs the Cognito authorization
-    code flow with PKCE, so no credentials are in the page.
-    """
+    """Return (html, content_security_policy, oauth_redirect_html)."""
     with open(spec_path, encoding="utf-8") as fh:
         spec = json.load(fh)
     html = DOCS_TEMPLATE.replace("__SPEC__", json.dumps(spec)).replace(

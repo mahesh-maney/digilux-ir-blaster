@@ -5,148 +5,422 @@
     "version": "1.0.0",
     "description": "IR code repository for the Digilux platform. The mobile app learns codes (reviewed before publication) and downloads approved codes. Authentication is a Cognito access token; use Authorize to paste one."
   },
-  "servers": [{"url": "/dev", "description": "Dev stage"}],
-  "security": [{"cognito": []}],
+  "servers": [
+    {
+      "url": "/dev",
+      "description": "Dev stage"
+    }
+  ],
+  "security": [
+    {
+      "cognito": []
+    }
+  ],
   "components": {
     "securitySchemes": {
       "cognito": {
-        "type": "oauth2",
-        "description": "Cognito sign-in (authorization code + PKCE). Use Authorize; the access token is sent as Bearer.",
-        "flows": {
-          "authorizationCode": {
-            "authorizationUrl": "https://auth.digilux.co.in/oauth2/authorize",
-            "tokenUrl": "https://auth.digilux.co.in/oauth2/token",
-            "scopes": {
-              "openid": "Sign-in",
-              "email": "Email label",
-              "smarthome_server/read": "Read the catalog and codes",
-              "smarthome_server/write": "Learn, download and review"
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization",
+        "description": "Attached automatically by the Sign in button (raw Cognito access token)."
+      }
+    },
+    "parameters": {
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "NextToken": {
+        "name": "next_token",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "DeviceType": {
+        "name": "device_type",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "example": "TV"
+        }
+      },
+      "ManufacturerQuery": {
+        "name": "manufacturer",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "example": "Samsung"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed request",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing or expired token",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Missing scope or permission",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Not found",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Rate limited",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
             }
           }
         }
       }
     },
-    "parameters": {
-      "Limit": {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 200}},
-      "NextToken": {"name": "next_token", "in": "query", "schema": {"type": "string"}},
-      "DeviceType": {"name": "device_type", "in": "query", "required": true, "schema": {"type": "string", "example": "TV"}},
-      "ManufacturerQuery": {"name": "manufacturer", "in": "query", "schema": {"type": "string", "example": "Samsung"}}
-    },
-    "responses": {
-      "BadRequest": {"description": "Malformed request", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "Unauthorized": {"description": "Missing or expired token", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "Forbidden": {"description": "Missing scope or permission", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "NotFound": {"description": "Not found", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "RateLimited": {"description": "Rate limited", "headers": {"Retry-After": {"schema": {"type": "integer"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
-    },
     "schemas": {
       "Envelope": {
         "type": "object",
-        "required": ["success", "code", "message", "data"],
+        "required": [
+          "success",
+          "code",
+          "message",
+          "data"
+        ],
         "properties": {
-          "success": {"type": "boolean"},
-          "code": {"type": "string"},
-          "message": {"type": "string"},
+          "success": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
           "data": {}
         }
       },
       "Error": {
         "type": "object",
-        "required": ["success", "code", "message", "data"],
+        "required": [
+          "success",
+          "code",
+          "message",
+          "data"
+        ],
         "properties": {
-          "success": {"const": false},
-          "code": {"type": "string", "pattern": "^DGIR[0-9]{3}$", "example": "DGIR001"},
-          "message": {"type": "string", "example": "Request is malformed or missing required fields"},
-          "data": {"type": "null"},
-          "details": {"type": "object", "additionalProperties": true}
+          "success": {
+            "const": false
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^DGIR[0-9]{3}$",
+            "example": "DGIR001"
+          },
+          "message": {
+            "type": "string",
+            "example": "Request is malformed or missing required fields"
+          },
+          "data": {
+            "type": "null"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true
+          }
         }
       },
       "Manufacturer": {
         "type": "object",
-        "required": ["name", "id"],
-        "properties": {"name": {"type": "string", "example": "SAMSUNG"}, "id": {"type": "integer", "example": 1}}
+        "required": [
+          "name",
+          "id"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "SAMSUNG"
+          },
+          "id": {
+            "type": "integer",
+            "example": 1
+          }
+        }
       },
       "Metadata": {
         "type": "object",
         "description": "Free-form metadata. Excluded from identity and merges last-write on repeat learns.",
         "maxProperties": 50,
         "additionalProperties": true,
-        "propertyNames": {"pattern": "^[A-Za-z0-9_]{1,64}$"}
+        "propertyNames": {
+          "pattern": "^[A-Za-z0-9_]{1,64}$"
+        }
       },
       "ButtonCode": {
         "oneOf": [
           {
             "type": "object",
-            "required": ["format", "data"],
+            "required": [
+              "format",
+              "data"
+            ],
             "properties": {
-              "format": {"const": "DECODED"},
-              "protocol": {"type": "string", "example": "SAMSUNG32"},
-              "frequency_hz": {"type": "integer", "minimum": 20000, "maximum": 60000, "default": 38000},
-              "bit_length": {"type": "integer", "minimum": 1, "maximum": 2048},
-              "data": {"type": "string", "pattern": "^[0-9a-fA-F]+$", "example": "E0E040BF"},
-              "repeat_count": {"type": "integer", "minimum": 0, "maximum": 100, "default": 0},
-              "metadata": {"$ref": "#/components/schemas/Metadata"}
+              "format": {
+                "const": "DECODED"
+              },
+              "protocol": {
+                "type": "string",
+                "example": "SAMSUNG32"
+              },
+              "frequency_hz": {
+                "type": "integer",
+                "minimum": 20000,
+                "maximum": 60000,
+                "default": 38000
+              },
+              "bit_length": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2048
+              },
+              "data": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]+$",
+                "example": "E0E040BF"
+              },
+              "repeat_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "default": 0
+              },
+              "metadata": {
+                "$ref": "#/components/schemas/Metadata"
+              }
             }
           },
           {
             "type": "object",
-            "required": ["format", "data"],
+            "required": [
+              "format",
+              "data"
+            ],
             "properties": {
-              "format": {"const": "RAW"},
-              "frequency_hz": {"type": "integer", "minimum": 20000, "maximum": 60000},
-              "timing_unit": {"const": "us"},
-              "starts_with": {"enum": ["MARK", "SPACE"]},
-              "data": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 2000000}},
-              "repeat_count": {"type": "integer", "minimum": 0, "maximum": 100},
-              "metadata": {"$ref": "#/components/schemas/Metadata"}
+              "format": {
+                "const": "RAW"
+              },
+              "frequency_hz": {
+                "type": "integer",
+                "minimum": 20000,
+                "maximum": 60000
+              },
+              "timing_unit": {
+                "const": "us"
+              },
+              "starts_with": {
+                "enum": [
+                  "MARK",
+                  "SPACE"
+                ]
+              },
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2000000
+                }
+              },
+              "repeat_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "metadata": {
+                "$ref": "#/components/schemas/Metadata"
+              }
             }
           }
         ]
       },
       "LearnedCode": {
         "type": "object",
-        "required": ["device_id", "manufacturer", "device_type", "model_number", "button_id", "button_code"],
+        "required": [
+          "device_id",
+          "manufacturer",
+          "device_type",
+          "model_number",
+          "button_id",
+          "button_code"
+        ],
         "properties": {
-          "device_id": {"type": "string", "maxLength": 128, "example": "0f0e1d2c-…"},
-          "manufacturer": {"type": "string", "example": "Samsung"},
-          "device_type": {"type": "string", "example": "TV"},
-          "model_number": {"type": "string", "example": "UA43AU7700"},
-          "button_id": {"type": "string", "example": "POWER_TOGGLE"},
-          "namespace": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "default": "GENERAL"},
-          "button_code": {"$ref": "#/components/schemas/ButtonCode"}
+          "device_id": {
+            "type": "string",
+            "maxLength": 128,
+            "example": "0f0e1d2c-\u2026"
+          },
+          "manufacturer": {
+            "type": "string",
+            "example": "Samsung"
+          },
+          "device_type": {
+            "type": "string",
+            "example": "TV"
+          },
+          "model_number": {
+            "type": "string",
+            "example": "UA43AU7700"
+          },
+          "button_id": {
+            "type": "string",
+            "example": "POWER_TOGGLE"
+          },
+          "namespace": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "default": "GENERAL"
+          },
+          "button_code": {
+            "$ref": "#/components/schemas/ButtonCode"
+          }
         }
       },
       "Code": {
         "type": "object",
         "properties": {
-          "button_name": {"type": "string"},
-          "operation_id": {"type": "integer"},
-          "button_code": {"$ref": "#/components/schemas/ButtonCode"},
-          "code_hash": {"type": "string"},
-          "namespace": {"type": "string"},
-          "legacy_code": {"type": ["integer", "null"]}
+          "button_name": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "integer"
+          },
+          "button_code": {
+            "$ref": "#/components/schemas/ButtonCode"
+          },
+          "code_hash": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "legacy_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
         }
       },
       "SubmissionSummary": {
         "type": "object",
         "properties": {
-          "submission_id": {"type": "string"},
-          "review_status": {"enum": ["PENDING", "APPROVED", "REJECTED", "SUPERSEDED"]},
-          "manufacturer": {"type": "string"},
-          "device_type": {"type": "string"},
-          "model_number": {"type": "string"},
-          "button_name": {"type": "string"},
-          "operation_id": {"type": ["integer", "null"]},
-          "button_status": {"enum": ["KNOWN", "NEW_BUTTON"]},
-          "namespace": {"type": "string"},
-          "master_comparison": {"enum": ["NO_MASTER", "SAME_AS_MASTER", "DIFFERS_FROM_MASTER"]},
-          "submitted_by": {"type": "string"},
-          "submission_count": {"type": "integer"},
-          "controller_count": {"type": "integer"},
-          "code_hash": {"type": "string"},
-          "first_submitted_at": {"type": "string"},
-          "last_submitted_at": {"type": "string"},
-          "queued_at": {"type": "string"}
+          "submission_id": {
+            "type": "string"
+          },
+          "review_status": {
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "REJECTED",
+              "SUPERSEDED"
+            ]
+          },
+          "manufacturer": {
+            "type": "string"
+          },
+          "device_type": {
+            "type": "string"
+          },
+          "model_number": {
+            "type": "string"
+          },
+          "button_name": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "button_status": {
+            "enum": [
+              "KNOWN",
+              "NEW_BUTTON"
+            ]
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "master_comparison": {
+            "enum": [
+              "NO_MASTER",
+              "SAME_AS_MASTER",
+              "DIFFERS_FROM_MASTER"
+            ]
+          },
+          "submitted_by": {
+            "type": "string"
+          },
+          "submission_count": {
+            "type": "integer"
+          },
+          "controller_count": {
+            "type": "integer"
+          },
+          "code_hash": {
+            "type": "string"
+          },
+          "first_submitted_at": {
+            "type": "string"
+          },
+          "last_submitted_at": {
+            "type": "string"
+          },
+          "queued_at": {
+            "type": "string"
+          }
         }
       }
     }
@@ -157,17 +431,70 @@
         "summary": "List manufacturers",
         "description": "Returns {name,id} objects. Optional device_type filter.",
         "operationId": "listManufacturers",
-        "x-scopes": ["smarthome_server/read"],
+        "x-scopes": [
+          "smarthome_server/read"
+        ],
         "parameters": [
-          {"name": "device_type", "in": "query", "schema": {"type": "string"}},
-          {"$ref": "#/components/parameters/Limit"},
-          {"$ref": "#/components/parameters/NextToken"}
+          {
+            "name": "device_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/NextToken"
+          }
         ],
         "responses": {
-          "200": {"description": "Manufacturers", "content": {"application/json": {"schema": {"allOf": [{"$ref": "#/components/schemas/Envelope"}, {"type": "object", "properties": {"data": {"type": "object", "properties": {"manufacturers": {"type": "array", "items": {"$ref": "#/components/schemas/Manufacturer"}}, "next_token": {"type": ["string", "null"]}}}}}]}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "429": {"$ref": "#/components/responses/RateLimited"}
+          "200": {
+            "description": "Manufacturers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "manufacturers": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/Manufacturer"
+                              }
+                            },
+                            "next_token": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
         }
       }
     },
@@ -176,46 +503,150 @@
         "summary": "List device types",
         "description": "With a manufacturer: the types that manufacturer has. Without: the five firmware endpoint types as {name, endpoint_type}.",
         "operationId": "listDeviceTypes",
-        "x-scopes": ["smarthome_server/read"],
-        "parameters": [{"$ref": "#/components/parameters/ManufacturerQuery"}],
-        "responses": {"200": {"description": "Device types"}, "401": {"$ref": "#/components/responses/Unauthorized"}, "429": {"$ref": "#/components/responses/RateLimited"}}
+        "x-scopes": [
+          "smarthome_server/read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ManufacturerQuery"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Device types"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
       }
     },
     "/api/v1/ir/models": {
       "get": {
         "summary": "List models",
         "operationId": "listModels",
-        "x-scopes": ["smarthome_server/read"],
-        "parameters": [
-          {"name": "manufacturer", "in": "query", "required": true, "schema": {"type": "string"}},
-          {"$ref": "#/components/parameters/DeviceType"},
-          {"$ref": "#/components/parameters/Limit"},
-          {"$ref": "#/components/parameters/NextToken"}
+        "x-scopes": [
+          "smarthome_server/read"
         ],
-        "responses": {"200": {"description": "Models"}, "401": {"$ref": "#/components/responses/Unauthorized"}, "429": {"$ref": "#/components/responses/RateLimited"}}
+        "parameters": [
+          {
+            "name": "manufacturer",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/DeviceType"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/NextToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Models"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
       }
     },
     "/api/v1/ir/buttons": {
       "get": {
         "summary": "Button dictionary",
         "operationId": "listButtons",
-        "x-scopes": ["smarthome_server/read"],
-        "parameters": [{"$ref": "#/components/parameters/DeviceType"}, {"$ref": "#/components/parameters/Limit"}, {"$ref": "#/components/parameters/NextToken"}],
-        "responses": {"200": {"description": "Buttons with operation_id and display_name"}, "401": {"$ref": "#/components/responses/Unauthorized"}, "429": {"$ref": "#/components/responses/RateLimited"}}
+        "x-scopes": [
+          "smarthome_server/read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceType"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/NextToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Buttons with operation_id and display_name"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
       }
     },
     "/api/v1/ir/codes": {
       "get": {
         "summary": "Approved codes for a model",
         "operationId": "getCodes",
-        "x-scopes": ["smarthome_server/read"],
-        "parameters": [
-          {"name": "manufacturer", "in": "query", "required": true, "schema": {"type": "string"}},
-          {"$ref": "#/components/parameters/DeviceType"},
-          {"name": "model_number", "in": "query", "required": true, "schema": {"type": "string"}},
-          {"name": "button_id", "in": "query", "schema": {"type": "string"}}
+        "x-scopes": [
+          "smarthome_server/read"
         ],
-        "responses": {"200": {"description": "Codes", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Envelope"}}}}, "404": {"$ref": "#/components/responses/NotFound"}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+        "parameters": [
+          {
+            "name": "manufacturer",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/DeviceType"
+          },
+          {
+            "name": "model_number",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "button_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Codes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
       }
     },
     "/api/v1/ir/codes/learn": {
@@ -223,17 +654,106 @@
         "summary": "Learn a code (submission)",
         "description": "Records a submission for review. No business rule rejects a code; unknown buttons become NEW_BUTTON.",
         "operationId": "learnCode",
-        "x-scopes": ["smarthome_server/write"],
-        "parameters": [{"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{8,128}$"}}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LearnedCode"}, "example": {"device_id": "0f0e1d2c-…", "manufacturer": "Samsung", "device_type": "TV", "model_number": "UA43AU7700", "button_id": "POWER_TOGGLE", "button_code": {"format": "DECODED", "protocol": "SAMSUNG32", "frequency_hz": 38000, "bit_length": 32, "data": "E0E040BF", "metadata": {"captured_by": "remote-3"}}}}}},
+        "x-scopes": [
+          "smarthome_server/write"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LearnedCode"
+              },
+              "example": {
+                "device_id": "0f0e1d2c-\u2026",
+                "manufacturer": "Samsung",
+                "device_type": "TV",
+                "model_number": "UA43AU7700",
+                "button_id": "POWER_TOGGLE",
+                "button_code": {
+                  "format": "DECODED",
+                  "protocol": "SAMSUNG32",
+                  "frequency_hz": 38000,
+                  "bit_length": 32,
+                  "data": "E0E040BF",
+                  "metadata": {
+                    "captured_by": "remote-3"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
-          "202": {"description": "Submission accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Envelope"}, "example": {"success": true, "code": "IR_CODE_SUBMITTED", "message": "IR code received and awaiting review", "data": {"submission_id": "…", "review_status": "PENDING", "button_name": "POWER_TOGGLE", "operation_id": 1, "button_status": "KNOWN", "device_id": "0f0e1d2c-…", "device_verified": true, "submitted_by_user_id": "…", "action": "SUBMITTED"}}}}},
-          "400": {"$ref": "#/components/responses/BadRequest"},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "409": {"description": "Idempotency key reused with a different payload", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-          "422": {"description": "Invalid button_code", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-          "429": {"$ref": "#/components/responses/RateLimited"}
+          "202": {
+            "description": "Submission accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                },
+                "example": {
+                  "success": true,
+                  "code": "IR_CODE_SUBMITTED",
+                  "message": "IR code received and awaiting review",
+                  "data": {
+                    "submission_id": "\u2026",
+                    "review_status": "PENDING",
+                    "button_name": "POWER_TOGGLE",
+                    "operation_id": 1,
+                    "button_status": "KNOWN",
+                    "device_id": "0f0e1d2c-\u2026",
+                    "device_verified": true,
+                    "submitted_by_user_id": "\u2026",
+                    "action": "SUBMITTED"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Idempotency key reused with a different payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid button_code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
         }
       }
     },
@@ -241,62 +761,286 @@
       "post": {
         "summary": "Download a model's approved codes",
         "operationId": "downloadCodes",
-        "x-scopes": ["smarthome_server/write"],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["manufacturer", "device_type", "model_number"], "properties": {"manufacturer": {"type": "string"}, "device_type": {"type": "string"}, "model_number": {"type": "string"}, "button_id": {"type": "string"}, "after_operation_id": {"type": "integer"}}}}}},
-        "responses": {"200": {"description": "Codes in operation_id order", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Envelope"}}}}, "404": {"$ref": "#/components/responses/NotFound"}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+        "x-scopes": [
+          "smarthome_server/write"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "manufacturer",
+                  "device_type",
+                  "model_number"
+                ],
+                "properties": {
+                  "manufacturer": {
+                    "type": "string"
+                  },
+                  "device_type": {
+                    "type": "string"
+                  },
+                  "model_number": {
+                    "type": "string"
+                  },
+                  "button_id": {
+                    "type": "string"
+                  },
+                  "after_operation_id": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Codes in operation_id order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
       }
     },
     "/api/v1/ir/submissions": {
       "get": {
         "summary": "List submissions",
         "operationId": "listSubmissions",
-        "x-scopes": ["smarthome_server/read"],
-        "parameters": [
-          {"name": "status", "in": "query", "schema": {"type": "string", "default": "PENDING"}},
-          {"$ref": "#/components/parameters/ManufacturerQuery"},
-          {"name": "device_type", "in": "query", "schema": {"type": "string"}},
-          {"$ref": "#/components/parameters/Limit"},
-          {"$ref": "#/components/parameters/NextToken"}
+        "x-scopes": [
+          "smarthome_server/read"
         ],
-        "responses": {"200": {"description": "Submissions"}, "401": {"$ref": "#/components/responses/Unauthorized"}, "403": {"$ref": "#/components/responses/Forbidden"}}
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "PENDING"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ManufacturerQuery"
+          },
+          {
+            "name": "device_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/NextToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Submissions"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
       }
     },
     "/api/v1/ir/submissions/{submission_id}": {
       "get": {
         "summary": "Submission detail",
         "operationId": "getSubmission",
-        "x-scopes": ["smarthome_server/read"],
-        "parameters": [{"name": "submission_id", "in": "path", "required": true, "schema": {"type": "string"}}],
-        "responses": {"200": {"description": "Submission and current master"}, "404": {"$ref": "#/components/responses/NotFound"}}
+        "x-scopes": [
+          "smarthome_server/read"
+        ],
+        "parameters": [
+          {
+            "name": "submission_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Submission and current master"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
       }
     },
     "/api/v1/ir/submissions/{submission_id}/approve": {
       "post": {
         "summary": "Approve a submission",
         "operationId": "approveSubmission",
-        "x-scopes": ["smarthome_server/write"],
-        "parameters": [{"name": "submission_id", "in": "path", "required": true, "schema": {"type": "string"}}],
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"note": {"type": "string"}, "replace_master": {"type": "boolean"}, "namespace": {"type": "string"}, "button_id": {"type": "string"}, "add_device_type": {"type": "boolean"}, "new_button": {"type": "object"}}}}}},
-        "responses": {"200": {"description": "Approved"}, "409": {"description": "Master exists or button decision required"}}
+        "x-scopes": [
+          "smarthome_server/write"
+        ],
+        "parameters": [
+          {
+            "name": "submission_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string"
+                  },
+                  "replace_master": {
+                    "type": "boolean"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "button_id": {
+                    "type": "string"
+                  },
+                  "add_device_type": {
+                    "type": "boolean"
+                  },
+                  "new_button": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved"
+          },
+          "409": {
+            "description": "Master exists or button decision required"
+          }
+        }
       }
     },
     "/api/v1/ir/submissions/{submission_id}/reject": {
       "post": {
         "summary": "Reject a submission",
         "operationId": "rejectSubmission",
-        "x-scopes": ["smarthome_server/write"],
-        "parameters": [{"name": "submission_id", "in": "path", "required": true, "schema": {"type": "string"}}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["reason"], "properties": {"reason": {"type": "string", "maxLength": 500}}}}}},
-        "responses": {"200": {"description": "Rejected"}, "400": {"$ref": "#/components/responses/BadRequest"}}
+        "x-scopes": [
+          "smarthome_server/write"
+        ],
+        "parameters": [
+          {
+            "name": "submission_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rejected"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
       }
     },
     "/api/v1/ir/submissions/bulk": {
       "post": {
         "summary": "Bulk approve or reject",
         "operationId": "bulkReview",
-        "x-scopes": ["smarthome_server/write"],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["action", "submission_ids"], "properties": {"action": {"enum": ["approve", "reject"]}, "submission_ids": {"type": "array", "maxItems": 50, "items": {"type": "string"}}, "reason": {"type": "string"}, "note": {"type": "string"}}}}}},
-        "responses": {"200": {"description": "Per-item results"}, "400": {"$ref": "#/components/responses/BadRequest"}}
+        "x-scopes": [
+          "smarthome_server/write"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action",
+                  "submission_ids"
+                ],
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "approve",
+                      "reject"
+                    ]
+                  },
+                  "submission_ids": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-item results"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
       }
     },
     "/review": {
@@ -305,7 +1049,11 @@
         "description": "Static page; no authorization at the edge. Its calls are authorized.",
         "operationId": "reviewPage",
         "security": [],
-        "responses": {"200": {"description": "HTML page"}}
+        "responses": {
+          "200": {
+            "description": "HTML page"
+          }
+        }
       }
     },
     "/docs": {
@@ -313,7 +1061,11 @@
         "summary": "This API documentation",
         "operationId": "apiDocs",
         "security": [],
-        "responses": {"200": {"description": "Swagger UI page"}}
+        "responses": {
+          "200": {
+            "description": "Swagger UI page"
+          }
+        }
       }
     },
     "/docs/oauth2-redirect.html": {
@@ -321,7 +1073,11 @@
         "summary": "OAuth redirect helper for Swagger UI",
         "operationId": "apiDocsOAuthRedirect",
         "security": [],
-        "responses": {"200": {"description": "OAuth2 redirect page"}}
+        "responses": {
+          "200": {
+            "description": "OAuth2 redirect page"
+          }
+        }
       }
     }
   }
