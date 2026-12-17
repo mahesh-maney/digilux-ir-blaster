@@ -42,6 +42,7 @@ class ReviewUiStack(Stack):
             "authMode": "cognito",
             "region": config["region"],
             "clientId": client_id,
+            "cognitoDomain": config.get("cognitoDomain", "https://auth.digilux.co.in"),
             "reviewerGroup": config.get("reviewerGroup", "admin"),
             "logo": logo_data_uri(config.get("reviewUiLogoFile")),
             "logoAlt": config.get("reviewUiLogoAlt", "Digilux"),

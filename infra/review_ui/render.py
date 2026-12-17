@@ -68,7 +68,7 @@ def render(settings: dict) -> tuple[str, str]:
 
     connect = ["'self'"]
     if settings.get("authMode") == "cognito":
-        connect.append(f"https://cognito-idp.{settings['region']}.amazonaws.com")
+        connect.append(settings.get("cognitoDomain", "https://auth.digilux.co.in"))
     csp = "; ".join((
         "default-src 'none'",
         f"script-src {_sha256(scripts[0])}",

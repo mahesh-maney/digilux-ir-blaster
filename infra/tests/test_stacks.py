@@ -412,8 +412,8 @@ html, csp = render({"authMode": "cognito", "region": "ap-south-1", "clientId": "
 script = _re.findall(r"<script>(.*?)</script>", html, flags=_re.S)[0]
 digest = "'sha256-" + _b64.b64encode(_hl.sha256(script.encode()).digest()).decode() + "'"
 check("CSP script hash matches the rendered script", f"script-src {digest}" in csp, csp)
-check("CSP allows only self and Cognito for calls",
-      "connect-src 'self' https://cognito-idp.ap-south-1.amazonaws.com" in csp, csp)
+check("CSP allows only self and the Cognito domain for calls",
+      f"connect-src 'self' {config.get('cognitoDomain', 'https://auth.digilux.co.in')}" in csp, csp)
 check("CSP: no unsafe-inline, no framing, images only as data:",
       "unsafe" not in csp and "frame-ancestors 'none'" in csp and "img-src data:" in csp, csp)
 check("logo from config is embedded as a data: URI",

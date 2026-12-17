@@ -189,25 +189,35 @@ const REJECT_PRESETS = [
   "Duplicate of an existing code",
 ];
 
-// ── session ────────────────────────────────────────────────────────────────
+// ── session (OAuth authorization code + PKCE; access token only) ──────────
 const store = window.sessionStorage;
 const session = {
-  get idToken() { return store.getItem("ir.idToken"); },
+  get accessToken() { return store.getItem("ir.accessToken"); },
   get refreshToken() { return store.getItem("ir.refreshToken"); },
   get expiresAt() { return Number(store.getItem("ir.expiresAt") || 0); },
   get username() { return store.getItem("ir.username"); },
-  save(result, username) {
-    if (result.IdToken) store.setItem("ir.idToken", result.IdToken);
-    if (result.RefreshToken) store.setItem("ir.refreshToken", result.RefreshToken);
-    store.setItem("ir.expiresAt", String(Date.now() + (result.ExpiresIn || 3600) * 1000));
-    if (username) store.setItem("ir.username", username);
+  save(result) {
+    if (result.access_token) store.setItem("ir.accessToken", result.access_token);
+    if (result.refresh_token) store.setItem("ir.refreshToken", result.refresh_token);
+    store.setItem("ir.expiresAt", String(Date.now() + (result.expires_in || 3600) * 1000));
+    const c = claims();
+    const name = c.username || c["cognito:username"] || c.sub;
+    if (name) store.setItem("ir.username", name);
   },
-  clear() { ["ir.idToken", "ir.refreshToken", "ir.expiresAt", "ir.username"].forEach(k => store.removeItem(k)); },
+  clear() {
+    ["ir.accessToken", "ir.refreshToken", "ir.expiresAt", "ir.username",
+     "ir.pkce", "ir.state"].forEach(k => store.removeItem(k));
+  },
 };
 
+function b64url(bytes) {
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 function claims() {
-  const token = session.idToken;
-  if (!token) return {};
+  const token = session.accessToken;
+  if (!token || token === "local") return {};
   try {
     const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
     return JSON.parse(decodeURIComponent(escape(atob(part + "=".repeat((4 - part.length % 4) % 4)))));
@@ -226,31 +236,69 @@ function canReview() {
     : (store.getItem("ir.localGroups") ?? GROUP).split(/[\s,]+/).filter(Boolean);
   return g.includes(GROUP);
 }
-function displayName() { const c = claims(); return c.email || c["cognito:username"] || session.username || ""; }
+function displayName() {
+  const c = claims();
+  return c.username || c["cognito:username"] || c.sub || session.username || "";
+}
 
-async function cognito(target, body) {
-  const res = await fetch(`https://cognito-idp.${CONFIG.region}.amazonaws.com/`, {
+function redirectUri() { return location.origin + location.pathname.replace(/\/$/, ""); }
+
+async function startSignIn() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const challenge = b64url(new Uint8Array(digest));
+  const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  store.setItem("ir.pkce", verifier);
+  store.setItem("ir.state", state);
+  const params = new URLSearchParams({
+    client_id: CONFIG.clientId,
+    response_type: "code",
+    scope: "openid email smarthome_server/read smarthome_server/write",
+    redirect_uri: redirectUri(),
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    state: state,
+  });
+  location.assign(CONFIG.cognitoDomain + "/oauth2/authorize?" + params.toString());
+}
+
+async function exchangeCode(code, state) {
+  if (!state || state !== store.getItem("ir.state")) {
+    throw new Error("Sign-in state mismatch. Please try again.");
+  }
+  const verifier = store.getItem("ir.pkce");
+  if (!verifier) throw new Error("Sign-in session expired. Please try again.");
+  const res = await fetch(CONFIG.cognitoDomain + "/oauth2/token", {
     method: "POST",
-    headers: { "Content-Type": "application/x-amz-json-1.1",
-               "X-Amz-Target": `AWSCognitoIdentityProviderService.${target}` },
-    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code", client_id: CONFIG.clientId, code: code,
+      redirect_uri: redirectUri(), code_verifier: verifier,
+    }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data.message || data.__type || `Sign-in failed (${res.status})`);
-    err.type = (data.__type || "").split("#").pop();
-    throw err;
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error_description || data.error || "Sign-in failed");
   }
-  return data;
+  store.removeItem("ir.pkce");
+  store.removeItem("ir.state");
+  session.save(data);
 }
 
 async function refreshSession() {
   if (CONFIG.authMode !== "cognito" || !session.refreshToken) return false;
   try {
-    const data = await cognito("InitiateAuth", {
-      AuthFlow: "REFRESH_TOKEN_AUTH", ClientId: CONFIG.clientId,
-      AuthParameters: { REFRESH_TOKEN: session.refreshToken } });
-    session.save(data.AuthenticationResult || {});
+    const res = await fetch(CONFIG.cognitoDomain + "/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token", client_id: CONFIG.clientId,
+        refresh_token: session.refreshToken,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) return false;
+    session.save(data);
     return true;
   } catch (e) { return false; }
 }
@@ -283,7 +331,7 @@ async function api(method, path, body, retried) {
     const localGroups = store.getItem("ir.localGroups") ?? GROUP;
     if (localGroups) headers["X-Local-Groups"] = localGroups;
   } else {
-    headers["Authorization"] = session.idToken || "";
+    headers["Authorization"] = session.accessToken || "";
   }
   const res = await fetch(API_BASE + path, { method, headers,
     body: body === undefined ? undefined : JSON.stringify(body) });
@@ -450,60 +498,42 @@ function signOut(message) {
   showLogin(message);
 }
 
-function showLogin(message, challenge) {
+function showLogin(message) {
   const err = el("div", { class: "msg error", hidden: !message || undefined }, message || "");
-  const user = el("input", { type: CONFIG.authMode === "local" ? "text" : "email", id: "u", autocomplete: "username", required: true });
-  const pass = el("input", { type: "password", id: "p", autocomplete: "current-password", required: CONFIG.authMode !== "local" || undefined });
-  const newPass = el("input", { type: "password", id: "np", autocomplete: "new-password" });
-  const submit = el("button", { class: "primary", type: "submit" }, challenge ? "Set password and sign in" : "Sign in");
-  const localGroups = el("input", { type: "text", id: "g", value: GROUP });
-
-  const form = el("form", { class: "login", onsubmit: async (ev) => {
-    ev.preventDefault();
-    err.hidden = true; submit.disabled = true;
-    try {
-      if (CONFIG.authMode === "local") {
-        store.setItem("ir.username", user.value.trim() || "local-reviewer");
-        store.setItem("ir.localGroups", localGroups.value.trim());
-        store.setItem("ir.idToken", "local");
-        return showApp();
-      }
-      if (challenge) {
-        const data = await cognito("RespondToAuthChallenge", {
-          ChallengeName: "NEW_PASSWORD_REQUIRED", ClientId: CONFIG.clientId, Session: challenge.session,
-          ChallengeResponses: { USERNAME: challenge.username, NEW_PASSWORD: newPass.value } });
-        session.save(data.AuthenticationResult, challenge.username);
-        return showApp();
-      }
-      const username = user.value.trim();
-      const data = await cognito("InitiateAuth", {
-        AuthFlow: "USER_PASSWORD_AUTH", ClientId: CONFIG.clientId,
-        AuthParameters: { USERNAME: username, PASSWORD: pass.value } });
-      if (data.ChallengeName === "NEW_PASSWORD_REQUIRED") {
-        return showLogin("", { session: data.Session, username });
-      }
-      if (data.ChallengeName) throw new Error(`This account needs "${data.ChallengeName}", which this page does not support yet.`);
-      session.save(data.AuthenticationResult, username);
+  if (CONFIG.authMode === "local") {
+    const user = el("input", { type: "text", id: "u", value: "local-reviewer", required: true });
+    const localGroups = el("input", { type: "text", id: "g", value: GROUP });
+    const submit = el("button", { class: "primary", type: "submit" }, "Sign in");
+    const form = el("form", { class: "login", onsubmit: (ev) => {
+      ev.preventDefault();
+      store.setItem("ir.username", user.value.trim() || "local-reviewer");
+      store.setItem("ir.localGroups", localGroups.value.trim());
+      store.setItem("ir.accessToken", "local");
       showApp();
-    } catch (e) {
-      err.textContent = e.type === "NotAuthorizedException" ? "Incorrect email or password." : e.message;
-      err.hidden = false;
-    } finally { submit.disabled = false; }
-  } },
+    } },
+      el("div", { class: "login-brand" }, brand()),
+      el("h1", {}, "IR code review"),
+      el("p", { class: "sub" }, "Local harness: any name signs in."),
+      err,
+      el("div", { class: "field" }, el("label", { for: "u" }, "Name"), user),
+      el("div", { class: "field" }, el("label", { for: "g" }, "Groups (comma-separated)"), localGroups),
+      submit);
+    mount(el("div", { class: "login-wrap" }, form));
+    user.focus();
+    return;
+  }
+  const button = el("button", { class: "primary", type: "button" }, "Sign in with Digilux");
+  button.addEventListener("click", async () => {
+    err.hidden = true; button.disabled = true;
+    try { await startSignIn(); }
+    catch (e) { err.textContent = e.message; err.hidden = false; button.disabled = false; }
+  });
+  mount(el("div", { class: "login-wrap" }, el("form", { class: "login", onsubmit: (ev) => ev.preventDefault() },
     el("div", { class: "login-brand" }, brand()),
     el("h1", {}, "IR code review"),
-    el("p", { class: "sub" }, challenge ? "Choose a new password to finish signing in." :
-      CONFIG.authMode === "local" ? "Local harness: any name signs in." : "Sign in with your Digilux admin account."),
-    err,
-    challenge ? el("div", { class: "field" }, el("label", { for: "np" }, "New password"), newPass) : [
-      el("div", { class: "field" }, el("label", { for: "u" }, CONFIG.authMode === "local" ? "Name" : "Email"), user),
-      CONFIG.authMode === "local"
-        ? el("div", { class: "field" }, el("label", { for: "g" }, "Groups (comma-separated)"), localGroups)
-        : el("div", { class: "field" }, el("label", { for: "p" }, "Password"), pass),
-    ],
-    submit);
-  mount(el("div", { class: "login-wrap" }, form));
-  (challenge ? newPass : user).focus();
+    el("p", { class: "sub" }, "Sign in with your Digilux account."),
+    err, button)));
+  button.focus();
 }
 
 // ── app ────────────────────────────────────────────────────────────────────
@@ -993,9 +1023,18 @@ async function openDetail(sid) {
 }
 
 // ── start ──────────────────────────────────────────────────────────────────
+const query = new URLSearchParams(location.search);
+function cleanUrl() { history.replaceState({}, "", location.pathname); }
 if (!CONFIG) {
   document.body.textContent = "This page was not configured.";
-} else if (session.idToken) {
+} else if (CONFIG.authMode === "cognito" && query.has("code")) {
+  exchangeCode(query.get("code"), query.get("state"))
+    .then(() => { cleanUrl(); showApp(); })
+    .catch((e) => { cleanUrl(); showLogin(e.message); });
+} else if (CONFIG.authMode === "cognito" && query.has("error")) {
+  const message = query.get("error_description") || query.get("error");
+  cleanUrl(); showLogin(message);
+} else if (session.accessToken) {
   showApp();
 } else {
   showLogin();

@@ -28,7 +28,7 @@ flowchart LR
 
 ## 2. What is deployed
 - **Stacks:** `digilux-ir-storage`, `digilux-ir-lambda`, `digilux-ir-review-ui`, `digilux-ir-api`, `digilux-ir-alarms`.
-- **Review web page:** `https://<ir-api>/dev/review`. It is one HTML file in a private S3 bucket (`digilux-ir-review-ui`), served over HTTPS by the IR API itself. There is no CloudFront and the bucket is not public. The page and the API share one origin, so no CORS is opened. Sign-in is Cognito (app client `digilux`); only the `admin` group can use it.
+- **Review web page:** `https://<ir-api>/dev/review`. It is one HTML file in a private S3 bucket (`digilux-ir-review-ui`), served over HTTPS by the IR API itself. There is no CloudFront and the bucket is not public. The page and the API share one origin, so no CORS is opened. Sign-in is Cognito OAuth authorization-code flow with PKCE; the page sends the **access token** (no ID token); only the `admin` group can use it.
 - **API:** API Gateway REST, stage `dev`; throttled at 20 req/s (burst 40), learn at 10 req/s (burst 20).
 - **Lambdas (Python 3.12):** `catalog`, `codes`, `learn`, `review`, `conflict-notifier`, `dictionary-bootstrap`.
 - **DynamoDB** (on-demand, customer-managed KMS key, point-in-time recovery):
