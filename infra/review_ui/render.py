@@ -196,7 +196,8 @@ REDIRECT_HTML = """<!doctype html>
   "use strict";
   (function () {
     const q = location.search.substring(1);
-    location.replace("/docs" + (q ? "?" + q : ""));
+    const docs = location.pathname.replace(/\/oauth2-redirect\.html$/, "");
+    location.replace(docs + (q ? "?" + q : ""));
   })();
 </script>
 </body>

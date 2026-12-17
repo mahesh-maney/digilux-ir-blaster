@@ -3,7 +3,7 @@
   "info": {
     "title": "Digilux IR API",
     "version": "1.0.0",
-    "description": "IR code repository for the Digilux platform. The mobile app learns codes (reviewed before publication) and downloads approved codes. Authentication is a Cognito access token; use Authorize to paste one."
+    "description": "IR code repository for the Digilux platform. The mobile app learns codes (reviewed before publication) and downloads approved codes. Click 'Sign in with Digilux' to attach a Cognito access token; other clients send it as the Authorization header."
   },
   "servers": [
     {
