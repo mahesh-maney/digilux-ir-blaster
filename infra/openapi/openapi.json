@@ -590,7 +590,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Buttons with operation_id and display_name"
+            "description": "Buttons as {button_name, button_id}; button_id is the firmware button code (SA irCodeValue), null for buttons added through review."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

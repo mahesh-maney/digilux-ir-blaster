@@ -73,17 +73,17 @@ def for_device_type(device_type: str) -> list[dict]:
             if canonical in applies or "COMMON" in applies:
                 buttons.append({
                     "button_name": item["button_id"],
-                    "operation_id": int(item["operation_id"]),
-                    "display_name": item.get("display_name", item["button_id"]),
-                    # The SA's irCodeValue, when the button came from the seed.
-                    "legacy_code": int(item["legacy_code"])
+                    # The SA's irCodeValue: the firmware's button id. Null for
+                    # buttons created through review (no legacy code).
+                    "button_id": int(item["legacy_code"])
                     if item.get("legacy_code") is not None else None,
                 })
         start = resp.get("LastEvaluatedKey")
         if not start:
             break
 
-    buttons.sort(key=lambda b: b["operation_id"])
+    buttons.sort(key=lambda b: (b["button_id"] is None, b["button_id"] or 0,
+                                b["button_name"]))
     _cache[canonical] = (_now(), buttons)
     return buttons
 

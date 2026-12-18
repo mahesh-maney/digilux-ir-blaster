@@ -846,7 +846,7 @@ function buttonDecision(d) {
   const code = ENDPOINT_CODES[d.device_type];
   if (code !== undefined) {
     api("GET", "/buttons?device_type=" + code).then(data => {
-      datalist.replaceChildren(...(data.buttons || []).map(b => el("option", { value: b.button_name }, b.display_name)));
+      datalist.replaceChildren(...(data.buttons || []).map(b => el("option", { value: b.button_name })));
     }).catch(() => {});
   }
 

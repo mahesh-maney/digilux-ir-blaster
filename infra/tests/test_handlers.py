@@ -118,6 +118,7 @@ with mock_aws():
         ("NETFLIX", "TV", ["TV"]),
     )):
         buttons.put_item(Item={"button_id": bid, "operation_id": i + 1,
+                               "legacy_code": 30 + i,
                                "display_name": bid, "category": cat,
                                "applicable_device_types": applies, "is_active": True})
     buttons.put_item(Item={"button_id": "RETIRED", "operation_id": 99,
@@ -139,8 +140,11 @@ with mock_aws():
     tv = dictionary.for_device_type("TV")
     check("dictionary returns applicable buttons",
           {b["button_name"] for b in tv} == {"POWER_ON", "NETFLIX"}, tv)
-    check("button list uses button_name, not button_id",
-          all("button_id" not in b for b in tv), tv)
+    check("button list carries only button_name and button_id",
+          all(set(b) == {"button_name", "button_id"} for b in tv), tv)
+    check("button_id is the legacy code",
+          {b["button_name"]: b["button_id"] for b in tv}
+          == {"POWER_ON": 30, "NETFLIX": 32}, tv)
     check("dictionary excludes inactive buttons",
           "RETIRED" not in {b["button_name"] for b in tv})
     dictionary._cache.clear()

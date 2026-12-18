@@ -228,7 +228,7 @@ Idempotency-Key: learn-0001
 - `/device-types` → `{"device_types":[{"id":100,"name":"AC"},{"id":102,"name":"AUDIO"},{"id":104,"name":"FAN"},{"id":103,"name":"PROJECTOR"},{"id":101,"name":"TV"}],"next_token":null}` (firmware endpoint codes; STB and MEDIA have none yet)
 - **Every catalog/code read takes integer ids**: `manufacturer` is the `id` from `/manufacturers`, `device_type` is the endpoint code from `/device-types` (100=AC, 101=TV, 102=AUDIO, 103=PROJECTOR, 104=FAN). Names are accepted only on learn and review payloads.
 - `/models?manufacturer=1&device_type=101` → `{"manufacturer":"Samsung","device_type":"TV","models":["UA43AU7700"],"next_token":null}`
-- `/buttons?device_type=101&limit=2` → `{"dictionary_version":1,"device_type":"TV","buttons":[{"button_name":"POWER_ON","operation_id":1,"display_name":"Power On"},{"button_name":"POWER_OFF","operation_id":2,"display_name":"Power Off"}],"next_token":"v1.k1.…"}`
+- `/buttons?device_type=101&limit=2` → `{"dictionary_version":1,"device_type":"TV","buttons":[{"button_name":"POWER_ON","button_id":35},{"button_name":"POWER_OFF","button_id":36}],"next_token":"v1.k1.…"}` (`button_id` is the firmware button code; null for review-added buttons)
 - **Paging:** pass `next_token` back unchanged with the same query to get the next page; `null` means the last page.
 
 ### Status codes

@@ -1496,6 +1496,10 @@
                   "pm.test('captures a next token for paging', () => {",
                   "    const t = pm.response.json().data.next_token;",
                   "    if (t) { pm.collectionVariables.set('nextToken', t); }",
+                  "});",
+                  "pm.test('buttons carry only button_name and button_id', () => {",
+                  "    const keys = pm.response.json().data.buttons.map(b => Object.keys(b).sort().join(','));",
+                  "    pm.expect(keys.every(k => k === 'button_id,button_name')).to.eql(true);",
                   "});"
                 ]
               }
