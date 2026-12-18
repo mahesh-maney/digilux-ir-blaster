@@ -441,8 +441,10 @@
           {
             "name": "device_type",
             "in": "query",
+            "description": "The firmware endpoint code: 100=AC, 101=TV, 102=AUDIO, 103=PROJECTOR, 104=FAN (see /device-types).",
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "example": 101
             }
           },
           {
@@ -539,8 +541,10 @@
             "name": "manufacturer",
             "in": "query",
             "required": true,
+            "description": "The manufacturer id returned by /manufacturers.",
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "example": 12
             }
           },
           {
@@ -609,8 +613,10 @@
             "name": "manufacturer",
             "in": "query",
             "required": true,
+            "description": "The manufacturer id returned by /manufacturers.",
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "example": 12
             }
           },
           {

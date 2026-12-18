@@ -105,6 +105,25 @@ for ref in refs(spec):
         bad.append(ref)
 check("every local $ref resolves", not bad, bad)
 
+# Catalog/code reads take integer ids. Docs drift here is invisible to the
+# route comparison below, so pin the parameter types explicitly.
+READ_ID_ROUTES = ("/api/v1/ir/manufacturers", "/api/v1/ir/device-types",
+                  "/api/v1/ir/models", "/api/v1/ir/buttons", "/api/v1/ir/codes")
+
+
+def parameters_of(path):
+    for par in spec["paths"][path].get("get", {}).get("parameters", []):
+        yield resolve(par["$ref"]) if "$ref" in par else par
+
+
+bad_types = []
+for path in READ_ID_ROUTES:
+    for par in parameters_of(path):
+        if par.get("name") in ("manufacturer", "device_type"):
+            if (par.get("schema") or {}).get("type") != "integer":
+                bad_types.append((path, par.get("name"), par.get("schema")))
+check("catalog/code id parameters are integers", not bad_types, bad_types)
+
 # ── spec vs synthesized routes ─────────────────────────────────────────────
 resources = {k: v for k, v in at.items() if v["Type"] == "AWS::ApiGateway::Resource"}
 
