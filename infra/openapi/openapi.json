@@ -844,7 +844,11 @@
             }
           },
           {
-            "$ref": "#/components/parameters/ManufacturerQuery"
+            "name": "manufacturer",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           },
           {
             "name": "device_type",

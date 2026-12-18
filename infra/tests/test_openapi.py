@@ -124,6 +124,16 @@ for path in READ_ID_ROUTES:
                 bad_types.append((path, par.get("name"), par.get("schema")))
 check("catalog/code id parameters are integers", not bad_types, bad_types)
 
+# The reviewer's submission filters still take names; the shared
+# ManufacturerQuery ref is integer and must not leak into them.
+submission_params = {par.get("name"): par
+                     for par in parameters_of("/api/v1/ir/submissions")
+                     if par.get("name")}
+check("review submission filters take names, not ids",
+      submission_params["manufacturer"]["schema"]["type"] == "string"
+      and submission_params["device_type"]["schema"]["type"] == "string",
+      submission_params)
+
 # ── spec vs synthesized routes ─────────────────────────────────────────────
 resources = {k: v for k, v in at.items() if v["Type"] == "AWS::ApiGateway::Resource"}
 
