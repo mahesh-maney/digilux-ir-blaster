@@ -70,6 +70,9 @@ idem.complete = lambda *a, **k: None
 idem.fail = lambda *a, **k: None
 registry.verify = lambda cid: {"controller": cid}
 pag._load_key = lambda kid: b"0" * 32
+# Catalog/code reads take integer ids: 1 is Sony in this suite, 101 is TV.
+MFR = "1"
+repo.manufacturer_name = lambda mid: "Sony" if int(mid) == 1 else None
 dict_orig = dict_.for_device_type
 dict_.for_device_type = lambda dt: [
     {"button_id": "POWER_ON", "operation_id": 1, "display_name": "Power On"}]
@@ -165,26 +168,26 @@ check("missing identity -> 401", r["statusCode"] == 401, r.get("statusCode"))
 repo.list_codes = lambda *a, **k: [
     {"button_id": "POWER_ON", "operation_id": 1, "button_code": "X", "code_hash": "h"}
 ]
-r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
+r = invoke(codes, event(query={"manufacturer": MFR, "device_type": "101",
                                "model_number": "Bravia"},
                         groups="controller:learn"))
 check("valid download -> 200", r["statusCode"] == 200, r.get("statusCode"))
 
 r = invoke(codes, event(method="POST", resource="/api/v1/ir/codes/download",
-                        body={"manufacturer": "Sony", "device_type": "TV",
+                        body={"manufacturer": MFR, "device_type": "101",
                               "model_number": "Bravia"}, groups="ir:read"))
 check("#15 a signed-in user may POST download", r["statusCode"] == 200,
       r.get("statusCode"))
 
-r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
+r = invoke(codes, event(query={"manufacturer": MFR, "device_type": "101",
                                "model_number": "Bravia"}, groups="ir:read"))
 check("#15 non-controller GET codes -> 200", r["statusCode"] == 200,
       r.get("statusCode"))
 
-r = invoke(codes, event(query={"manufacturer": "Sony"}))
+r = invoke(codes, event(query={"manufacturer": MFR}))
 check("missing fields -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
-r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
+r = invoke(codes, event(query={"manufacturer": MFR, "device_type": "101",
                                "model_number": "Bravia", "button_id": "bad*id"}))
 check("invalid button format -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
@@ -194,7 +197,7 @@ r = invoke(codes, bad)
 check("malformed JSON -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
 r = invoke(catalog, event(resource="/api/v1/ir/buttons",
-                          query={"device_type": "TV", "limit": "999"}))
+                          query={"device_type": "101", "limit": "999"}))
 check("limit over max -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
 r = invoke(catalog, event(resource="/api/v1/ir/buttons", query={}))
@@ -260,8 +263,10 @@ r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups
 check("an unknown device_type -> 400 naming device_type",
       r["statusCode"] == 400
       and json.loads(r["body"])["details"]["field"] == "device_type"
+      and json.loads(r["body"])["code"]
+      == errors.ERRORS["DEVICE_TYPE_NOT_FOUND"].wire_code
       and json.loads(r["body"])["message"]
-      == errors.ERRORS["INVALID_REQUEST"].message, r.get("body"))
+      == errors.ERRORS["DEVICE_TYPE_NOT_FOUND"].message, r.get("body"))
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-00sp1"},
                         body=learn_body(button_id="power on")))
@@ -336,7 +341,7 @@ def _limited(*a, **k):
 
 
 ratelimit.check = _limited
-r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
+r = invoke(codes, event(query={"manufacturer": MFR, "device_type": "101",
                                "model_number": "Bravia"}))
 check("rate limited -> 429", r["statusCode"] == 429, r.get("statusCode"))
 check("429 carries Retry-After", r["headers"].get("Retry-After") is not None,
@@ -392,15 +397,15 @@ check("CAT-06 TELEVISION canonicalises", repo.canonical_device_type("Television"
 check("CAT-06 AV_RECEIVER canonicalises", repo.canonical_device_type("AV_Receiver") == "AUDIO")
 dict_.for_device_type = dict_orig
 r = invoke(catalog, event(resource="/api/v1/ir/buttons",
-                          query={"device_type": "TOASTER"}))
+                          query={"device_type": "105"}))
 check("CAT-09 unsupported category -> 400", r["statusCode"] == 400, r.get("statusCode"))
 dict_.supported = lambda dt: True
 dict_.for_device_type = lambda dt: [
     {"button_id": "POWER_ON", "operation_id": 1, "display_name": "Power On"}]
 dict_.dictionary_version = lambda: 7
 r = invoke(catalog, event(resource="/api/v1/ir/buttons",
-                          query={"device_type": "Television"}))
-check("CAT-06 Television served as TV", r["statusCode"] == 200 and '"TV"' in r["body"],
+                          query={"device_type": "101"}))
+check("CAT-06 endpoint code served as TV", r["statusCode"] == 200 and '"TV"' in r["body"],
       r.get("statusCode"))
 check("CAT-08 dictionary version is served", '"dictionary_version": 7' in r["body"], r["body"][:80])
 
@@ -437,7 +442,7 @@ def _guard(*a, **k):
 
 
 ratelimit.check = _guard
-r = invoke(codes, event(query={"manufacturer": "Sony", "device_type": "TV",
+r = invoke(codes, event(query={"manufacturer": MFR, "device_type": "101",
                                "model_number": "Bravia"},
                         groups="controller:learn"))
 check("disabled limiter is not bypassed into an error", r["statusCode"] == 200,

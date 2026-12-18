@@ -31,6 +31,13 @@
   "paginationKeyId": "k1",
   "dictionaryVersion": 2,
   "dictionaryCacheSeconds": 300,
+  "endpointTypes": {
+    "AC": 100,
+    "TV": 101,
+    "AUDIO": 102,
+    "PROJECTOR": 103,
+    "FAN": 104
+  },
   "alertEmails": [
     "mahesh.maney@digilux.co.in"
   ],

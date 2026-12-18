@@ -198,8 +198,8 @@ def validate_body_size(raw: str) -> None:
 
 def validate_download(payload: dict) -> dict:
     return {
-        "manufacturer": _string(payload, "manufacturer", pattern=_IDENT, max_len=128),
-        "device_type": _string(payload, "device_type", pattern=_IDENT, max_len=64),
+        "manufacturer_id": validate_id(payload, "manufacturer"),
+        "device_type_id": validate_id(payload, "device_type"),
         "model_number": _string(payload, "model_number", pattern=_MODEL, max_len=64),
         "button_id": _button(payload, "button_id", required=False),
         "after_operation_id": _cursor(payload.get("after_operation_id")),
@@ -234,9 +234,9 @@ def validate_learn(payload: dict) -> dict:
         "button_id": _button(payload, "button_id"),
     }
     if not device_types.is_supported(validated["device_type"]):
-        raise errors.AppError("INVALID_REQUEST", f"Unknown device_type: {validated['device_type']}",
+        raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
                               details={"field": "device_type",
-                                       "supported": device_types.supported()})
+                                       "device_type": validated["device_type"]})
     code = payload.get("button_code")
     if code in (None, "", {}):
         raise errors.AppError("INVALID_REQUEST", "button_code is required",
@@ -302,12 +302,28 @@ def canonical_device_type(device_type: str) -> str:
     return device_types.canonical(device_type)
 
 
-def validate_device_type(value, *, field="device_type") -> str:
-    """CAT-06: reject missing or unsupported device types with a 400, not a guess."""
-    if not value or not str(value).strip():
+def validate_id(params: dict, field: str) -> int:
+    """A required non-negative integer id (manufacturer id, endpoint code).
+
+    Names are no longer accepted on the catalog/code read routes: the client
+    gets ids from /manufacturers and /device-types and sends those.
+    """
+    raw = (params or {}).get(field)
+    if raw is None or str(raw).strip() == "":
         raise errors.AppError("INVALID_REQUEST", f"{field} is required",
                               details={"field": field})
-    return str(value).strip()
+    if isinstance(raw, bool):
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be an integer",
+                              details={"field": field})
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be an integer",
+                              details={"field": field})
+    if value < 0:
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be a non-negative integer",
+                              details={"field": field})
+    return value
 
 
 def validate_query_int(params: dict, field: str, default: int, maximum: int) -> int:
@@ -397,15 +413,14 @@ def _new_button(value) -> dict:
     if not isinstance(types, list) or not types:
         raise errors.AppError("INVALID_REQUEST",
                               "new_button.device_types must be a non-empty list",
-                              details={"field": "new_button.device_types",
-                                       "supported": device_types.supported()})
+                              details={"field": "new_button.device_types"})
     clean = []
     for t in types:
         canon = device_types.canonical(t) if isinstance(t, str) else ""
         if not device_types.is_supported(canon):
-            raise errors.AppError("INVALID_REQUEST", f"Unknown device type: {t}",
+            raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
                                   details={"field": "new_button.device_types",
-                                           "supported": device_types.supported()})
+                                           "device_type": t})
         if canon not in clean:
             clean.append(canon)
     return {"button_id": name, "display_name": display.strip(), "device_types": sorted(clean)}

@@ -43,10 +43,8 @@ def for_device_type(device_type: str) -> list[dict]:
     canonical = device_types.canonical(device_type)
     if not device_types.is_supported(canonical):
         raise errors.AppError(
-            "INVALID_REQUEST",
-            f"Unsupported device_type: {device_type}",
-            details={"device_type": device_type,
-                     "supported": device_types.supported()},
+            "DEVICE_TYPE_NOT_FOUND",
+            details={"device_type": device_type},
         )
 
     cached = _cache.get(canonical)

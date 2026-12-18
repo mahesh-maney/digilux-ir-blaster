@@ -3,6 +3,7 @@
 Every value is environment-driven so behaviour is changed by deployment
 configuration, never by editing code.
 """
+import json
 import os
 
 # Logging
@@ -52,6 +53,26 @@ PAGINATION_KEY_ID = os.environ.get("PAGINATION_KEY_ID", "k1")
 
 # Authoritative dictionary
 DICTIONARY_VERSION = int(os.environ.get("DICTIONARY_VERSION", "1"))
+
+# Firmware endpoint types: the device-type codes the firmware uses on the wire.
+# The deployed value comes from `endpointTypes` in config/<env>.json (injected
+# as ENDPOINT_TYPES by the Lambda stack); the fallback only covers local runs
+# and tests, where no Lambda environment exists. The numbers must be identical
+# in every environment and are versioned with the firmware.
+def _load_json(name: str, default):
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    return json.loads(raw)
+
+
+ENDPOINT_TYPES = _load_json("ENDPOINT_TYPES", {
+    "AC": 100,
+    "TV": 101,
+    "AUDIO": 102,
+    "PROJECTOR": 103,
+    "FAN": 104,
+})
 
 # Genuine-controller verification
 SUBSCRIPTIONS_TABLE = os.environ.get("SUBSCRIPTIONS_TABLE", "")

@@ -46,17 +46,19 @@
         "name": "device_type",
         "in": "query",
         "required": true,
+        "description": "The firmware endpoint code: 100=AC, 101=TV, 102=AUDIO, 103=PROJECTOR, 104=FAN (see /device-types).",
         "schema": {
-          "type": "string",
-          "example": "TV"
+          "type": "integer",
+          "example": 101
         }
       },
       "ManufacturerQuery": {
         "name": "manufacturer",
         "in": "query",
+        "description": "The manufacturer id returned by /manufacturers.",
         "schema": {
-          "type": "string",
-          "example": "Samsung"
+          "type": "integer",
+          "example": 12
         }
       }
     },
@@ -306,6 +308,7 @@
           },
           "device_type": {
             "type": "string",
+            "description": "Name or firmware endpoint code (see DeviceType).",
             "example": "TV"
           },
           "model_number": {
@@ -501,7 +504,7 @@
     "/api/v1/ir/device-types": {
       "get": {
         "summary": "List device types",
-        "description": "With a manufacturer: the types that manufacturer has. Without: the five firmware endpoint types as {name, endpoint_type}.",
+        "description": "With a manufacturer: the device types that manufacturer has. Without: the five firmware endpoint types. Each item is {\"id\", \"name\"}, where id is the firmware endpoint code: AC=100, TV=101, AUDIO=102, PROJECTOR=103, FAN=104. STB and MEDIA have no endpoint code yet, so they are not listed without a manufacturer and appear with id null under one.",
         "operationId": "listDeviceTypes",
         "x-scopes": [
           "smarthome_server/read"
@@ -777,10 +780,12 @@
                 ],
                 "properties": {
                   "manufacturer": {
-                    "type": "string"
+                    "type": "integer",
+                    "description": "The manufacturer id returned by /manufacturers."
                   },
                   "device_type": {
-                    "type": "string"
+                    "type": "integer",
+                    "description": "The firmware endpoint code: 100=AC, 101=TV, 102=AUDIO, 103=PROJECTOR, 104=FAN."
                   },
                   "model_number": {
                     "type": "string"

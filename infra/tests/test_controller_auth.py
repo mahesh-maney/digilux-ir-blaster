@@ -122,6 +122,7 @@ with mock_aws():
         ("rate", [("pk", "HASH"), ("sk", "RANGE")]),
         ("buttons", [("button_id", "HASH")]),
         ("subs", [("controllerId", "HASH")]),
+        ("ir-manufacturers", [("pk", "HASH"), ("sk", "RANGE")]),
     ):
         ddb.create_table(
             TableName=name,
@@ -141,6 +142,12 @@ with mock_aws():
         BillingMode="PAY_PER_REQUEST",
     )
     res = boto3.resource("dynamodb", region_name="ap-south-1")
+
+    # Code reads take integer ids: allocate Sony, then switch the query to it.
+    import ir_shared.repository as _repo
+
+    QUERY.update(manufacturer=str(_repo.ensure_manufacturer("Sony")),
+                 device_type="101")
 
     from ir_shared.button_dictionary import seed_records
 
@@ -395,8 +402,8 @@ with mock_aws():
                                       certs["ctrl-a"]), None))
     check("non-integer cursor -> 400", status == 400, status)
     status, _ = parse(download(signed("POST", DOWNLOAD_PATH,
-                                      {"manufacturer": "Nobody", "device_type": "TV",
-                                       "model_number": "X"}, certs["ctrl-a"]), None))
+                                      {**QUERY, "model_number": "X"},
+                                      certs["ctrl-a"]), None))
     check("unknown model -> 404", status == 404, status)
 
     # The app still reads the same codes with GET.

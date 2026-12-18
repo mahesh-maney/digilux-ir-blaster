@@ -67,6 +67,7 @@ with mock_aws():
         ("idem", [("pk", "HASH"), ("sk", "RANGE")]),
         ("rate", [("pk", "HASH"), ("sk", "RANGE")]),
         ("buttons", [("button_id", "HASH")]),
+        ("ir-manufacturers", [("pk", "HASH"), ("sk", "RANGE")]),
     ):
         client.create_table(
             TableName=name,
@@ -91,6 +92,7 @@ with mock_aws():
 
     import ir_shared.audit as audit
     import ir_shared.button_dictionary as bdict
+    import ir_shared.device_types as device_types
     import ir_shared.dictionary as dictionary
     import ir_shared.idempotency as idem
     import ir_shared.errors as errors
@@ -125,8 +127,14 @@ with mock_aws():
 
     check("dictionary supported accepts TV", dictionary.supported("Television"))
     check("dictionary supported rejects toaster", not dictionary.supported("toaster"))
+    check("a firmware endpoint code is the device type",
+          device_types.canonical("102") == "AUDIO"
+          and device_types.canonical(102) == "AUDIO"
+          and device_types.is_supported("102")
+          and device_types.endpoint_type("102") == 102
+          and not device_types.is_supported("105"))
     check("unsupported category raises",
-          code_of(lambda: dictionary.for_device_type("TOASTER")) == "INVALID_REQUEST")
+          code_of(lambda: dictionary.for_device_type("TOASTER")) == "DEVICE_TYPE_NOT_FOUND")
 
     tv = dictionary.for_device_type("TV")
     check("dictionary returns applicable buttons",
@@ -329,21 +337,29 @@ with mock_aws():
     import catalog.handler as catalog_h
 
     catalog_h = importlib.reload(catalog_h)
+    sony_id = str(repo.ensure_manufacturer("Sony"))
     for path in ("manufacturers", "device-types", "models", "buttons"):
         ev = event(resource=f"/api/v1/ir/{path}",
-                   query={"manufacturer": "Sony", "device_type": "TV"})
+                   query={"manufacturer": sony_id, "device_type": "101"})
         r = catalog_h.handler(ev, None)
         check(f"catalog {path} responds", r["statusCode"] == 200, r["statusCode"])
 
     r = catalog_h.handler(event(resource="/api/v1/ir/models",
-                                query={"manufacturer": "Sony"}), None)
+                                query={"manufacturer": sony_id}), None)
     check("models without device_type is 400", r["statusCode"] == 400)
+    # Firmware endpoint codes; STB and MEDIA have none and are not listed.
+    endpoint_types = [
+        {"id": 100, "name": "AC"},
+        {"id": 102, "name": "AUDIO"},
+        {"id": 104, "name": "FAN"},
+        {"id": 103, "name": "PROJECTOR"},
+        {"id": 101, "name": "TV"},
+    ]
     r = catalog_h.handler(event(resource="/api/v1/ir/device-types", query={}), None)
     body = json.loads(r["body"])
-    check("device-types without manufacturer lists the whole vocabulary",
+    check("device-types without manufacturer lists the firmware endpoint types",
           r["statusCode"] == 200
-          and body["data"]["device_types"] == sorted(
-              ("TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA"))
+          and body["data"]["device_types"] == endpoint_types
           and body["data"]["next_token"] is None, body)
     r = catalog_h.handler(event(resource="/api/v1/ir/device-types",
                                 query={"limit": "4"}), None)
@@ -351,40 +367,69 @@ with mock_aws():
     first, token = body["data"]["device_types"], body["data"]["next_token"]
     check("device-types without manufacturer pages with limit",
           r["statusCode"] == 200
-          and first == ["AC", "AUDIO", "FAN", "MEDIA"] and token, body)
+          and first == endpoint_types[:4] and token, body)
     r = catalog_h.handler(event(resource="/api/v1/ir/device-types",
                                 query={"limit": "4", "next_token": token}), None)
     body = json.loads(r["body"])
     check("device-types follows its next_token",
           r["statusCode"] == 200
-          and body["data"]["device_types"] == ["PROJECTOR", "STB", "TV"]
+          and body["data"]["device_types"] == endpoint_types[4:]
           and body["data"]["next_token"] is None, body)
     r = catalog_h.handler(event(resource="/api/v1/ir/buttons", query={}), None)
     check("buttons without device_type is 400", r["statusCode"] == 400)
-    r = catalog_h.handler(event(resource="/api/v1/ir/manufacturers",
-                                query={"device_type": "Television"}), None)
+    r = catalog_h.handler(event(resource="/api/v1/ir/buttons",
+                                query={"device_type": "105"}), None)
     body = json.loads(r["body"])
-    check("manufacturers filtered by an aliased device type",
+    check("unknown device type says so and does not list the vocabulary",
+          r["statusCode"] == 400
+          and body["code"] == "DGIR006"
+          and body["message"] == "This device type is not found"
+          and "supported" not in (body.get("details") or {}), body)
+    r = catalog_h.handler(event(resource="/api/v1/ir/buttons",
+                                query={"device_type": "102"}), None)
+    body = json.loads(r["body"])
+    check("buttons accept the endpoint code as the device type",
+          r["statusCode"] == 200
+          and body["data"]["device_type"] == "AUDIO", body)
+    r = catalog_h.handler(event(resource="/api/v1/ir/models",
+                                query={"manufacturer": sony_id,
+                                       "device_type": "102"}), None)
+    body = json.loads(r["body"])
+    check("models accept the endpoint code and echo the name",
+          r["statusCode"] == 200
+          and body["data"]["device_type"] == "AUDIO", body)
+    r = catalog_h.handler(event(resource="/api/v1/ir/manufacturers",
+                                query={"device_type": "101"}), None)
+    body = json.loads(r["body"])
+    check("manufacturers filtered by an endpoint code",
           r["statusCode"] == 200 and body["data"]["device_type"] == "TV", body)
     r = catalog_h.handler(event(resource="/api/v1/ir/manufacturers",
-                                query={"device_type": "Toaster"}), None)
-    check("manufacturers with an unsupported device type is 400", r["statusCode"] == 400)
+                                query={"device_type": "105"}), None)
+    check("manufacturers with an unknown endpoint code is 400", r["statusCode"] == 400)
+    r = catalog_h.handler(event(resource="/api/v1/ir/models",
+                                query={"manufacturer": "999999",
+                                       "device_type": "101"}), None)
+    body = json.loads(r["body"])
+    check("an unknown manufacturer id says so",
+          r["statusCode"] == 400 and body["code"] == "DGIR007"
+          and body["message"] == "This manufacturer is not found"
+          and "supported" not in (body.get("details") or {}), body)
     r = catalog_h.handler(event(resource="/api/v1/ir/unknown"), None)
     check("unknown catalog route is 404", r["statusCode"] == 404)
 
     import codes.handler as codes_h
 
     codes_h = importlib.reload(codes_h)
-    r = as_caller(codes_h)(event(query={"manufacturer": "Sony", "device_type": "TV",
+    r = as_caller(codes_h)(event(query={"manufacturer": sony_id, "device_type": "101",
                                      "model_number": "Bravia"}), None)
     check("codes 404 when no codes exist", r["statusCode"] == 404)
     r = as_caller(codes_h)(event(method="POST", resource="/api/v1/ir/codes/download",
                               groups="ir:read",
-                              body={"manufacturer": "Sony", "device_type": "TV",
+                              body={"manufacturer": sony_id, "device_type": "101",
                                     "model_number": "Bravia"}), None)
     check("an app user may POST download (no codes -> 404)",
           r["statusCode"] in (200, 404))
-    r = as_caller(codes_h)(event(query={"manufacturer": "Sony"}), None)
+    r = as_caller(codes_h)(event(query={"manufacturer": sony_id}), None)
     check("codes missing fields is 400", r["statusCode"] == 400)
 
     import learn.handler as learn_h

@@ -10,7 +10,7 @@
 
 Both share one retrieval function and one 5 MB response cap.
 """
-from ir_shared import audit, config, errors, middleware, repository, response
+from ir_shared import audit, config, device_types, errors, middleware, repository, response
 from ir_shared.validators import validate_download
 
 # R3-21: a full model payload must fit an API Gateway response (10 MB max,
@@ -41,6 +41,16 @@ def _shape(items):
 def _dispatch(request):
     payload = request.query if request.method == "GET" else request.body
     fields = validate_download(payload)
+    # The client sends ids; the codes table is keyed by names.
+    manufacturer = repository.manufacturer_name(fields["manufacturer_id"])
+    if manufacturer is None:
+        raise errors.AppError("MANUFACTURER_NOT_FOUND",
+                              details={"manufacturer": fields["manufacturer_id"]})
+    device_type = device_types.from_endpoint_code(fields["device_type_id"])
+    if device_type is None:
+        raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
+                              details={"device_type": fields["device_type_id"]})
+    fields["manufacturer"], fields["device_type"] = manufacturer, device_type
     target = "/".join((fields["manufacturer"], fields["device_type"],
                        fields["model_number"]))
 

@@ -182,6 +182,10 @@ with mock_aws():
           ids)
     healed = repo.manufacturer_ids(["Never Seen"])
     check("a read allocates a missing id", isinstance(healed["Never Seen"], int), healed)
+    check("an id resolves back to its name",
+          repo.manufacturer_name(int(sony["manufacturer_id"])) == "SONY"
+          and repo.manufacturer_name(int(ids["Daikin"])) == "DAIKIN")
+    check("an unknown id resolves to nothing", repo.manufacturer_name(999999) is None)
 
     # ── button_code metadata: identity-neutral, shallow merge on update ─────
     meta_learn = lambda meta, rid: repo.upsert_code(

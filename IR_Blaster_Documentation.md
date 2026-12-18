@@ -143,11 +143,11 @@ Idempotency-Key: learn-0001
 
 | Method | Route | Caller | Input |
 |---|---|---|---|
-| GET | `/manufacturers` | app | optional `device_type`, `limit`, `next_token` |
-| GET | `/device-types` | app | `manufacturer` (optional; omitted returns every supported type, paginated with `limit`/`next_token`) |
-| GET | `/models` | app | `manufacturer`, `device_type` |
-| GET | `/buttons` | app | `device_type` |
-| GET | `/codes` | app | `manufacturer`, `device_type`, `model_number`, optional `button_id` |
+| GET | `/manufacturers` | app | optional `device_type` code, `limit`, `next_token` |
+| GET | `/device-types` | app | `manufacturer` id (optional; omitted returns the five firmware endpoint types as `{id, name}`, paginated with `limit`/`next_token`) |
+| GET | `/models` | app | `manufacturer` id, `device_type` code |
+| GET | `/buttons` | app | `device_type` code |
+| GET | `/codes` | app | `manufacturer` id, `device_type` code, `model_number`, optional `button_id` |
 | POST | `/codes/download` | app (`write` scope) | body: same as `/codes`, optional `after_operation_id` |
 | POST | `/codes/learn` | app (`write` scope) | body below + header `Idempotency-Key` |
 | GET | `/submissions` | reviewer | optional `status` (default `PENDING`), `manufacturer`, `device_type`, `limit` (max 100), `next_token` |
@@ -223,15 +223,19 @@ Idempotency-Key: learn-0001
 - Only approved codes are returned. No approved codes for the model → 404 `IR_RESOURCE_NOT_FOUND`; the app can then learn it.
 
 ### Catalog — GET routes (`data` shown)
-- `/manufacturers?device_type=TV` → `{"manufacturers":[{"name":"SAMSUNG","id":1}],"device_type":"TV","next_token":null}`
-- `/device-types?manufacturer=Samsung` → `{"manufacturer":"Samsung","device_types":["TV"],"next_token":null}`
-- `/models?manufacturer=Samsung&device_type=TV` → `{"manufacturer":"Samsung","device_type":"TV","models":["UA43AU7700"],"next_token":null}`
-- `/buttons?device_type=TV&limit=2` → `{"dictionary_version":1,"device_type":"TV","buttons":[{"button_name":"POWER_ON","operation_id":1,"display_name":"Power On"},{"button_name":"POWER_OFF","operation_id":2,"display_name":"Power Off"}],"next_token":"v1.k1.…"}`
+- `/manufacturers?device_type=101` → `{"manufacturers":[{"name":"SAMSUNG","id":1}],"device_type":"TV","next_token":null}`
+- `/device-types?manufacturer=1` → `{"manufacturer":"Samsung","device_types":[{"id":101,"name":"TV"}],"next_token":null}` (a type without an endpoint code appears with `"id":null`)
+- `/device-types` → `{"device_types":[{"id":100,"name":"AC"},{"id":102,"name":"AUDIO"},{"id":104,"name":"FAN"},{"id":103,"name":"PROJECTOR"},{"id":101,"name":"TV"}],"next_token":null}` (firmware endpoint codes; STB and MEDIA have none yet)
+- **Every catalog/code read takes integer ids**: `manufacturer` is the `id` from `/manufacturers`, `device_type` is the endpoint code from `/device-types` (100=AC, 101=TV, 102=AUDIO, 103=PROJECTOR, 104=FAN). Names are accepted only on learn and review payloads.
+- `/models?manufacturer=1&device_type=101` → `{"manufacturer":"Samsung","device_type":"TV","models":["UA43AU7700"],"next_token":null}`
+- `/buttons?device_type=101&limit=2` → `{"dictionary_version":1,"device_type":"TV","buttons":[{"button_name":"POWER_ON","operation_id":1,"display_name":"Power On"},{"button_name":"POWER_OFF","operation_id":2,"display_name":"Power Off"}],"next_token":"v1.k1.…"}`
 - **Paging:** pass `next_token` back unchanged with the same query to get the next page; `null` means the last page.
 
 ### Status codes
 - **200 / 202:** success. 202 = learn accepted and waiting for review.
-- **400 `DGIR001` (INVALID_REQUEST):** a bad or missing field, an unsupported `device_type`, or a bad `next_token`.
+- **400 `DGIR001` (INVALID_REQUEST):** a bad or missing field, or a bad `next_token`.
+- **400 `DGIR006` (DEVICE_TYPE_NOT_FOUND):** `device_type` is not one of the endpoint codes; the message is "This device type is not found".
+- **400 `DGIR007` (MANUFACTURER_NOT_FOUND):** `manufacturer` is not a known id; the message is "This manufacturer is not found".
 - **401 `DGIR101` (AUTHENTICATION_FAILED):** missing, expired or wrong-pool access token.
 - **403 `DGIR104` (ACCESS_DENIED):** the token lacks `smarthome_server/write` or another required permission.
 - **403 `DGIR103` (CONTROLLER_NOT_AUTHORIZED):** legacy controller-path refusal; not used by the app routes.
@@ -342,7 +346,7 @@ Device ownership is checked against the user's devices and recorded as
 ## Download a model: `POST /api/v1/ir/codes/download`
 
 ```json
-{"manufacturer": "Samsung", "device_type": "TV",
+{"manufacturer": 1, "device_type": 101,
  "model_number": "UA43AU7700", "button_id": "POWER_TOGGLE",
  "after_operation_id": 12}
 ```
@@ -363,6 +367,8 @@ code and `"message"` = the standard message. `details` carries specifics.
 | `DGIR001` | 400 | malformed request or missing field (`details.field`) |
 | `DGIR002` | 422 | invalid `button_code` (bad hex, RAW data, unsupported field) |
 | `DGIR003` | 422 | invalid button |
+| `DGIR006` | 400 | `device_type` not a firmware endpoint code |
+| `DGIR007` | 400 | `manufacturer` not a known id |
 | `DGIR101` | 401 | missing/expired token |
 | `DGIR104` | 403 | token lacks the required scope |
 | `DGIR201` | 404 | no approved codes for the model |
@@ -999,7 +1005,7 @@ curl -s -X POST "$B/api/v1/ir/codes/learn" -H 'Content-Type: application/json' \
 
 # the app reads
 curl -s "$B/api/v1/ir/manufacturers"
-curl -s "$B/api/v1/ir/codes?manufacturer=Samsung&device_type=TV&model_number=UA43AU7700"
+curl -s "$B/api/v1/ir/codes?manufacturer=1&device_type=101&model_number=UA43AU7700"
 ```
 
 ## What this proves and what it does not

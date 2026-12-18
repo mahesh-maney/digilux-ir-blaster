@@ -920,6 +920,60 @@
       "name": "3. App: download",
       "item": [
         {
+          "name": "Resolve manufacturer id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?device_type=101",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "101"
+                }
+              ]
+            },
+            "description": "The catalog reads take integer ids; capture this manufacturer's id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const want = (pm.variables.get('manufacturer') || '').toUpperCase();",
+                  "const list = (pm.response.json().data || {}).manufacturers || [];",
+                  "const found = list.find(m => (m.name || '').toUpperCase() === want);",
+                  "if (found && found.id !== null && found.id !== undefined) {",
+                  "    pm.collectionVariables.set('manufacturerId', String(found.id));",
+                  "}",
+                  "pm.test('manufacturer id resolved', () => pm.expect(found && found.id != null).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Download a model",
           "request": {
             "method": "POST",
@@ -952,7 +1006,7 @@
             "description": "POST /api/v1/ir/codes/download, signed by the controller. Plain JSON over HTTPS.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1007,7 +1061,7 @@
             "description": "after_operation_id returns only codes after it (resume a download).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"after_operation_id\": 0\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"after_operation_id\": 0\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1060,7 +1114,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"Nobody\",\n  \"device_type\": \"TV\",\n  \"model_number\": \"X1\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"X1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1159,7 +1213,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?device_type={{deviceType}}",
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?device_type=101",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1172,7 +1226,7 @@
               "query": [
                 {
                   "key": "device_type",
-                  "value": "{{deviceType}}",
+                  "value": "101",
                   "description": null
                 }
               ]
@@ -1199,6 +1253,21 @@
                   "    });"
                 ]
               }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const want = (pm.variables.get('manufacturer') || '').toUpperCase();",
+                  "const list = (pm.response.json().data || {}).manufacturers || [];",
+                  "const found = list.find(m => (m.name || '').toUpperCase() === want);",
+                  "if (found && found.id !== null && found.id !== undefined) {",
+                  "    pm.collectionVariables.set('manufacturerId', String(found.id));",
+                  "}",
+                  "pm.test('manufacturer id resolved', () => pm.expect(found && found.id != null).to.eql(true));"
+                ]
+              }
             }
           ]
         },
@@ -1221,7 +1290,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/device-types?manufacturer={{manufacturer}}",
+              "raw": "{{baseUrl}}/api/v1/ir/device-types?manufacturer={{manufacturerId}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1234,7 +1303,7 @@
               "query": [
                 {
                   "key": "manufacturer",
-                  "value": "{{manufacturer}}",
+                  "value": "{{manufacturerId}}",
                   "description": null
                 }
               ]
@@ -1249,7 +1318,13 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
-                  "pm.test('has device types', () => pm.expect(pm.response.json().data.device_types).to.be.an('array'));"
+                  "pm.test('device types are {id, name} objects', () => {",
+                  "    const types = pm.response.json().data.device_types;",
+                  "    types.forEach(t => {",
+                  "        pm.expect(t.name).to.be.a('string');",
+                  "        pm.expect(t.id === null || typeof t.id === 'number').to.eql(true);",
+                  "    });",
+                  "});"
                 ]
               }
             }
@@ -1296,10 +1371,12 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
-                  "pm.test('all seven canonical types, no next page', () => {",
+                  "pm.test('the five firmware endpoint types, no next page', () => {",
                   "    const d = pm.response.json().data;",
                   "    pm.expect(d.next_token).to.eql(null);",
-                  "    pm.expect(d.device_types).to.eql(['AC','AUDIO','FAN','MEDIA','PROJECTOR','STB','TV']);",
+                  "    pm.expect(d.device_types).to.eql([",
+                  "        {id: 100, name: 'AC'}, {id: 102, name: 'AUDIO'}, {id: 104, name: 'FAN'},",
+                  "        {id: 103, name: 'PROJECTOR'}, {id: 101, name: 'TV'}]);",
                   "});"
                 ]
               }
@@ -1353,7 +1430,9 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const d = pm.response.json().data;",
-                  "pm.test('first page of four', () => pm.expect(d.device_types).to.eql(['AC','AUDIO','FAN','MEDIA']));",
+                  "pm.test('first page of four', () => pm.expect(d.device_types).to.eql([",
+                  "    {id: 100, name: 'AC'}, {id: 102, name: 'AUDIO'}, {id: 104, name: 'FAN'},",
+                  "    {id: 103, name: 'PROJECTOR'}]));",
                   "pm.test('a next token is issued', () => pm.expect(d.next_token).to.be.a('string'));",
                   "pm.collectionVariables.set('dtNextToken', d.next_token);"
                 ]
@@ -1413,7 +1492,7 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const d = pm.response.json().data;",
-                  "pm.test('second page completes the list', () => pm.expect(d.device_types).to.eql(['PROJECTOR','STB','TV']));",
+                  "pm.test('second page completes the list', () => pm.expect(d.device_types).to.eql([{id: 101, name: 'TV'}]));",
                   "pm.test('no more pages', () => pm.expect(d.next_token).to.eql(null));"
                 ]
               }
@@ -1439,7 +1518,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturer}}&device_type={{deviceType}}",
+              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturerId}}&device_type=101",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1452,12 +1531,12 @@
               "query": [
                 {
                   "key": "manufacturer",
-                  "value": "{{manufacturer}}",
+                  "value": "{{manufacturerId}}",
                   "description": null
                 },
                 {
                   "key": "device_type",
-                  "value": "{{deviceType}}",
+                  "value": "101",
                   "description": null
                 }
               ]
@@ -1497,7 +1576,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type={{deviceType}}&limit=10",
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=101&limit=10",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1510,7 +1589,7 @@
               "query": [
                 {
                   "key": "device_type",
-                  "value": "{{deviceType}}",
+                  "value": "101",
                   "description": null
                 },
                 {
@@ -1560,7 +1639,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type={{deviceType}}&limit=10&next_token={{nextToken}}",
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=101&limit=10&next_token={{nextToken}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1573,7 +1652,7 @@
               "query": [
                 {
                   "key": "device_type",
-                  "value": "{{deviceType}}",
+                  "value": "101",
                   "description": null
                 },
                 {
@@ -1623,7 +1702,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturer}}&device_type={{deviceType}}&model_number={{modelNumber}}",
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{modelNumber}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1636,12 +1715,12 @@
               "query": [
                 {
                   "key": "manufacturer",
-                  "value": "{{manufacturer}}",
+                  "value": "{{manufacturerId}}",
                   "description": null
                 },
                 {
                   "key": "device_type",
-                  "value": "{{deviceType}}",
+                  "value": "101",
                   "description": null
                 },
                 {
@@ -1871,7 +1950,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1910,7 +1989,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturer}}",
+              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturerId}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1923,7 +2002,7 @@
               "query": [
                 {
                   "key": "manufacturer",
-                  "value": "{{manufacturer}}",
+                  "value": "{{manufacturerId}}",
                   "description": null
                 }
               ]
@@ -1961,7 +2040,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=TOASTER",
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=105",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1974,7 +2053,7 @@
               "query": [
                 {
                   "key": "device_type",
-                  "value": "TOASTER",
+                  "value": "105",
                   "description": null
                 }
               ]
@@ -1987,7 +2066,13 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('unsupported category refused', () => pm.response.to.have.status(400));"
+                  "pm.test('unsupported category refused', () => pm.response.to.have.status(400));",
+                  "pm.test('says the device type is not found', () => {",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.code).to.eql('DGIR006');",
+                  "    pm.expect(b.message).to.eql('This device type is not found');",
+                  "    pm.expect(b.details || {}).to.not.have.property('supported');",
+                  "});"
                 ]
               }
             }
@@ -2063,7 +2148,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type={{deviceType}}&limit=999",
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=101&limit=999",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2076,7 +2161,7 @@
               "query": [
                 {
                   "key": "device_type",
-                  "value": "{{deviceType}}",
+                  "value": "101",
                   "description": null
                 },
                 {
@@ -2584,7 +2669,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturer}}&device_type={{deviceType}}&model_number={{nsModel}}",
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{nsModel}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2597,12 +2682,12 @@
               "query": [
                 {
                   "key": "manufacturer",
-                  "value": "{{manufacturer}}",
+                  "value": "{{manufacturerId}}",
                   "description": null
                 },
                 {
                   "key": "device_type",
-                  "value": "{{deviceType}}",
+                  "value": "101",
                   "description": null
                 },
                 {
@@ -2664,7 +2749,7 @@
             "description": "The controller download returns the same tags.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{nsModel}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2708,7 +2793,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturer}}&device_type={{deviceType}}&model_number={{modelNumber}}",
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{modelNumber}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2721,12 +2806,12 @@
               "query": [
                 {
                   "key": "manufacturer",
-                  "value": "{{manufacturer}}",
+                  "value": "{{manufacturerId}}",
                   "description": null
                 },
                 {
                   "key": "device_type",
-                  "value": "{{deviceType}}",
+                  "value": "101",
                   "description": null
                 },
                 {
@@ -3474,7 +3559,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturer}}&device_type={{deviceType}}&model_number={{btnModel}}",
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{btnModel}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -3487,12 +3572,12 @@
               "query": [
                 {
                   "key": "manufacturer",
-                  "value": "{{manufacturer}}",
+                  "value": "{{manufacturerId}}",
                   "description": null
                 },
                 {
                   "key": "device_type",
-                  "value": "{{deviceType}}",
+                  "value": "101",
                   "description": null
                 },
                 {
@@ -3701,6 +3786,10 @@
       "key": "deviceId",
       "value": "dev-postman-device",
       "type": "string"
+    },
+    {
+      "key": "manufacturerId",
+      "value": ""
     }
   ]
 }

@@ -40,6 +40,9 @@ def _dispatch(request):
     idem_key = validate_idempotency_key(request.header("Idempotency-Key"))
 
     fields = validate_learn(request.body)
+    # A firmware endpoint code is the same device type as its name; the stored
+    # row and the response carry the canonical name.
+    fields["device_type"] = repository.canonical_device_type(fields["device_type"])
     learned_button = fields["button_id"]
 
     # Normalise before hashing so equivalent requests are one identity (LRN-13).

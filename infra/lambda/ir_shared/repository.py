@@ -1,6 +1,7 @@
 """Shared repository logic for the IR code Lambdas.
 
-Single-table, key-based design (no Scans anywhere):
+Single-table, key-based design (key lookups only for code data; the small
+manufacturer registry has one repair scan, see manufacturer_name):
 
 Code item
     PK catalog_key = "<MANUFACTURER>#<DEVICE_TYPE>#<MODEL>"   (normalized, upper)
@@ -53,6 +54,7 @@ BY_TYPE = "~TYPE~"
 # allocation counter. Ids are stable; gaps are possible and never reused.
 REGISTRY_PK = "~REGISTRY~"
 REGISTRY_ITEM_PREFIX = "M#"
+REGISTRY_ID_PREFIX = "I#"
 REGISTRY_COUNTER_SK = "~NEXT-ID~"
 
 # UpdateExpression uses these aliases; kept here so tests can import them.
@@ -632,6 +634,56 @@ def _manufacturer_key(name: str) -> dict:
     return {"pk": REGISTRY_PK, "sk": f"{REGISTRY_ITEM_PREFIX}{normalize(name)}"}
 
 
+def _manufacturer_id_key(manufacturer_id: int) -> dict:
+    return {"pk": REGISTRY_PK, "sk": f"{REGISTRY_ID_PREFIX}{int(manufacturer_id)}"}
+
+
+def _write_manufacturer_id_item(table, name: str, manufacturer_id: int) -> None:
+    """Reverse row so an id resolves with one consistent GetItem.
+
+    Written best-effort: the id row is derived state, and manufacturer_name()
+    repairs a missing one from the name rows.
+    """
+    try:
+        table.put_item(Item={**_manufacturer_id_key(manufacturer_id),
+                             "name": normalize(name),
+                             "manufacturer_id": int(manufacturer_id)})
+    except Exception as exc:  # noqa: BLE001 - never fail the business write
+        applog.warn("manufacturer id row write failed",
+                    manufacturer=normalize(name), error=type(exc).__name__)
+
+
+def manufacturer_name(manufacturer_id: int) -> str | None:
+    """Resolve a manufacturer id to its canonical name.
+
+    The reverse row is the fast path. Rows written before it existed are
+    repaired with one scan of the (small) registry and then cached as a row.
+    """
+    table = manufacturers_table()
+    item = table.get_item(
+        Key=_manufacturer_id_key(manufacturer_id), ConsistentRead=True).get("Item")
+    if item and item.get("name"):
+        return item["name"]
+    start = None
+    while True:
+        kwargs = {
+            "FilterExpression": "manufacturer_id = :m",
+            "ExpressionAttributeValues": {":m": int(manufacturer_id)},
+            "ProjectionExpression": "#n, manufacturer_id",
+            "ExpressionAttributeNames": {"#n": "name"},
+        }
+        if start:
+            kwargs["ExclusiveStartKey"] = start
+        resp = table.scan(**kwargs)
+        for found in resp.get("Items", []):
+            if found.get("name"):
+                _write_manufacturer_id_item(table, found["name"], manufacturer_id)
+                return found["name"]
+        start = resp.get("LastEvaluatedKey")
+        if not start:
+            return None
+
+
 def get_manufacturer(name: str) -> dict | None:
     return manufacturers_table().get_item(
         Key=_manufacturer_key(name), ConsistentRead=True).get("Item")
@@ -662,6 +714,7 @@ def ensure_manufacturer(name: str) -> int:
                 Item={**key, "name": normalize(name),
                       "manufacturer_id": allocated, "created_at": _now()},
                 ConditionExpression="attribute_not_exists(sk)")
+            _write_manufacturer_id_item(table, name, allocated)
             return allocated
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":

@@ -153,8 +153,9 @@ check("review role can write submissions", WRITE & review.get(SUBS, set()), revi
 check("catalog role can allocate a manufacturer id",
       {"dynamodb:PutItem", "dynamodb:UpdateItem"} <= catalog.get(MANUFACTURERS, set()),
       catalog)
-check("codes role cannot touch the manufacturer registry",
-      MANUFACTURERS not in codes, codes)
+check("codes role can read and repair the manufacturer registry",
+      {"dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem",
+       "dynamodb:UpdateItem"} <= codes.get(MANUFACTURERS, set()), codes)
 check("learn role cannot touch the manufacturer registry",
       MANUFACTURERS not in learn, learn)
 check("review role can write the manufacturer registry",
@@ -184,6 +185,10 @@ check("catalog and review Lambdas know the manufacturer registry",
       all("MANUFACTURERS_TABLE" in fns[n]["Environment"]["Variables"]
           for n in ("digilux-ir-catalog", "digilux-ir-review")),
       {n: fns[n]["Environment"]["Variables"].get("MANUFACTURERS_TABLE") for n in fns})
+check("catalog gets the endpoint-type map from config, not code",
+      json.loads(fns["digilux-ir-catalog"]["Environment"]["Variables"]
+                 .get("ENDPOINT_TYPES", "{}")) == config["endpointTypes"],
+      fns["digilux-ir-catalog"]["Environment"]["Variables"].get("ENDPOINT_TYPES"))
 rv = fns.get("digilux-ir-review", {})
 check("review Lambda exists with the review handler",
       rv.get("Handler") == "review.handler.handler", sorted(fns))

@@ -126,9 +126,14 @@ with mock_aws():
                                    query=query), None)
         return out["statusCode"], json.loads(out["body"])
 
+    # Catalog/code reads take ids: Acme's allocated id and the TV endpoint code.
+    import ir_shared.device_types as device_types
+
+    ACME = str(repo.ensure_manufacturer("Acme"))
+
     def served_codes(model="RM-1"):
         status, body = app_get(codes_h, "/api/v1/ir/codes",
-                               {"manufacturer": "Acme", "device_type": "TV",
+                               {"manufacturer": ACME, "device_type": "101",
                                 "model_number": model})
         if status != 200:
             return status, []
@@ -136,7 +141,7 @@ with mock_aws():
 
     def served_models():
         status, body = app_get(catalog_h, "/api/v1/ir/models",
-                               {"manufacturer": "Acme", "device_type": "TV"})
+                               {"manufacturer": ACME, "device_type": "101"})
         return body["data"]["models"] if status == 200 else None
 
     LOG = []
@@ -811,7 +816,7 @@ with mock_aws():
 
     def served_ns(model):
         status, body = app_get(codes_h, "/api/v1/ir/codes",
-                               {"manufacturer": "Acme", "device_type": "TV",
+                               {"manufacturer": ACME, "device_type": "101",
                                 "model_number": model})
         return {c["button_name"]: c["namespace"] for c in body["data"]["codes"]} \
             if status == 200 else status
@@ -937,7 +942,8 @@ with mock_aws():
 
     def served_buttons(model, device_type="TV"):
         status, body = app_get(codes_h, "/api/v1/ir/codes",
-                               {"manufacturer": "Acme", "device_type": device_type,
+                               {"manufacturer": ACME,
+                                "device_type": str(device_types.endpoint_type(device_type)),
                                 "model_number": model})
         return {c["button_name"]: c["operation_id"] for c in body["data"]["codes"]} \
             if status == 200 else status
@@ -1068,11 +1074,11 @@ with mock_aws():
     check("the code downloads with the new operation_id",
           served_buttons("BT-3") == {"HOTSTAR": REVIEW_OPERATION_ID_BASE})
     dictionary.forget_cache()
-    status, body = app_get(catalog_h, "/api/v1/ir/buttons",
-                           {"device_type": "STB", "limit": "200"})
-    check("the catalog offers HOTSTAR for STB",
-          status == 200 and any(b["button_name"] == "HOTSTAR"
-                                for b in body["data"]["buttons"]), body)
+    # STB has no firmware endpoint code, so it is not addressable through
+    # GET /buttons; the dictionary itself must still offer the new button.
+    stb_buttons = dictionary.for_device_type("STB")
+    check("the dictionary offers HOTSTAR for STB",
+          any(b["button_name"] == "HOTSTAR" for b in stb_buttons), stb_buttons)
     check("the next HOTSTAR learn is KNOWN", dictionary.classify("hotstar".upper(), "STB")
           ["status"] == "KNOWN")
 

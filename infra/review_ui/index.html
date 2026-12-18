@@ -349,6 +349,9 @@ async function api(method, path, body, retried) {
 // ── state ──────────────────────────────────────────────────────────────────
 const STATUSES = [["PENDING", "Pending"], ["APPROVED", "Approved"], ["REJECTED", "Rejected"], ["SUPERSEDED", "Superseded"]];
 const DEVICE_TYPES = ["TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA"];
+// Firmware endpoint codes, the ids the catalog reads take. STB and MEDIA have
+// none yet, so their button suggestions are unavailable until firmware adds them.
+const ENDPOINT_CODES = { AC: 100, TV: 101, AUDIO: 102, PROJECTOR: 103, FAN: 104 };
 const isNewButton = (r) => r.button_status === "NEW_BUTTON";
 const titleCase = (name) => name.toLowerCase().split("_").filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
 const COMPARISON = { NO_MASTER: ["New", "new"], SAME_AS_MASTER: ["Same as master", "same"], DIFFERS_FROM_MASTER: ["Differs from master", "differs"] };
@@ -840,9 +843,12 @@ function buttonDecision(d) {
   const existingName = el("input", { type: "text", list: listId, placeholder: "Button name, e.g. POWER_TOGGLE", "aria-label": "Existing button" });
   const extend = el("input", { type: "checkbox" });
   const extendLabel = el("label", { class: "check", hidden: true }, extend, el("span", {}, `Also use it for ${d.device_type}`));
-  api("GET", "/buttons?device_type=" + encodeURIComponent(d.device_type)).then(data => {
-    datalist.replaceChildren(...(data.buttons || []).map(b => el("option", { value: b.button_name }, b.display_name)));
-  }).catch(() => {});
+  const code = ENDPOINT_CODES[d.device_type];
+  if (code !== undefined) {
+    api("GET", "/buttons?device_type=" + code).then(data => {
+      datalist.replaceChildren(...(data.buttons || []).map(b => el("option", { value: b.button_name }, b.display_name)));
+    }).catch(() => {});
+  }
 
   const newName = el("input", { type: "text", value: learned, maxlength: "64", "aria-label": "New button name" });
   const display = el("input", { type: "text", value: titleCase(learned), maxlength: "64", "aria-label": "Display name" });

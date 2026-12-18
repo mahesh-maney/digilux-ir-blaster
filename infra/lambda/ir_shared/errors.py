@@ -37,6 +37,10 @@ ERRORS: dict[str, ErrorSpec] = {
     "UNSUPPORTED_MEDIA_TYPE": ErrorSpec(415, "Content-Type must be application/json", wire_code="DGIR005"),
     "INVALID_BUTTON_ID": ErrorSpec(422, "button_id is not in the permitted dictionary", wire_code="DGIR003"),
     "INVALID_BUTTON_CODE": ErrorSpec(422, "button_code is malformed or unsupported", wire_code="DGIR002"),
+    # A device type outside the fixed vocabulary. Its own code so the message
+    # can say what actually went wrong instead of the generic DGIR001 text.
+    "DEVICE_TYPE_NOT_FOUND": ErrorSpec(400, "This device type is not found", wire_code="DGIR006"),
+    "MANUFACTURER_NOT_FOUND": ErrorSpec(400, "This manufacturer is not found", wire_code="DGIR007"),
     # 429 — throttling (COM-10: Retry-After is mandatory here)
     "RATE_LIMIT_EXCEEDED": ErrorSpec(429, "Rate limit exceeded", wire_code="DGIR401", retryable=True, retry_after_seconds=1),
     # 5xx — server

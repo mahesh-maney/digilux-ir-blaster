@@ -154,6 +154,17 @@ class LambdaStack(Stack):
         # IoT lookups, which the handlers depend on.
         vpc_config = _vpc_config(self, config)
 
+        # Firmware endpoint types live in config/<env>.json so the numbers are
+        # identical in every environment and move with the firmware contract.
+        # A missing map or a duplicate number fails synth: the catalog would
+        # otherwise silently lose a device type or hand out a wrong id.
+        endpoint_types = config.get("endpointTypes") or {}
+        if not endpoint_types:
+            raise ValueError("endpointTypes is required in config/<env>.json")
+        numbers = [int(v) for v in endpoint_types.values()]
+        if len(set(numbers)) != len(numbers):
+            raise ValueError(f"endpointTypes numbers must be unique: {endpoint_types!r}")
+
         # Operational settings shared by every handler. Per-environment
         # switches live in config/<env>.json, never in code.
         common_env = {
@@ -191,6 +202,8 @@ class LambdaStack(Stack):
             "IR_PAGE_DEFAULT": str(config.get("pageDefault", 50)),
             "IR_PAGE_MAX": str(config.get("pageMax", 200)),
             "DICTIONARY_VERSION": str(config.get("dictionaryVersion", 1)),
+            "ENDPOINT_TYPES": json.dumps(
+                {str(name).upper(): int(value) for name, value in endpoint_types.items()}),
             "PAGINATION_KEY_ID": config.get("paginationKeyId", "k1"),
             "PAGINATION_SECRET": config.get("paginationSecret", ""),
             "DICTIONARY_CACHE_SECONDS": str(config.get("dictionaryCacheSeconds", 300)),
@@ -331,6 +344,12 @@ class LambdaStack(Stack):
                                   "dynamodb:PutItem", "dynamodb:UpdateItem")
         self.catalog_fn = make_fn("Catalog", "catalog.handler.handler", catalog_role)
         codes_role = read_role("Codes")
+        # Codes resolves a manufacturer id to its name. The repair path writes
+        # an id row for manufacturers registered before reverse rows existed,
+        # so it needs the same narrow registry access as catalog.
+        manufacturers_table.grant_read_data(codes_role)
+        manufacturers_table.grant(codes_role,
+                                  "dynamodb:PutItem", "dynamodb:UpdateItem")
         # POST /codes/download maps the signing certificate to its controller.
         codes_role.add_to_policy(iam.PolicyStatement(
             actions=["iot:ListPrincipalThings"],
