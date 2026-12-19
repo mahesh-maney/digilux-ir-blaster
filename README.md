@@ -1,25 +1,74 @@
 # Digilux IR Blaster
 
-Serverless IR code repository for the Digilux platform. The mobile app submits
-learned IR codes over HTTPS; reviewers approve them; approved codes are served
-to the app. There is no bundled or pre-collected IR data.
+Serverless IR code repository and learn/review API for the Digilux platform.
+The mobile app submits learned IR codes over HTTPS; reviewers approve them
+into a master catalogue; every signed-in user downloads the approved codes
+(plus their own pending learns). No public or pre-collected IR data is bundled
+or loaded.
 
-## Documentation
+## How it works
 
-Everything — architecture, authentication, API reference, data model, review
-page, configuration, deployment, tests, Postman and history — is in one file:
+```
+Flutter app ──learn (opaque code)──▶ submissions table (PENDING)
+                                           │
+                            reviewer approves / rejects (web UI)
+                                           │ approve
+                                           ▼
+                                    master codes table ──▶ GET /codes, POST /download
+                                           │
+                                      catalog markers ──▶ /manufacturers, /models, /device-types, /buttons
+```
 
-**[`IR_Blaster_Documentation.md`](IR_Blaster_Documentation.md)**
+- The user id always comes from the Cognito access token (`sub`); the app
+  sends `device_id` as a separate ownership claim.
+- Submissions are keyed per user per model+button: the same user's new learn
+  overwrites their row (`REJECTED` reopens to `PENDING`); another user gets a
+  separate row.
+- If the master already has a code for model+button, any later learn is
+  ignored and returns `208 IR_CODE_ALREADY_APPROVED`.
+- Approval writes the unique master row and deletes the submission row.
+- Download returns GENERAL master codes plus the caller's CUSTOM master codes
+  (`last_learned_by = sub`); if the caller has no custom master row for the
+  model, the caller's own PENDING rows are appended to the GENERAL codes.
 
-API contract: `infra/openapi/openapi.json`; Swagger UI at `/docs` on the API
-(e.g. `…/dev/docs`).
-
-## Layout
+## Repository layout
 
 | Path | What |
 |---|---|
-| `infra/` | Python AWS CDK app (storage, Lambdas, REST API, alarms, review UI), handlers, tests, Postman and tools |
-| `IR_Blaster_Documentation.md` | The complete reference |
+| `infra/` | Python AWS CDK project: stacks, Lambda handlers, tests, Postman collection, tools, OpenAPI spec |
+| `infra/lambda/` | Handlers: `catalog`, `codes`, `learn`, `review`, `bootstrap_dictionary`, `conflict_notifier`, shared `ir_shared` |
+| `infra/stacks/` | CDK stacks: `storage`, `lambda`, `api`, `alarms`, `review_ui` |
+| `infra/openapi/openapi.json` | OpenAPI 3.1 contract (embedded into the `/docs` Swagger UI at synth time) |
+| `infra/tests/` | Contract, stack, handler and moto integration suites (`run_all.py`) |
+| `infra/postman/` | Dev Postman collection (`digilux-ir-dev`) |
+| `infra/tools/` | `oauth_login.py`, `reset_dev_data.py`, `backfill_manufacturer_ids.py`, local harness |
+| `IR_Blaster_Documentation.md` | Technical reference: requirements, implementation, data model, API, tests, operations |
+
+## API
+
+Base URL (dev): `https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev`
+
+| Area | Routes |
+|---|---|
+| App catalog | `GET /api/v1/ir/manufacturers`, `/device-types`, `/models`, `/buttons` |
+| Codes | `GET /api/v1/ir/codes`, `POST /api/v1/ir/codes/learn`, `POST /api/v1/ir/codes/download` |
+| Review (reviewer group `admin`) | `GET /api/v1/ir/submissions`, `GET /api/v1/ir/submissions/{id}`, `POST .../approve`, `POST .../reject`, `POST /api/v1/ir/submissions/bulk` |
+| Static | `GET /review` (review web page), `GET /docs` (Swagger UI with PKCE sign-in) |
+
+All API responses use one envelope: `{success, code, message, data}` (plus
+`details` on errors). The full contract is `infra/openapi/openapi.json` and
+the live Swagger UI at `/docs`.
+
+## Authentication
+
+- **App / reviewer:** Cognito **access token** from pool `ap-south-1_h1o8s7257`
+  with platform scopes `smarthome_server/read` (GETs) and
+  `smarthome_server/write` (learn, download, review writes). ID tokens are
+  rejected.
+- **Reviewer:** must be in the existing Cognito group `admin` (config
+  `reviewerGroup`); read-only viewers are listed by sub in `reviewViewers`.
+- **Controllers** no longer call the API; the legacy controller IoT role alias
+  exists but does not authorize these routes.
 
 ## Tests
 
@@ -28,12 +77,41 @@ cd infra
 ./.venv/bin/python tests/run_all.py
 ```
 
-## Deploying
+All 17 suites run in separate processes (750 checks): validation, handlers,
+middleware, idempotency, moto integration for DynamoDB transactions and
+review, CDK/IAM guarantees, OpenAPI drift, and failure paths.
+
+Dev end-to-end (Postman collection against the deployed dev API):
+
+```bash
+cd infra
+./.venv/bin/python tools/oauth_login.py app        # sign in as an app user, not admin
+./.venv/bin/python tools/oauth_login.py reviewer   # sign in as a user in group admin
+npx -y newman run postman/digilux-ir-dev.postman_collection.json \
+  -e .local/postman/digilux-ir-dev-ready.postman_environment.json
+```
+
+Expected: 57 requests / 112 assertions / 0 failures.
+
+## Deploying (dev)
 
 Deployment is manual and never automatic. Review the diff, get approval, then
 deploy:
 
 ```bash
 cd infra
-npx -y aws-cdk@2 diff -c env=dev --app ".venv/bin/python app.py"
+PATH="$PWD/.venv/bin:$PATH" npx aws-cdk@2 diff -c env=dev --app "./.venv/bin/python app.py"
+PATH="$PWD/.venv/bin:$PATH" npx aws-cdk@2 deploy --all -c env=dev --app "./.venv/bin/python app.py"
 ```
+
+Configuration lives in `infra/config/dev.json`. `tools/reset_dev_data.py`
+(dry-run by default, `--yes` deletes) clears stale rows from the submissions,
+codes and conflicts tables.
+
+## Documentation
+
+- **[`IR_Blaster_Documentation.md`](IR_Blaster_Documentation.md)** — the
+  technical reference (requirements, architecture, data model, flows, API,
+  configuration, tests, operations, decisions and open items).
+- `infra/openapi/openapi.json` — API contract; live Swagger UI at `/docs`.
+- `infra/review_ui/` — the reviewer web page.

@@ -1,1019 +1,609 @@
-# Digilux IR Blaster — Complete Documentation
-
-# IR Blaster — Cloud Architecture
-
-**Status (8 Dec 2026):** built, deployed to dev (account `986906626244`, `ap-south-1`) and passing end to end in Postman.
-**Review of learned codes (sections 5 and 8.1): built and tested locally, not yet deployed to dev.**
-- Infrastructure code: `infra/` (AWS CDK).
-- App learn/download details are in section 3 below.
-- Postman collections: `infra/postman/`.
-
-## 1. What it does
-- The Flutter app posts a captured IR code, one button at a time. The controller only captures; it does not call the API.
-- The upload does **not** go into the library directly. It waits in a review queue until a reviewer approves it.
-- The cloud keeps **one shared library** (the master table): one approved code per manufacturer + device type + model + button.
-- The app downloads a model's codes and ships them to the device, which stores and replays them offline.
-- The mobile app **reads** the catalog and codes and **submits** learned codes; only a reviewer (Cognito group `admin`) puts a code into the master table.
-
-```mermaid
-flowchart LR
- R[Physical remote] -->|IR| C[Controller]
- C -->|captured code| A[Mobile app]
- A -->|Cognito access token: learn, download, GETs| G[API Gateway]
- V[Reviewer, group admin] -->|Cognito token: submissions| G
- G -->|learn| Q[(submissions)]
- G -->|approve| M[(master: codes)]
- G -->|download, catalog| M
-```
-
-## 2. What is deployed
-- **Stacks:** `digilux-ir-storage`, `digilux-ir-lambda`, `digilux-ir-review-ui`, `digilux-ir-api`, `digilux-ir-alarms`.
-- **Review web page:** `https://<ir-api>/dev/review`. It is one HTML file in a private S3 bucket (`digilux-ir-review-ui`), served over HTTPS by the IR API itself. There is no CloudFront and the bucket is not public. The page and the API share one origin, so no CORS is opened. Sign-in is Cognito OAuth authorization-code flow with PKCE; the page sends the **access token** (no ID token); only the `admin` group can use it.
-- **API:** API Gateway REST, stage `dev`; throttled at 20 req/s (burst 40), learn at 10 req/s (burst 20).
-- **Lambdas (Python 3.12):** `catalog`, `codes`, `learn`, `review`, `conflict-notifier`, `dictionary-bootstrap`.
-- **DynamoDB** (on-demand, customer-managed KMS key, point-in-time recovery):
-  - `digilux-ir-codes`: the **master table**: approved codes and catalog entries (single table).
-  - `digilux-ir-submissions`: learned codes waiting for, or after, review. See section 5.
-  - `digilux-ir-buttons`: the button dictionary.
-  - `digilux-ir-conflicts`: conflicts from the earlier direct-write learn; its stream drives the RED alert. Learn no longer creates conflicts, so this table only holds history.
-  - `digilux-ir-audit`, `digilux-ir-idempotency`, `digilux-ir-ratelimit`.
-- **Alerts:** SNS topic `digilux-ir-alerts` emails the alert list. 22 CloudWatch alarms notify it: every master replacement, API 5xx, Lambda errors, throttles and latency, auth denials, rate limiting, and audit or limiter failures.
-- **Secret:** `digilux-ir-pagination` signs `next_token`.
-- **Why DynamoDB:** the rest of the Digilux IoT suite is already AWS serverless on DynamoDB; every access pattern is a key lookup; and one transaction marks a submission approved and writes the master code together.
-
-## 3. Who can call what
-- **App user:** a Cognito **access token** from the existing pool (`ap-south-1_h1o8s7257`). `smarthome_server/read` for the GET routes; `smarthome_server/write` for `learn` and `download`. ID tokens are rejected (401).
-- **Learn and download are app routes.** Every signed-in user may learn and download. The Flutter app receives the captured code and posts it.
-- **Reviewer:** the same access token carrying `smarthome_server/write`, with the user in the existing Cognito group **`admin`** (`reviewerGroup` in config). Only reviewers may list, approve or reject submissions. Anyone else gets **403 `DGIR102`**.
-- **Viewer:** the same access token, for a user whose Cognito `sub` is listed in `reviewViewers` in config. Viewers may list and open submissions but not approve, reject or bulk-review.
-- **Device identity is no longer an API credential.** Controllers do not call the IR API. The app sends a `device_id` (the platform `deviceId`); IR checks ownership best-effort against `digilux_device_data` (`userId-index`, `userId = sub`) and records `device_verified` — it never rejects a learn for an unknown or unverified device.
-- **Per request:** rate limit (per user), the `Idempotency-Key` header (learn only), token/scope checks, and structural validation. Business rules (unknown device, unknown button, custom namespace, duplicate) never reject a learn; it is stored as a submission for review.
-- **Why this matters:** every customer downloads approved codes, so one bad code affects everyone. Review still gates the master; the app user and device are recorded on each submission; every approval names the reviewer.
-
-### 3.1 What a learn request looks like
-```
-POST /dev/api/v1/ir/codes/learn
-Host: mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com
-Content-Type: application/json
-Authorization: <Cognito access token with smarthome_server/write>
-Idempotency-Key: learn-0001
-
-{"device_id":"0f0e1d2c-…","manufacturer":"Samsung","device_type":"TV",
- "model_number":"UA43AU7700","button_id":"POWER_TOGGLE",
- "button_code":{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,
-                "bit_length":32,"data":"E0E040BF"}}
-```
-- The user id is taken from the token (`sub`); a user id in the body is ignored.
-- `device_id` is required for app learns; ownership is checked and stored, never used to reject.
-- The controller IoT role alias still exists for device credentials, but it no longer authorizes these routes.
-
-## 4. How codes are stored
-- **Master code item** (`digilux-ir-codes`):
-  - PK `catalog_key` = `MANUFACTURER#DEVICE_TYPE#MODEL`, normalised to uppercase.
-  - SK `BUTTON#<BUTTON_ID>`.
-  - Holds `button_code`, `code_hash`, `operation_id`, first and last submitting device (legacy `controller_*` names), `submission_count`, timestamps, and the approval: `approved_submission_id`, `approved_by`, `approved_at`.
-- **Catalog entries** are written in the same transaction as a model's first approved code:
-  - `~CATALOG~#MANUFACTURERS` / `M#<MANUFACTURER>`
-  - `~CATALOG~#<MANUFACTURER>` / `D#<DEVICE_TYPE>`
-  - `~CATALOG~#<MANUFACTURER>#<DEVICE_TYPE>` / `M#<MODEL>`
-  - `~CATALOG~#~TYPE~#<DEVICE_TYPE>` / `M#<MANUFACTURER>` (manufacturers by device type)
-- **Manufacturer ids** (`digilux-ir-manufacturers`): PK `~REGISTRY~`, SK `M#<MANUFACTURER>` holds a stable numeric `manufacturer_id`; SK `~NEXT-ID~` is the allocation counter. Ids are allocated when a code is approved (or seeded) and healed on read; `GET /manufacturers` returns `{name, id}` objects. The canonical name stays the key segment in the codes table — no stored code depends on the registry.
-- **Submission item** (`digilux-ir-submissions`, PK `submission_id` = hash(model+button+**user_id**)): one row per user per model+button. Holds the code and its master-table key, `review_status` (PENDING or REJECTED), `queued_at`, `user_id`, `first_submitted_by`/`last_submitted_by` (user ids), `device_id`, `device_count`/`devices_sample`, `submission_count`. Indexes: `status-index` (`review_status`, `queued_at`) lists a status oldest first; `user-index` (`user_id`, `catalog_key`) finds one user's PENDING rows for a model (download fallback).
-- No scans. Every read is a Query or GetItem; lists page with an HMAC-signed `next_token`.
-
-## 5. Learn and review: one approved code
-- **Learn never writes the master table**, under any condition. The learn Lambda's IAM role can only READ the master (the already-approved check and the transaction guard); only the review Lambda can write it.
-- **Learn** records the code in `digilux-ir-submissions` and returns **202 `IR_CODE_SUBMITTED`** with a `submission_id` and `review_status`.
-  - Row identity is the **user id** (Cognito `sub`) + model + button: the same user learning again overwrites the row (payload replaced, `submission_count`++, `queued_at` refreshed); a different user gets a separate row even for the identical code.
-  - Device ids seen for that user's row are tracked in `devices_sample` (bounded) with `device_count`.
-  - If the master already has a code for model+button, the learn is ignored (no writes; any user, any namespace) and returns **208 `IR_CODE_ALREADY_APPROVED`** with a success envelope, `data: null` and a message. The condition is re-checked inside the learn transaction so an approval racing a learn wins.
-- **Submission states:** `PENDING` or `REJECTED` only. There is no APPROVED or SUPERSEDED row: an approval writes the master and **deletes** the submission row in the same transaction.
-- **Approve** (reviewer): writes the master and deletes the row in one transaction.
-  - No master yet → the code is inserted and the model appears in the catalog.
-  - Same code already the master → nothing changes but the approval details; row deleted.
-  - **A different master exists** → refused with **409 `DGIR204` (MASTER_CODE_EXISTS)**, showing both codes. The reviewer either rejects the submission or approves again with `"replace_master": true`. The replaced code is kept in the audit table and as `replaced_code_hash` on the master.
-- **Reject** (reviewer, reason required): marks the row REJECTED. The master is untouched.
-- **Learning the same row again:**
-  - PENDING → payload replaced, counts and `queued_at` refreshed.
-  - REJECTED → payload replaced, back to PENDING for review; the earlier rejection stays visible in `last_rejection`.
-- **Master user fields (audit):** `created_by_user_id`, `last_learned_by` (user ids), `created_by_device_id`, `approved_by`. One master row per model+button, always unique.
-- **Every step is logged and audited:** learn, approve, reject, refused attempts (e.g. approving over a different master) and denied callers each write an app log line (IDs and outcome, no code content), an audit row naming the submitter/device or reviewer, and a CloudWatch metric. A master replacement also emails the alert list. Audit rows are kept 90 days (`auditRetentionDays`).
-- **Approved rows are deleted** from the transactional table; the master row and the audit table are the history. Retention per status is set in `infra/config/<env>.json` (`submissionRetentionDays`): REJECTED 90 days, PENDING never expires.
-- **Until approval** a learned code is not in the catalog and not shared with other users; the caller's own PENDING codes are returned by download/`GET /codes` as a fallback (see Download).
-- **Retries:** the same `Idempotency-Key` replays the original response, for 24 hours. The same key with a different body → 409 `IDEMPOTENCY_KEY_CONFLICT`.
-
-## 6. The IR code (`button_code`)
-- `button_code` is an **opaque, vendor-defined JSON object**: stored exactly as sent. There is no hex, format, RAW/DECODED, frequency, bit-length or metadata validation; only a non-empty object is required. Vendors may ship encoded or decoded payloads, with the decode mechanism inside the object (conventionally under `metadata`).
-- Example: `{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"E0E040BF","metadata":{"decode":"samsung32"}}`
-- **`code_hash`** = SHA-256 of the entire canonical object (nested keys sorted, numbers normalised); `metadata` IS part of the identity: changing it changes the code hash and idempotency fingerprint. There is no `raw_signature` and no jitter tolerance any more: captures compare by exact whole-object hash.
-- A code is stored as the exact object sent; a master row holds one unique code per model+button regardless of user or namespace.
-- **Air conditioners:** a learned AC button replays the full state that was captured (mode, temperature, fan). A state-based design is still pending.
-
-## 7. Button dictionary
-- **112 buttons**, all **COMMON** — manufacturer- and device-type agnostic — imported from the SA product remote mapping (TV, DTH, Amplifier, Projector, Media).
-- The SA's numeric `irCodeValue` is carried as `legacy_code` (it may repeat, e.g. Media power 129/130); it is not the operation ID.
-- `button_id` (e.g. `TV_POWER`) and `operation_id` (uint16) are permanent, one to one, and never reused. The vocabulary may grow: an unknown learned name becomes `NEW_BUTTON` until a reviewer adds it.
-- Naming: requests send the button as `button_id` (learn body, `/codes` filter); every response returns it as `button_name`. The stored attribute is still `button_id`.
-- Operation ID ranges:
-  - 1–39 common
-  - 100s TV
-  - 200s AC
-  - 300s STB
-  - 400s audio
-  - 500s fan
-  - 600s projector
-  - 700s media
-- Engineering owns the dictionary; the `dictionary-bootstrap` Lambda seeds it. Controllers cannot create buttons.
-- A button must apply to the device type: common buttons apply to all, the rest to their own category. Otherwise learn returns 422 `INVALID_BUTTON_ID`.
-
-## 8. API
-- **Base URL:** `https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev/api/v1/ir`
-- **Every response** uses one envelope:
-  `{"success":true,"code":"…","message":"…","data":{…}}`
-- **Errors** set `"success":false` and `"data":null`. `"code"` is a structured error code — `DG` (company) + `IR` (module) + class digit + sequence, e.g. `DGIR204` — and `"message"` is the standard message for that code. One mapping, `ERRORS` in `infra/lambda/ir_shared/errors.py` (symbolic name → DGIR code, message, HTTP status, retryability, Retry-After), is the only source. Classes: `0xx` input, `1xx` identity, `2xx` state/conflict, `4xx` throttling, `5xx` server. `"details"` is present when the error has any. There is no `error` or `meta` object; the request id is in the `X-Request-Id` header.
-
-| Method | Route | Caller | Input |
-|---|---|---|---|
-| GET | `/manufacturers` | app | optional `device_type` code, `limit`, `next_token` |
-| GET | `/device-types` | app | `manufacturer` id (optional; omitted returns the five firmware endpoint types as `{id, name}`, paginated with `limit`/`next_token`) |
-| GET | `/models` | app | `manufacturer` id, `device_type` code |
-| GET | `/buttons` | app | `device_type` code |
-| GET | `/codes` | app | `manufacturer` id, `device_type` code, `model_number`, optional `button_id` |
-| POST | `/codes/download` | app (`write` scope) | body: same as `/codes`, optional `after_operation_id` |
-| POST | `/codes/learn` | app (`write` scope) | body below + header `Idempotency-Key` |
-| GET | `/submissions` | reviewer | optional `status` (default `PENDING`), `manufacturer`, `device_type`, `limit` (max 100), `next_token` |
-| GET | `/submissions/{submission_id}` | reviewer | — |
-| POST | `/submissions/{submission_id}/approve` | reviewer | body: optional `note`, optional `replace_master` (true/false) |
-| POST | `/submissions/{submission_id}/reject` | reviewer | body: `reason` (required, up to 500 characters) |
-| POST | `/submissions/bulk` | reviewer | body: `action` (`approve`/`reject`), `submission_ids` (1–50), `reason` (reject, required) or `note` (approve, optional) |
-| GET | `/review` | anyone | the review web page (static; every call it makes is authorized) |
-
-### Learn — `POST /codes/learn`
-- Request (the app sends `device_id`; the user comes from the token):
-  ```json
-  {"device_id":"0f0e1d2c-…","manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_id":"TV_POWER",
-   "button_code":{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}
-  ```
-- 202 (accepted learn; same user + model + button overwrites their row, a different user gets a new row):
-  ```json
-  {"success":true,"code":"IR_CODE_SUBMITTED","message":"IR code received and awaiting review",
-   "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_name":"TV_POWER","operation_id":1,
-           "device_id":"0f0e1d2c-…","device_verified":true,"submitted_by_user_id":"…",
-           "action":"SUBMITTED","submission_id":"9c1f0e6a2b7d4c3e8f5a6b7c8d9e0f1a","review_status":"PENDING"}}
-  ```
-- 208 when the master already has a code for this model+button (ignored, no writes; any user/namespace):
-  ```json
-  {"success":true,"code":"IR_CODE_ALREADY_APPROVED",
-   "message":"This IR code has already been learned and approved. No changes were made.","data":null}
-  ```
-
-### 8.1 Review — `/submissions` (reviewer only)
-- **List** `GET /submissions?status=PENDING` → oldest first:
-  ```json
-  {"status":"PENDING","count":1,"next_token":null,
-   "submissions":[{"submission_id":"9c1f0e6a…","review_status":"PENDING","manufacturer":"Samsung","device_type":"TV",
-                   "model_number":"UA43AU7700","button_name":"TV_POWER","operation_id":1,
-                   "master_comparison":"DIFFERS_FROM_MASTER","submission_count":3,"device_count":2,"user_id":"…",
-                   "submitted_by":"<user-id>","last_submitted_by":"<user-id>",
-                   "first_submitted_at":"…","last_submitted_at":"…","queued_at":"…","reviewed_by":null,"reviewed_at":null}]}
-  ```
-  `master_comparison` is `NO_MASTER`, `SAME_AS_MASTER` or `DIFFERS_FROM_MASTER`, worked out when the list is read.
-- **Detail** `GET /submissions/{id}` adds `button_code`, `devices_sample`, `review_note`, `last_rejection` and the current `master` code. Approved submissions are deleted, so their detail returns 404 `SUBMISSION_NOT_FOUND`.
-- **Approve** `POST /submissions/{id}/approve` `{"note":"checked on the TV"}` → 200 `IR_SUBMISSION_APPROVED`, `data.master_action` = `INSERTED`, `ALREADY_MASTER` or `REPLACED`.
-- **Approve over a different master** without `replace_master` → 409:
-  ```json
-  {"success":false,"code":"DGIR204","message":"…","data":null,
-   "details":{"submission_id":"9c1f0e6a…",
-            "submitted_code":{…},"master_code":{…},"master_approved_by":"…","master_approved_at":"…",
-            "hint":"Approve again with replace_master=true to replace it, or reject this submission"}}
-  ```
-- **Reject** `POST /submissions/{id}/reject` `{"reason":"wrong button captured"}` → 200 `IR_SUBMISSION_REJECTED`.
-- **Bulk** `POST /submissions/bulk` `{"action":"reject","submission_ids":["9c1f…","4ab2…"],"reason":"Wrong button"}` → 200 `IR_SUBMISSIONS_BULK_REVIEWED`. Each submission is reviewed on its own (no all-or-nothing) and gets its own audit row:
-  ```json
-  {"action":"approve","requested":3,"succeeded":1,"failed":2,
-   "results":[{"submission_id":"9c1f…","ok":true,"code":"IR_SUBMISSION_APPROVED","review_status":"APPROVED","master_action":"INSERTED"},
-              {"submission_id":"4ab2…","ok":false,"code":"DGIR204","message":"…","details":{…}},
-              {"submission_id":"77e0…","ok":false,"code":"SUBMISSION_ALREADY_REVIEWED","message":"…","details":{…}}]}
-  ```
-  Bulk approve **never replaces a master**: a code that differs from its master comes back as `DGIR204` (MASTER_CODE_EXISTS) and is approved on its own with `replace_master`. `replace_master` in a bulk body is a 400.
-- **Not a reviewer** → 403:
-  ```json
-  {"success":false,"code":"DGIR102",
-   "message":"Your account is not permitted to review IR codes","data":null,
-   "details":{"required":"review","identity":"user","required_group":"admin"}}
-  ```
-
-### Download — `POST /codes/download` (same response as `GET /codes`)
-- Request: `{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700"}`
-- 200:
-  ```json
-  {"success":true,"code":"IR_CODES_RETRIEVED",
-   "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","code_set_version":1,
-           "total_codes":2,"returned_codes":2,"after_operation_id":null,
-           "codes":[{"button_name":"TV_POWER","operation_id":1,"code_hash":"55f23a83…",
-                     "button_code":{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"e0e040bf","repeat_count":0}},
-                    {"button_name":"VOLUME_UP","operation_id":4,"code_hash":"cefc3062…",
-                     "button_code":{"format":"RAW","protocol":"RAW","frequency_khz":38,"timing_unit":"us","starts_with":"MARK","data":[9000,4500,561,1683,561],"repeat_count":0}}]}}
-  ```
-- Codes come in `operation_id` order (pending NEW_BUTTON rows have `operation_id: null`, sorted last). If a response is cut short, resume with `after_operation_id`.
-- **Selection (by caller = access-token `sub`):** master rows that are `GENERAL` plus `CUSTOM` master rows whose `last_learned_by` is the caller. If the caller has at least one CUSTOM master row for the model, only those are returned. Otherwise the caller's **PENDING** submission rows for the model (skipping buttons already on master) are appended to the GENERAL master rows. Another user's CUSTOM rows and REJECTED rows are never returned. No matching codes → 200 with an empty `codes` list.
-
-### Catalog — GET routes (`data` shown)
-- `/manufacturers?device_type=101` → `{"manufacturers":[{"name":"SAMSUNG","id":1}],"device_type":"TV","next_token":null}`
-- `/device-types?manufacturer=1` → `{"manufacturer":"Samsung","device_types":[{"id":101,"name":"TV"}],"next_token":null}` (a type without an endpoint code appears with `"id":null`)
-- `/device-types` → `{"device_types":[{"id":100,"name":"AC"},{"id":102,"name":"AUDIO"},{"id":104,"name":"FAN"},{"id":103,"name":"PROJECTOR"},{"id":101,"name":"TV"}],"next_token":null}` (firmware endpoint codes; STB and MEDIA have none yet)
-- **Every catalog/code read takes integer ids**: `manufacturer` is the `id` from `/manufacturers`, `device_type` is the endpoint code from `/device-types` (100=AC, 101=TV, 102=AUDIO, 103=PROJECTOR, 104=FAN). Names are accepted only on learn and review payloads.
-- `/models?manufacturer=1&device_type=101` → `{"manufacturer":"Samsung","device_type":"TV","models":["UA43AU7700"],"next_token":null}`
-- `/buttons?device_type=101&limit=2` → `{"dictionary_version":1,"device_type":"TV","buttons":[{"button_name":"POWER_ON","button_id":35},{"button_name":"POWER_OFF","button_id":36}],"next_token":"v1.k1.…"}` (`button_id` is the firmware button code; null for review-added buttons)
-- **Paging:** pass `next_token` back unchanged with the same query to get the next page; `null` means the last page.
-
-### Status codes
-- **200 / 202:** success. 202 = learn accepted and waiting for review.
-- **400 `DGIR001` (INVALID_REQUEST):** a bad or missing field, or a bad `next_token`.
-- **400 `DGIR006` (DEVICE_TYPE_NOT_FOUND):** `device_type` is not one of the endpoint codes; the message is "This device type is not found".
-- **400 `DGIR007` (MANUFACTURER_NOT_FOUND):** `manufacturer` is not a known id; the message is "This manufacturer is not found".
-- **401 `DGIR101` (AUTHENTICATION_FAILED):** missing, expired or wrong-pool access token.
-- **403 `DGIR104` (ACCESS_DENIED):** the token lacks `smarthome_server/write` or another required permission.
-- **403 `DGIR103` (CONTROLLER_NOT_AUTHORIZED):** legacy controller-path refusal; not used by the app routes.
-- **403 `DGIR102` (REVIEWER_NOT_AUTHORIZED):** a signed-in user outside the reviewer group called a `/submissions` route.
-- **404 `DGIR201` (IR_RESOURCE_NOT_FOUND):** no approved codes for the model.
-- **404 `DGIR202` (SUBMISSION_NOT_FOUND):** no submission with that id.
-- **409:**
-  - `DGIR208` `IDEMPOTENCY_KEY_CONFLICT`: send a new key.
-  - `DGIR203` `SUBMISSION_ALREADY_REVIEWED`: another reviewer decided first; the details say how.
-  - `DGIR204` `MASTER_CODE_EXISTS`: a different master code exists; reject, or approve with `replace_master`.
-  - `DGIR205` `BUTTON_DECISION_REQUIRED`: approve with `button_id` or `new_button`.
-  - `DGIR206` `BUTTON_ALREADY_EXISTS`: choose the existing button.
-- **422:**
-  - `DGIR003` `INVALID_BUTTON_ID`: unknown, or not valid for the device type.
-  - `DGIR002` `INVALID_BUTTON_CODE`: a malformed code.
-- **429 `DGIR401` (RATE_LIMIT_EXCEEDED):** wait for `Retry-After`.
-- **5xx or timeout:** retry learn with the same `Idempotency-Key`.
-
-## 9. Encryption
-- **In transit:** always HTTPS (TLS 1.2+).
-- **At rest:** every table uses a customer-managed KMS key.
-- **No response encryption:** responses are plain JSON. Application-level JWE was removed (10 Dec 2026) as not needed; TLS protects them in transit.
-
-## 10. Data sources
-- No public IR data is bundled or loaded by this repository. Codes enter the master only through an app-submitted learn and a reviewer's approval.
-
-## 11. Open items
-- **Code payload contract with firmware:** `button_code` is opaque (no validation) and the whole object including metadata is identity; firmware/vendor payload conventions still need agreeing.
-- **AC state model:** state-based button IDs or protocol state generation.
-- **Review:** built (section 5). Still open: whether reviewers get notified of new submissions, and a review screen in the app. The conflicts table and its RED alert no longer receive new rows and can be removed later.
-- **Catalog names:** lists return normalised UPPERCASE (`SAMSUNG`), not display names.
-- **Logging gap:** the catalog Lambda's log group shows no log streams in dev.
-- **Sizing:** load and cost not yet measured. The original planning assumptions were ~120M uploads at 100k devices, peak ~460/s; on-demand DynamoDB covers that.
-
----
-
-# IR learn & download for the app (HTTPS)
-
-How the Flutter app submits a learned IR code and downloads a model's approved
-codes. Dev account `986906626244`, region `ap-south-1`.
-
-**Callers:** the Flutter app, with a Cognito **access token**. Controllers no
-longer call these routes; the app receives the captured code and posts it.
-Every signed-in user may learn; download is open to signed-in users too.
-
-## Endpoints
-
-| What | Value |
-|---|---|
-| API base URL | `https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev` |
-| Auth | `Authorization: <Cognito access token>` (scope `smarthome_server/write`) |
-| Content type | `application/json` |
-
-The user id is taken from the token (`sub`). Never send a user id in the body —
-a client-supplied one is ignored.
-
-## Learn a code: `POST /api/v1/ir/codes/learn`
-
-Required headers: `Content-Type`, `Authorization`, `Idempotency-Key`
-(8–128 chars of `A-Z a-z 0-9 . _ : -`; reuse the same key when retrying the
-same learn).
-
-```json
-{
-  "device_id": "0f0e1d2c-…",
-  "manufacturer": "Samsung",
-  "device_type": "TV",
-  "model_number": "UA43AU7700",
-  "button_id": "POWER_TOGGLE",
-  "namespace": "GENERAL",
-  "button_code": {
-    "format": "DECODED",
-    "protocol": "SAMSUNG32",
-    "frequency_hz": 38000,
-    "bit_length": 32,
-    "data": "E0E040BF",
-    "metadata": {"captured_by": "remote-3"}
-  }
-}
-```
-
-- `device_id` is **required** for app calls. It is the platform device id
-  (`digilux_device_data.deviceId`), not the IoT thing name.
-- `namespace` is optional; `GENERAL` when absent. A custom namespace is any
-  other tag (`A-Z 0-9 _ -`, ≤64).
-- `button_id` is the learned button name. An unknown name is accepted as a
-  `NEW_BUTTON` submission; it does not fail.
-- `button_code` is opaque and stored exactly as sent (no hex/format validation);
-  the whole object including `metadata` is the code's identity.
-- A learned code is **not** published immediately. It becomes a submission (one
-  row per user per model+button; the same user's new learn overwrites it); a
-  reviewer approves it into the master table. If the master already has a code
-  for model+button the learn is ignored with **208 `IR_CODE_ALREADY_APPROVED`**.
-
-Response `202`:
-
-```json
-{"success": true, "code": "IR_CODE_SUBMITTED",
- "data": {"submission_id": "…", "review_status": "PENDING",
-          "button_name": "POWER_TOGGLE", "operation_id": 1,
-          "button_status": "KNOWN", "namespace": "GENERAL",
-          "device_id": "0f0e1d2c-…", "device_verified": true,
-          "submitted_by_user_id": "…", "action": "SUBMITTED"}}
-```
-
-Device ownership is checked against the user's devices and recorded as
-`device_verified`; an unverified device does **not** reject the learn.
-
-## Download a model: `POST /api/v1/ir/codes/download`
-
-```json
-{"manufacturer": 1, "device_type": 101,
- "model_number": "UA43AU7700", "button_id": "POWER_TOGGLE",
- "after_operation_id": 12}
-```
-
-`button_id` and `after_operation_id` are optional. The response `data` holds
-`codes` (each with `button_name`, `operation_id`, `button_code`, `code_hash`,
-`namespace`) in `operation_id` order, plus `total_codes` and `returned_codes`.
-Selection: GENERAL master rows + the caller's CUSTOM master rows (by
-`last_learned_by`); if the caller has no custom master row for the model, the
-caller's own PENDING submissions are appended to the GENERAL master rows.
-Another user's custom rows and REJECTED rows are never returned; nothing
-matching → 200 with an empty list.
-
-## Errors
-
-Error responses set `"success": false`, `"data": null`, `"code"` = a `DGIR###`
-code and `"message"` = the standard message. `details` carries specifics.
-
-| Code | HTTP | Meaning |
-|---|---|---|
-| `DGIR001` | 400 | malformed request or missing field (`details.field`) |
-| `DGIR002` | 422 | reserved (button_code is no longer validated) |
-| `DGIR003` | 422 | invalid button |
-| `DGIR006` | 400 | `device_type` not a firmware endpoint code |
-| `DGIR007` | 400 | `manufacturer` not a known id |
-| `DGIR101` | 401 | missing/expired token |
-| `DGIR104` | 403 | token lacks the required scope |
-| `DGIR201` | 404 | no approved codes for the model |
-| `DGIR203` | 409 | idempotency key reused with a different payload |
-| `DGIR401` | 429 | rate limited; wait for `Retry-After` |
-| `DGIR503` | 503 | temporary; retry with the same `Idempotency-Key` |
-
-## Example (Python)
-
-```python
-import json, uuid, requests
-
-API = "https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev"
-TOKEN = "<Cognito access token with smarthome_server/write>"
-
-def call(path, body, idempotency_key=None):
-    headers = {"Content-Type": "application/json",
-               "Authorization": TOKEN}
-    if idempotency_key:
-        headers["Idempotency-Key"] = idempotency_key
-    return requests.post(API + path, data=json.dumps(body), headers=headers, timeout=15)
-
-key = "learn-" + uuid.uuid4().hex       # reuse for retries of THIS learn
-r = call("/api/v1/ir/codes/learn", {
-    "device_id": "0f0e1d2c-…",
-    "manufacturer": "Samsung", "device_type": "TV",
-    "model_number": "UA43AU7700", "button_id": "POWER_TOGGLE",
-    "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
-                    "frequency_hz": 38000, "bit_length": 32, "data": "E0E040BF"}},
-    idempotency_key=key)
-print(r.status_code, r.text[:200])
-```
-
-The app's existing sign-in already returns an access token; use that token
-directly. Tokens last about an hour; refresh with the refresh token.
-
----
-
-# IR codes: why DynamoDB, not S3
-
-**Decision:** keep learned and approved IR codes in DynamoDB (`digilux-ir-submissions` and `digilux-ir-codes`).
-
-## The question
-Could we store codes as S3 files (one file per model, one bucket for submissions and one for master) instead of a database?
-
-## What decides it
-End users submit codes and a reviewer must approve each one. So the core of the system is a **review queue of small records**, not file storage.
-
-| Need | DynamoDB | S3 |
-|---|---|---|
-| **Approve in one step:** mark the submission APPROVED, write the master code, add catalog entries, supersede the old code | One transaction across up to 100 items: all or nothing | Each object changes atomically, but several objects can't change together. A failure halfway leaves them out of step unless we build our own recovery |
-| **Review list:** pending items, oldest first, filtered by brand, paged | One query on a secondary index | Lists keys by prefix only, with no index on the contents. Status inside the object means reading every object; status in the key means copy + delete (no rename) to change it |
-| **Many users send the same code** | Atomic counter update on one record, no read first | Read, modify, write back the whole object, retry on collision. The most popular codes get the most contention |
-| **Rules such as "approve only if PENDING" or "insert only if no master"** | Conditions checked by the database | The only check is whether the whole object changed; the rules live in our code |
-| **Write unit** | One record per button | A whole model file (up to ~100 buttons) rewritten on every approval |
-| **Retention:** rejected rows deleted 90 days after review | Expiry time set per record | Lifecycle rules count from object creation, so another job would be needed |
-| **Latency per request** | Single-digit ms | Tens of ms; read-modify-write doubles it |
-
-Not deciding factors (solvable in either design): normalising names, audit records, retry logic.
-
-**S3 is the right tool for** large files over 400 KB, whole-file distribution to many readers (CDN), and archives. None of these is our core need.
-
-## Cost (Mumbai, ap-south-1 list prices, 9 Dec 2026)
-
-| Price | DynamoDB on-demand | S3 Standard |
-|---|---|---|
-| Write | $0.71 / million write units | $5.00 / million PUT, COPY, LIST |
-| Read | $0.1425 / million read units | $0.40 / million GET |
-| Storage | $0.285 / GB-month (+ $0.228 backup) | $0.025 / GB-month |
-
-| Monthly load | Pilot | Growth | Large |
-|---|---:|---:|---:|
-| Controllers | 1k | 100k | 1M |
-| Learns | 20k | 1M | 10M |
-| Approvals + rejections | 5k | 50k | 200k |
-| App catalog reads | 100k | 5M | 50M |
-| Model downloads | 5k | 300k | 3M |
-| **DynamoDB / month** | **$0.38** | **$14** | **$139** |
-| **S3 / month** | **$0.68** | **$31** | **$310** |
-
-- S3 costs more here only because each catalog read is a LIST ($5/million). Serving the catalog from static files would bring S3 to about $60/month at the largest load, below DynamoDB.
-- Storage is ~20× cheaper per GB on S3; DynamoDB storage can be roughly halved if needed (a slimmer index, the Standard-IA table class).
-- **Either way it is under ₹30,000 a month at 1M controllers. Cost is neutral; the technical needs above decide.**
-
-*Storage-layer cost only. Lambda, API Gateway and data transfer are the same in both designs and not included. List prices, not a bill.*
-
----
-
-# IR Blaster — Infrastructure (AWS CDK)
-
-The IR code repository: the Flutter app submits learned IR codes, a reviewer
-approves them into the master table, and the app reads approved codes.
-Design and API reference: this document.
-
-**Account** `986906626244` (Digilux dev/POC) · **Region** `ap-south-1`
-
-> **No auto-deploy.** Deploys are manual, after `cdk diff` has been reviewed and
-> approved. `cdk synth` and `cdk diff` change nothing in AWS.
-
-```bash
-cd infra
-source .venv/bin/activate              # cdk.json runs `python3 app.py`
-npx aws-cdk@2 diff -c env=dev          # compare with what is deployed
-npx aws-cdk@2 deploy --all -c env=dev  # only after approval
-python tests/run_all.py                # every test suite, no AWS needed
-```
-
-## Stacks
+# Digilux IR Blaster — Technical Documentation
+
+This is the single technical reference for the IR Blaster service: what it
+must do, how it is built, how data is modelled, how each API behaves, how it
+is tested and operated, and what remains open. The API contract itself lives in
+`infra/openapi/openapi.json` (served as Swagger UI at `/docs`); this document
+explains the behaviour behind it without duplicating every schema.
+
+## 1. Requirements & scope
+
+**Goal:** let a customer learn an IR remote button through the Digilux mobile
+app, collect learned codes for review, and serve approved codes back to the app
+so it can control devices.
+
+In scope:
+
+- **App user (any signed-in Cognito user):**
+  - read the catalog (`/manufacturers`, `/device-types`, `/models`, `/buttons`)
+  - learn a code (`POST /codes/learn`) with an `Idempotency-Key` and `device_id`
+  - read/download codes for a model (`GET /codes`, `POST /codes/download`)
+- **Reviewer (Cognito group `admin`):** list/open learned submissions, approve
+  or reject them (single and bulk), with a web UI at `/review`.
+- **Read-only viewers:** Cognito subs listed in config may see submissions but
+  cannot review.
+- **Codes are vendor-defined:** `button_code` is an opaque JSON object; the
+  decode recipe travels inside it (conventionally `metadata`).
+- **Review gates the catalogue:** learn never writes the master table; only an
+  approval does. The master has exactly one unique code per model+button.
+- **Nothing is rejected for business reasons at learn time:** unknown device,
+  unknown button, custom namespace or a repeat learn all produce a submission.
+- **No public IR data** is bundled, downloaded or loaded.
+
+Out of scope / retired:
+
+- Controllers calling the IR API (they once used SigV4/IoT credentials; the
+  routes are Cognito-only since 2026-12-17).
+- Application-level response encryption (JWE removed 2026-12-10; TLS protects
+  transit, KMS protects at rest).
+- Public IR data pipelines (removed from the repo 2026-12-17; git history has
+  them).
+
+## 2. Architecture
+
+**Deployed account (dev):** AWS account `986906626244`, region `ap-south-1`
+(Mumbai), stage `dev`:
+`https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev`.
+
+Five CDK stacks (`infra/stacks/`):
 
 | Stack | Contents |
 |---|---|
-| `digilux-ir-storage` | KMS key `alias/digilux-ir-data` and 7 DynamoDB tables (below) |
-| `digilux-ir-lambda` | 6 Lambdas with their own roles and log groups, SNS topic `digilux-ir-alerts`, the conflict stream consumer and its failure queue |
-| `digilux-ir-review-ui` | Private S3 bucket (no public access, HTTPS only) holding the review page `review/index.html` |
-| `digilux-ir-api` | REST API `/api/v1/ir/...` (stage `dev`), the Cognito authorizer, and the legacy controller role/alias (unused); `GET /review` serves the review page from the bucket |
-| `digilux-ir-alarms` | 22 CloudWatch alarms, all notifying `digilux-ir-alerts` |
+| `digilux-ir-storage` | DynamoDB tables + dedicated KMS key `alias/digilux-ir-data` |
+| `digilux-ir-lambda` | Lambda functions, IAM roles, IoT role alias (legacy), SNS alert topic |
+| `digilux-ir-api` | REST API `/dev` (12 API routes + `/review` + `/docs`), Cognito authorizer, OAuth callback resources |
+| `digilux-ir-alarms` | CloudWatch alarms for errors, throttles, p99 latency, stream iterator age |
+| `digilux-ir-review-ui` | Private S3 bucket holding the review page and Swagger UI assets |
 
-### Tables
+**Call flow**
 
-All on-demand, encrypted with the IR KMS key, retained if the stack is deleted.
+```
+Flutter app ──POST /codes/learn──▶ Learn Lambda ──▶ submissions table (PENDING)
+                                         │ read-only check ▼
+                                     master codes table
+Reviewer UI ──POST /submissions/{id}/approve──▶ Review Lambda
+                                         │ writes master + catalog markers, deletes submission
+                                         ▼
+                                    master codes table
+App ──GET /codes, POST /codes/download──▶ Codes Lambda ──▶ master + submissions (pending fallback)
+App ──GET catalog routes──▶ Catalog Lambda ──▶ master + manufacturers registry + buttons table
+```
 
-| Table | Holds | Written by |
+### 2.1 Tables (`digilux-ir-*`, all KMS-encrypted, PITR where data-bearing)
+
+| Table | Key | Purpose |
 |---|---|---|
-| `-codes` | **The master table.** Approved codes (`PK catalog_key = MFR#DEVICE#MODEL`, `SK BUTTON#<id>`) and catalog entries (`~CATALOG~#…`) | `review` (approve) only |
-| `-submissions` | Learned codes awaiting or after review (`PK submission_id`, GSI `status-index` on `review_status` + `queued_at`), plus one small marker row per submitting device per code | `learn`, `review` |
-| `-buttons` | Button dictionary (`PK button_id`) | `dictionary-bootstrap` |
-| `-audit` | SECURITY and BUSINESS audit rows (`PK record_type`, `SK time#request`) | every Lambda |
-| `-idempotency` | `Idempotency-Key` claims and stored outcomes, 24 h | `learn` |
-| `-ratelimit` | Token buckets per identity and route | every API Lambda |
-| `-conflicts` | Conflicts from the earlier direct-write learn; its stream feeds the RED alert. Receives no new rows | — |
+| `digilux-ir-codes` (master) | `catalog_key`, `sk` | Codes: `catalog_key = MANUFACTURER#DEVICE_TYPE#MODEL` (normalised), `sk = BUTTON#<BUTTON_ID>`; catalog marker items under `~CATALOG~#…` |
+| `digilux-ir-submissions` | `submission_id` | Transactional review queue (one row per user per model+button); GSIs `status-index` (`review_status`, `queued_at`) and `user-index` (`user_id`, `catalog_key`) |
+| `digilux-ir-buttons` | `button_id` | Button dictionary + aliases + counters (seeded by the bootstrap custom resource) |
+| `digilux-ir-manufacturers` | `pk`, `sk` | Manufacturer id registry (`~REGISTRY~` / `M#<NAME>`, `I#<id>`, counter `~NEXT-ID~`) |
+| `digilux-ir-audit` | `record_type`, `sk` | Business/security audit trail, 90-day TTL |
+| `digilux-ir-idempotency` | `pk`, `sk` | Idempotency-Key claim/outcome records, 24 h TTL |
+| `digilux-ir-ratelimit` | `pk`, `sk` | Per-identity token buckets, short TTL, self-cleaning |
+| `digilux-ir-conflicts` | `conflict_id` | Legacy conflict rows from the pre-review direct-write learn; notifier still wired |
 
-### Lambdas and what they may touch
+Imported platform tables (referenced, read-only or not created by these
+stacks): `digilux_controller_subscriptions`, `digilux_device_data`,
+`digilux_device_inventory`.
 
-| Lambda | Serves | Master (`-codes`) | `-submissions` |
-|---|---|---|---|
-| `catalog` | manufacturers, device types, models, buttons | read | **no access** |
-| `codes` | `GET /codes`, app download | read | **no access** |
-| `learn` | app learn | **no access** | read/write |
-| `review` | `/submissions` routes | read/write | read/write |
-| `conflictnotifier` | conflict stream → SNS | — | — |
-| `dictionarybootstrap` | seeds `-buttons` on deploy | — | — |
+### 2.2 Lambdas and IAM boundaries
 
-These rules are enforced by IAM, not only by code, and checked on every test
-run by `tests/test_stacks.py`.
-
-## Callers and authorization
-
-| Caller | Proven by | May |
+| Lambda (alias `live`) | Handler | Table access |
 |---|---|---|
-| App user | Cognito **access token** from pool `ap-south-1_h1o8s7257`: `smarthome_server/read` for GETs, `smarthome_server/write` for learn/download (ID tokens are rejected) | read the catalog and codes; learn and download |
-| Reviewer | the same access token with `smarthome_server/write`, and the existing group `admin` in `cognito:groups` (`reviewerGroup` in config) | everything an app user may, plus list, approve and reject submissions |
-| Viewer | the same access token, for a user whose Cognito `sub` is in `reviewViewers` in config | everything an app user may, plus list and open submissions (read-only) |
+| `digilux-ir-catalog` | `catalog.handler` | read codes/buttons; manufacturer registry read + allocate id |
+| `digilux-ir-codes` | `codes.handler` | read codes + buttons; read submissions (pending fallback); manufacturer registry read + repair |
+| `digilux-ir-learn` | `learn.handler` | read/write submissions; **read-only** master codes (already-approved check + transaction guard); buttons read; idempotency; audit; rate limit; device ownership read |
+| `digilux-ir-review` | `review.handler` | read/write codes; read/write submissions; manufacturers; buttons read + put/update (not delete); audit; rate limit |
+| `digilux-ir-dictionarybootstrap` | custom resource | buttons, audit |
+| `digilux-ir-conflictnotifier` | DynamoDB stream on conflicts | conflicts, audit, alerts topic |
 
-- IR creates no Cognito groups. A user outside the reviewer group gets
-  `403 DGIR102` on the review routes; a viewer gets it only on approve, reject
-  and bulk.
-- **Learn and download are app routes.** Every signed-in user may learn; the
-  app sends a `device_id`. IR checks ownership best-effort against
-  `digilux_device_data` (`userId-index`, `userId = sub`) and records
-  `device_verified`; an unknown or unverified device never rejects the learn.
-- A user id sent in the body is ignored; the identity is the token's `sub`.
-- Controllers do not call the API. The legacy controller role/alias and
-  `controller_auth.py` remain in the stack for compatibility but no route
-  authorizes them.
-- Every denial is audited as SECURITY.
+Every Lambda has scoped `logs:CreateLogStream`/`PutLogEvents` (custom roles do
+not get the basic execution policy automatically), KMS encrypt/decrypt for the
+IR key, and publish-version + `live` alias for rollback by alias repoint.
 
-## API
+### 2.3 API routes (REST API `mv3dd0bnf7`, stage `dev`)
 
-| Method | Path | Caller | Lambda |
+All API routes use the Cognito authorizer (pool `ap-south-1_h1o8s7257`,
+`digilux-ir-cognito-authorizer`) and declare a single OAuth scope per method
+(API Gateway scope matching is "any of"):
+
+| Method | Path | Scope | Permission in Lambda |
 |---|---|---|---|
-| GET | `/api/v1/ir/manufacturers[?device_type=]` | app | catalog |
-| GET | `/api/v1/ir/device-types[?manufacturer=][&limit=&next_token=]` | app | catalog |
-| GET | `/api/v1/ir/models?manufacturer=&device_type=` | app | catalog |
-| GET | `/api/v1/ir/buttons?device_type=` | app | catalog |
-| GET | `/api/v1/ir/codes?manufacturer=&device_type=&model_number=[&button_id=]` | app | codes |
-| POST | `/api/v1/ir/codes/download` | app | codes |
-| POST | `/api/v1/ir/codes/learn` (header `Idempotency-Key`) | app | learn |
-| GET | `/api/v1/ir/submissions[?status=&manufacturer=&device_type=&limit=&next_token=]` | reviewer | review |
-| GET | `/api/v1/ir/submissions/{submission_id}` | reviewer | review |
-| POST | `/api/v1/ir/submissions/{submission_id}/approve` | reviewer | review |
-| POST | `/api/v1/ir/submissions/{submission_id}/reject` | reviewer | review |
-| POST | `/api/v1/ir/submissions/bulk` | reviewer | review |
-| GET | `/review` | anyone (static page) | S3, read by an API role |
+| GET | `/api/v1/ir/manufacturers` | `smarthome_server/read` | any signed-in user |
+| GET | `/api/v1/ir/device-types` | read | any signed-in user |
+| GET | `/api/v1/ir/models` | read | any signed-in user |
+| GET | `/api/v1/ir/buttons` | read | any signed-in user |
+| GET | `/api/v1/ir/codes` | read | any signed-in user |
+| POST | `/api/v1/ir/codes/learn` | `smarthome_server/write` | any signed-in user |
+| POST | `/api/v1/ir/codes/download` | write | any signed-in user |
+| GET | `/api/v1/ir/submissions` | read | reviewer or viewer |
+| GET | `/api/v1/ir/submissions/{submission_id}` | read | reviewer or viewer |
+| POST | `/api/v1/ir/submissions/{submission_id}/approve` | write | reviewer (`admin` group) |
+| POST | `/api/v1/ir/submissions/{submission_id}/reject` | write | reviewer |
+| POST | `/api/v1/ir/submissions/bulk` | write | reviewer |
+| GET | `/review` | none (static page; API calls are authorized) | — |
+| GET | `/docs`, `/docs/oauth2-redirect.html` | none | — |
 
-Request and response examples, status codes and error codes:
-the architecture/API sections above.
+## 3. Authentication & identity
 
-## Learn and review
+- **Cognito access tokens only.** All routes validate the access token minted
+  through the OAuth endpoints, which carries `smarthome_server/read|write`
+  scopes. ID tokens and `InitiateAuth` tokens are rejected (401). The access
+  token claims used are `sub`, `username`, `cognito:groups`, `scope` (no
+  `email`).
+- **User id** is always the token `sub`; a user id in the request body is
+  ignored. `first_submitted_by`, `last_submitted_by`, `user_id` on submissions
+  and `created_by_user_id`, `last_learned_by` on master rows are user ids.
+  `approved_by` is the reviewer's sub.
+- **Reviewer** = user in the existing Cognito group `admin` (config
+  `reviewerGroup`). No IR-specific Cognito groups are created.
+- **Viewer** = sub listed in `reviewViewers` (matched on `sub`, never email);
+  can list/detail submissions, cannot approve/reject/bulk.
+- **`device_id`**: required on every app learn; it is the platform
+  `digilux_device_data.deviceId`. Ownership is checked best-effort (query
+  `digilux_device_data` `userId-index` with `sub`; inventory lookup for
+  `thingName`) and stored as `device_verified`/`device_thing_name`; it never
+  rejects a learn.
+- **Controllers are not an API credential:** learn and download moved to
+  Cognito write scope on 2026-12-17; the IoT role alias/role remain deployed
+  but no route authorizes them. Do not reintroduce controller SigV4 on these
+  routes.
 
-Learn **never** writes the master table (read-only check of it). Every accepted
-learn returns `202 IR_CODE_SUBMITTED` and records a submission: one row per
-user + model + button. The same user's new learn overwrites that row (payload,
-`submission_count`++, `queued_at` refreshed, device tracked in
-`device_count`/`devices_sample`); a different user gets a separate row. If the
-master already has a code for model+button the learn is ignored: `208
-IR_CODE_ALREADY_APPROVED` (success envelope, `data: null`).
+## 4. Data model
 
-| Review action | Result |
-|---|---|
-| Approve, no master yet | `INSERTED`: master code and catalog entries written in the same transaction that DELETES the submission row |
-| Approve, same code already the master | `ALREADY_MASTER`; row deleted |
-| Approve, a different master exists | `409 MASTER_CODE_EXISTS`, both codes in the error details |
-| Approve with `"replace_master": true` | `REPLACED`; old code kept in the audit row and `replaced_code_hash`; row deleted |
-| Reject (`reason` required) | row REJECTED; master untouched |
-| Rejected row learned again by the same user | payload overwritten, reopened PENDING, `last_rejection` kept |
+### 4.1 Master code item (`digilux-ir-codes`)
 
-There are no APPROVED or SUPERSEDED rows in the transactional table. Retention
-is `submissionRetentionDays` in config (`REJECTED`: 90 days TTL on `expires_at`;
-PENDING never expires).
+- PK `catalog_key = <MANUFACTURER>#<DEVICE_TYPE>#<MODEL>` (normalised upper,
+  separators escaped), SK `sk = BUTTON#<BUTTON_ID>`; **one unique code per
+  model+button** regardless of user or namespace.
+- Attributes: `manufacturer`, `device_type`, `brand`, `model_number`,
+  `button_id`, `operation_id`, `button_code` (whole opaque object),
+  `code_hash`, `namespace`, `legacy_code`, `submission_count`,
+  `created_at`, `updated_at`, `approved_submission_id`, `approved_by`,
+  `approved_at`; user/device audit: `created_by_user_id`, `first_learned_by`,
+  `last_learned_by`, `created_by_device_id`, `device_verified`,
+  `device_thing_name`, `device_site_id`; on replacement:
+  `replaced_code_hash`.
+- **Catalog markers** written in the same transaction as a model's first
+  approved code:
+  `~CATALOG~#MANUFACTURERS` / `M#<MFR>`, `~CATALOG~#<MFR>` / `D#<TYPE>`,
+  `~CATALOG~#<MFR>#<TYPE>` / `M#<MODEL>`,
+  `~CATALOG~#~TYPE~#<TYPE>` / `M#<MFR>` (manufacturers by device type).
+  Marker content is derived only from identifiers, so rewrite is idempotent.
+- `code_hash` = SHA-256 of the canonical serialisation of the **whole**
+  `button_code` object (nested keys sorted, numbers normalised). Metadata is
+  part of the identity; there is no `raw_signature` and no jitter tolerance.
 
-### Code namespace
+### 4.2 Submission item (`digilux-ir-submissions`)
 
-Every code has a `namespace`: `GENERAL` by default, or a custom tag (1–64
-characters of `A-Z 0-9 _ -`, stored upper-case) for codes that are specific to
-one customer.
+- PK `submission_id = sha256(catalog_key + sk + user_id)[:32]`: **one row per
+  user per model+button**.
+- Attributes: `catalog_key`, `sk`, `manufacturer`, `device_type`, `brand`,
+  `model_number`, `button_id`, `learned_button_id`, `button_status`,
+  `operation_id` (absent for `NEW_BUTTON`), `button_code`, `code_hash`,
+  `namespace`, `user_id`, `first_submitted_by`, `last_submitted_by`,
+  `first_submitted_at`, `last_submitted_at`, `queued_at`, `submission_count`
+  (learns by this user for this button), `device_id`, `device_count`,
+  `devices_sample` (up to 50 distinct device ids), `device_verified`,
+  `device_thing_name`, `device_site_id`, `review_status`, `last_rejection`,
+  `reviewed_by`, `reviewed_by_name`, `reviewed_at`, `review_note`,
+  `expires_at` (REJECTED TTL only).
+- **Statuses: `PENDING` and `REJECTED` only.** There is no `APPROVED` or
+  `SUPERSEDED` row: approval deletes the item in the master-write transaction.
+- GSIs: `status-index` (`review_status`, `queued_at`) for review lists;
+  `user-index` (`user_id`, `catalog_key`) for download's pending fallback.
 
-| Where | How the tag is set |
-|---|---|
-| Learn body `"namespace"` (optional) | Recorded on the submission. Absent or empty means `GENERAL`. Overwrites take the latest learn's tag. A different tag under the same `Idempotency-Key` is a new request (409), not a replay. |
-| Approve body `"namespace"` (optional; bulk approve too) | Overrides the submission's tag. Without it, the master gets the submission's tag (`INSERTED`, `REPLACED`), or keeps its own (`ALREADY_MASTER`). The applied tag is also stored on the submission and in the approval audit row. |
+### 4.3 Button dictionary (`digilux-ir-buttons`)
 
-GET `/codes` and download return `namespace` on every code. Master codes stored
-before this feature have no attribute and read as `GENERAL`. Download returns
-all GENERAL master codes plus the caller's own CUSTOM master codes
-(`last_learned_by` = caller); another user's custom codes are not returned.
+- 112 `COMMON` buttons imported from the SA product remote mapping (applies to
+  all device types), plus review-added buttons allocated from `operation_id`
+  10000 (seed ids stay below 10000).
+- `button_id` and uint16 `operation_id` are permanent, one-to-one, never
+  reused; `legacy_code` holds the SA `irCodeValue` (may repeat).
+- Learned names are normalised (upper-case, whitespace/`-./` → `_`, 1–64
+  `A-Z0-9_`). Unknown names become `NEW_BUTTON` submissions; the reviewer
+  corrects to an existing button (recording alias `~ALIAS~#<learned>` so the
+  next learn maps automatically) or adds a new button with chosen device
+  types.
+- Bootstrap is a versioned migration (control row `~DICTIONARY~`,
+  `dictionaryVersion` in config, downgrade refused, removed buttons
+  deactivated). Never edit a live `operation_id`.
 
-Code: `lambda/ir_shared/submissions.py`, `lambda/learn/handler.py`,
-`lambda/review/handler.py`.
+### 4.4 Device types & manufacturer ids
 
-### Learned button names
+- Canonical device vocabulary: `AC`, `TV`, `AUDIO`, `STB`, `FAN`,
+  `PROJECTOR`, `MEDIA`. Firmware endpoint codes (identical in every
+  environment, versioned with firmware; config `endpointTypes` → Lambda env
+  `ENDPOINT_TYPES`): **AC=100, TV=101, AUDIO=102, PROJECTOR=103, FAN=104**.
+  STB/MEDIA have no endpoint code yet.
+- `GET /device-types` (no manufacturer) returns exactly those five as
+  `{id, name}`; with `?manufacturer=<id>` returns the types that manufacturer
+  has, with `id: null` for STB/MEDIA.
+- Manufacturer ids: allocated on first sight in `digilux-ir-manufacturers`,
+  stable; `GET /manufacturers` returns `{name, id}`. Reverse rows `I#<id>`
+  make id→name a GetItem; older rows are repaired by one registry scan.
 
-Learn accepts **any** button name; the reviewer decides what it is. The name is
-normalised (upper-case, spaces, `-`, `.` and `/` become `_`: `"pwr btn"` →
-`PWR_BTN`; 1–64 of `A-Z 0-9 _`). The device type must still be one of the seven
-(`Unknown device_type` → 400).
+## 5. Learn (`POST /api/v1/ir/codes/learn`)
 
-| Learned name | Learn returns | Approve |
+Request: `Idempotency-Key` header (8–128 `A-Za-z0-9._:-`), body with
+`manufacturer`, `device_type` (name), `model_number`, `button_id` (learned
+name), `device_id`, optional `namespace` (custom tag, stored upper-case;
+`GENERAL` when absent), and `button_code` (**any non-empty JSON object**).
+
+Validation applied:
+
+- `manufacturer`/`model_number`/`button_id` formats; `device_type` must be in
+  the canonical vocabulary (else 400 `DGIR006`); `namespace` 1–64 of
+  `A-Z0-9_-`; `device_id` safe identifier.
+- `button_code` has **no inner validation** (no hex/format/RAW/DECODED/frequency/
+  bit-length/metadata checks); the whole object is stored as sent. `DGIR002`
+  is reserved for compatibility and no longer produced.
+- Generic guard: request body ≤ 128 KB; JSON content type; malformed JSON 400.
+
+Flow:
+
+1. Read `Idempotency-Key` and short-circuit idempotent replays (stored outcome
+   replays with its original status/code/data/message; same key + different
+   payload → 409 `DGIR208`). Fingerprint includes the whole `button_code` and
+   the namespace tag.
+2. Classify the learned button name against the dictionary: `KNOWN` (directly
+   or via alias, returns the resolved button and `operation_id`) or
+   `NEW_BUTTON` (`operation_id: null`). Never refused.
+3. **Already-approved check:** if the master has a row for the resolved
+   model+button (any user, any namespace), the learn is ignored with no
+   writes: the idempotency outcome is stored and the response is **208** with
+   a success envelope:
+   ```json
+   {"success": true, "code": "IR_CODE_ALREADY_APPROVED",
+    "message": "This IR code has already been learned and approved. No changes were made.",
+    "data": null}
+   ```
+4. Record the submission:
+   - New tuple → insert PENDING.
+   - Same user + model + button → overwrite the row in place: payload
+     (`button_code`, `code_hash`, `namespace`, `learned_button_id`,
+     `button_status`, `operation_id`/`legacy_code` if present), device fields,
+     `last_submitted_at`, `queued_at`; `submission_count` increments;
+     `submission_id` and `first_submitted_at/by` stay.
+   - Existing row `REJECTED` → overwrite and reset to `PENDING`; previous
+     review fields move to `last_rejection`.
+   - A different user → a separate row (even for identical code).
+   - Device ids are tracked in `device_count`/`devices_sample`.
+   - Transaction includes a `ConditionCheck` on the master row
+     (`attribute_not_exists(catalog_key)`) so an approval racing the learn
+     cancels the learn transaction; the learn then re-checks and returns 208.
+   - The idempotency completion is written in the same transaction as the
+     submission.
+5. Response **202 `IR_CODE_SUBMITTED`**, `review_status: "PENDING"`, with
+   `submission_id`, canonical button fields (`button_name`, `operation_id`,
+   `button_status`, `learned_button_name`, `legacy_code`), `namespace`,
+   `device_id`, `submitted_by_user_id`, `device_verified`, `action`.
+
+Audit (`codes:learn` / `SUBMITTED`, `ALREADY_APPROVED` or `REPLAY`), metrics
+`CodeSubmitted` / `CodeAlreadyApproved`.
+
+## 6. Review (`/api/v1/ir/submissions…`, reviewer group)
+
+- **List** `GET /submissions?status=PENDING|REJECTED&manufacturer=&device_type=&limit=&next_token=`
+  (names as filters, oldest first by `queued_at` page; filters apply per page).
+  Summary fields include `submission_id`, `review_status`, `manufacturer`,
+  `device_type`, `model_number`, `button_name`, `operation_id`,
+  `learned_button_name`, `button_status`, `namespace`, `master_comparison`
+  (`NO_MASTER` / `SAME_AS_MASTER` / `DIFFERS_FROM_MASTER`), `code_hash`,
+  `submitted_by`/`last_submitted_by`/`user_id`, `submission_count`,
+  `device_count`, timestamps, review fields.
+- **Detail** `GET /submissions/{id}` adds `button_code`, `devices_sample`,
+  `review_note`, `last_rejection`, and current `master` (code, hash,
+  approval metadata, `approved_submission_id`). Unknown/approved-deleted →
+  404 `DGIR202`.
+- **Approve** `POST .../approve` body `{note?, replace_master?, namespace?,
+  button_id?, add_device_type?, new_button?}`. In one transaction:
+  - writes the master (`INSERTED`, or `PUT` with condition), or updates
+    approval fields (`ALREADY_MASTER`), or replaces it (`REPLACED`, with
+    `replaced_code_hash`; any `MASTER_CODE_EXISTS` refusal requires
+    `replace_master: true`), plus catalog markers on insert;
+  - applies any button decision: correct to an existing button/alias,
+    `add_device_type`, or `new_button {button_id?, display_name,
+    device_types}` (new `operation_id` from the counter, 409
+    `BUTTON_ALREADY_EXISTS`, 409 `BUTTON_DECISION_REQUIRED`, 422
+    `INVALID_BUTTON_ID`);
+  - **deletes the submission row** (condition: status PENDING and same
+    `code_hash`).
+  Response is 200 `IR_SUBMISSION_APPROVED` with the transient item
+  (`review_status: "APPROVED"`, `master_action`, `button_decision`,
+  `reviewed_by`, etc.); the row is gone afterwards.
+- **Reject** `POST .../reject` body `{reason}` (required, ≤500): PENDING →
+  REJECTED, `expires_at` from `submissionRetentionDays` (90 days), master
+  untouched.
+- **Bulk** `POST /submissions/bulk` `{action: approve|reject, submission_ids
+  (1–50 unique), reason? / note?, namespace?}`: per-item results
+  (`requested/succeeded/failed/results`); bulk approve never replaces a
+  master and cannot make button decisions; one reject reason per batch.
+- Namespace: approve body `namespace` overrides; otherwise master gets the
+  submission's namespace (`INSERTED`/`REPLACED`) or keeps the master's
+  (`ALREADY_MASTER`).
+- Refused state actions (`MASTER_CODE_EXISTS`, `SUBMISSION_ALREADY_REVIEWED`,
+  `SUBMISSION_NOT_FOUND`, `BUTTON_DECISION_REQUIRED`, `BUTTON_ALREADY_EXISTS`)
+  are audited as `codes:review` / `REFUSED` with the reason.
+- Audit approved/rejected; metrics `SubmissionApproved`, `SubmissionRejected`,
+  `MasterReplaced`, `ReviewRefused`.
+
+## 7. Download & GET `/codes`
+
+`POST /api/v1/ir/codes/download` (write scope) and `GET /api/v1/ir/codes`
+(read scope) share one retrieval function:
+
+Request fields: integer `manufacturer` id (from `/manufacturers`), integer
+`device_type` endpoint code (100–104), `model_number`, optional `button_id`,
+and for download optional `after_operation_id` cursor.
+
+Selection for caller user = `sub`:
+
+1. Look up master rows for the model (optionally one button):
+   - `GENERAL` rows (namespace `GENERAL` or absent) → include;
+   - `CUSTOM` rows (any other namespace) where `last_learned_by == sub` →
+     include.
+2. If the caller has at least one CUSTOM master row for the model → return
+   GENERAL + CUSTOM rows; the transactional table is not touched.
+3. Otherwise (no custom master for this caller) → return GENERAL master rows
+   **plus** the caller's `PENDING` submission rows for the model (from
+   `user-index`), skipping pending rows whose button already exists on master
+   under any owner/namespace. `REJECTED` rows and other users' rows are never
+   returned.
+4. No matching codes → **200 with an empty `codes` list** (`total_codes: 0`),
+   not 404. Invalid manufacturer id → 400 `DGIR007`; invalid device-type code
+   → 400 `DGIR006`.
+
+Response `data`: `manufacturer`, `device_type`, `model_number`,
+`code_set_version: 1`, `total_codes`, `returned_codes`, `after_operation_id`,
+`codes` sorted by `operation_id` (`null` last for pending NEW_BUTTON rows).
+Each code: `button_name`, `operation_id` (may be null), `button_code`,
+`code_hash`, `legacy_code`, `namespace`. `after_operation_id` keeps codes with
+`operation_id > cursor`. Responses over 5 MB are refused with 413
+`PAYLOAD_TOO_LARGE` (use `button_id` or the cursor).
+
+## 8. Catalog endpoints
+
+All catalog reads take integer ids: `manufacturer` = id from `/manufacturers`,
+`device_type` = endpoint code from `/device-types`; names are accepted only on
+learn/review payloads. All list routes are paginated (`limit`, HMAC-signed
+`next_token`; token bound to route + query).
+
+- `GET /manufacturers?device_type=<code>` → `{manufacturers: [{name, id}],
+  device_type, next_token}`; without filter lists all manufacturers with
+  codes. Read path allocates/repairs ids for missing sighting.
+- `GET /device-types[?manufacturer=<id>]` → `{device_types: [{id, name}],
+  next_token}`; without manufacturer returns the five firmware endpoint codes;
+  with manufacturer returns the catalog-marker derived types (with `id: null`
+  where no endpoint code).
+- `GET /models?manufacturer=<id>&device_type=<code>` → model list.
+- `GET /buttons?device_type=<code>` → `{dictionary_version, device_type,
+  buttons: [{button_name, button_id}], next_token}`; `button_id` is the
+  firmware/SA code (legacy `irCodeValue`), null for review-added buttons;
+  sorted by `button_id`.
+- Reads list normalised UPPERCASE names/paths (`catalog_key`, markers); names
+  returned in canonical form.
+
+## 9. Errors & responses
+
+Every response uses the envelope `{success, code, message, data}`; errors add
+`success: false`, `data: null` and optional `details`. Error `message` is
+always the mapping in `lambda/ir_shared/errors.py`; `code` is the `DGIR###`
+wire code. Request id is in `X-Request-Id`.
+
+| Code | HTTP | Meaning |
 |---|---|---|
-| A dictionary button for this device type | `button_status: KNOWN`, its `operation_id` | as before |
-| A name a reviewer corrected before (an alias) | `KNOWN`, the corrected button and its `operation_id` | as before |
-| Anything else | `button_status: NEW_BUTTON`, `operation_id: null` | needs a decision, else `409 BUTTON_DECISION_REQUIRED` |
+| `DGIR001` | 400 | malformed request / missing field (`details.field`) |
+| `DGIR002` | 422 | reserved (button_code no longer validated) |
+| `DGIR003` | 422 | invalid button (`INVALID_BUTTON_ID`) |
+| `DGIR004` / `DGIR005` | 413 / 415 | payload too large / wrong media type |
+| `DGIR006` | 400 | device type not found |
+| `DGIR007` | 400 | manufacturer not found |
+| `DGIR101` | 401 | authentication failed |
+| `DGIR102` | 403 | not permitted to review |
+| `DGIR103` / `DGIR104` | 403 | controller not authorized / access denied |
+| `DGIR202` | 404 | submission not found |
+| `DGIR203` | 409 | submission already reviewed |
+| `DGIR204` | 409 | different master code exists |
+| `DGIR205` | 409 | button decision required |
+| `DGIR206` | 409 | button already exists |
+| `DGIR208` | 409 | idempotency key reused with a different payload |
+| `DGIR401` | 429 | rate limit exceeded (`Retry-After`) |
+| `DGIR501`/`502`/`503` | 500 | internal / configuration error / service unavailable (retryable) |
 
-Learn responses also carry `learned_button_name` (what the app sent).
+Success codes include `IR_CODE_SUBMITTED` (202), `IR_CODE_ALREADY_APPROVED`
+(208), `IR_CODES_RETRIEVED` (200), `IR_SUBMISSION_APPROVED` /
+`IR_SUBMISSION_REJECTED` / `IR_SUBMISSION_RETRIEVED` /
+`IR_SUBMISSIONS_BULK_REVIEWED` (200), catalog `IR_*_RETRIEVED` (200).
 
-The reviewer's decision, in the approve body:
+## 10. Review web UI & Swagger docs
 
-| Body | Effect |
-|---|---|
-| `"button_id": "TV_POWER"` | Saved under that existing button. If the learned name isn't a button itself, an alias is stored so the next learn of it maps automatically. A different master at that button is still `409 MASTER_CODE_EXISTS`. Unknown button → 422. |
-| `"button_id": "X", "add_device_type": true` | As above, for a button that doesn't yet apply to this device type: the device type is added to it. |
-| `"new_button": {"display_name": "Hotstar", "device_types": ["TV", "STB"], "button_id"?: "HOTSTAR"}` | Added to the dictionary with the next `operation_id` from 10000 up (seed buttons stay below 10000), for the device types chosen (must include the code's). `button_id` renames it; default is the learned name. A name already in the dictionary → `409 BUTTON_ALREADY_EXISTS`. |
+- **`/review`**: static HTML in the private `digilux-ir-review-ui` bucket,
+  served same-origin through the API (S3 integration, CSP from object
+  metadata; no CloudFront). It signs in with the Cognito OAuth code+PKCE flow
+  using the existing `digilux` app client (client id in config) and sends only
+  the access token; refreshes via the token endpoint. Login + callback
+  `…/dev/review` are registered on the shared client.
+- Columns: manufacturer, device type, model number, button name (with New
+  button / duplicate badges / learned-as), submitted by (user id), submitted
+  on, compared with master; history columns Reviewed by/on; text search per
+  column, sorting, drawer with code/master detail, duplicate detection by
+  `code_hash` and a "Reject duplicates" batch action. Approve flow includes
+  button decision (keep/correct/add new), replace-master checkbox on
+  `DIFFERS_FROM_MASTER`, note; bulk approve skips differing-from-master and
+  `NEW_BUTTON` rows; bulk reject uses one reason. Viewers are read-only.
+- **`/docs`**: Swagger UI with the OpenAPI 3.1 spec embedded at synth time,
+  "Sign in with Digilux" PKCE button (`/docs/oauth2-redirect.html`), token in
+  sessionStorage. Changing `infra/openapi/openapi.json` requires deploying
+  `digilux-ir-review-ui`.
 
-The button, alias or device-type change is written in the same transaction as
-the master code, so it exists exactly when the code does. The submission then
-points at the approved button; `learned_button_id` and `button_decision`
-(`AS_LEARNED`, `CORRECTED`, `DEVICE_TYPE_ADDED`, `NEW_BUTTON_CREATED`) stay on it
-and in the approval audit row. Bulk approve never makes a button decision:
-NEW_BUTTON submissions come back `BUTTON_DECISION_REQUIRED`. Reviewer-added
-buttons reach `GET /buttons` within the catalog's 5-minute cache.
+## 11. Configuration & operations
 
-## Logs, audit and metrics
+`infra/config/dev.json` is the single source of config; synth fails on
+unsupported/incomplete values (e.g. empty alert emails, bad viewer subs).
 
-Every request goes through `ir_shared/middleware.py`, which logs it (route,
-status, result code, latency; body key names only, never values), checks
-identity and rate limit, maps errors to the standard envelope, audits denials
-and emits metrics.
-
-| Event | Log line | Audit row (BUSINESS unless noted) | Metric |
-|---|---|---|---|
-| Learn accepted | `code submitted for review` | `codes:learn` / `SUBMITTED` | `CodeSubmitted` |
-| Learn ignored (master exists) | `learn ignored: master already exists` | `codes:learn` / `ALREADY_APPROVED` | `CodeAlreadyApproved` |
-| Approve | `submission approved` | `codes:review` / `APPROVED` (old code too, on a replace) | `SubmissionApproved`, `MasterReplaced` |
-| Reject | `submission rejected` | `codes:review` / `REJECTED` | `SubmissionRejected` |
-| Approve or reject refused (409/404) | `review refused` | `codes:review` / `REFUSED` with the reason | `ReviewRefused` |
-| Caller refused (401/403) or throttled (429) | `request rejected` | SECURITY | `AuthDenied`, `RateLimited` |
-
-- Log lines carry IDs and outcomes, never code content; `button_code` and
-  credentials are redacted wherever they appear.
-- Metrics (namespace `DigiluxIR`) are published under `{Environment}` and
-  `{Environment, Route}`; the alarms watch `{Environment}`.
-- `digilux-ir-master-replaced` emails on every master replacement. The other
-  alarms cover API 5xx, Lambda errors, throttles and p99 latency, auth denials,
-  throttling, rate-limiter and audit-write failures, and the conflict notifier.
-- Audit rows expire after `auditRetentionDays` (90).
-
-## Behaviour worth knowing
-
-- **Idempotency.** Learn requires `Idempotency-Key`. A retry with the same key
-  replays the stored response for 24 h; the same key with a different body is
-  `409 IDEMPOTENCY_KEY_CONFLICT`. The submission and the stored outcome are
-  written in one transaction.
-- **Rate limiting.** Token bucket per identity and route in `-ratelimit`
-  (`burst` capacity, `limit`/s refill), on for every API Lambda, fail-closed
-  when the limiter is unavailable. API Gateway also throttles: 20 req/s
-  (burst 40), learn 10 req/s (burst 20).
-- **Pagination.** `next_token` is HMAC-signed with the `digilux-ir-pagination`
-  secret and bound to the route and query; a tampered or mismatched token is
-  `400`.
-- **Download size.** A model's response is capped at 5 MB; beyond it the API
-  returns `PAYLOAD_TOO_LARGE` and asks for single buttons. `after_operation_id`
-  resumes a partial download.
-- **No response encryption.** Responses are plain JSON over HTTPS (TLS);
-  tables are encrypted at rest with the IR KMS key. Application-level JWE was
-  removed as not needed.
-- **Rollback.** Every Lambda publishes a version behind alias `live`; rolling
-  back is repointing the alias.
-
-## Review web page
-
-`review_ui/index.html` is the whole page: sign-in, the pending list with
-search, column filters and sorting, bulk approve/reject, and a detail panel.
-`review_ui/render.py` fills in the settings (Cognito client, reviewer group,
-logo) at synth time and computes a Content-Security-Policy that allows only
-the page's own script and style, calls to itself and Cognito, and `data:`
-images. The policy is stored as object metadata and returned by the API.
-
-- **URL:** the `ReviewPageUrl` output of `digilux-ir-api` (`https://<api>/dev/review`).
-- **Who:** any user in `reviewerGroup` reviews. Users listed in
-  `reviewViewers` see the same page marked "View only", with no selection,
-  bulk bar or Approve/Reject. Everyone else sees "No access".
-- **Bulk:** the page sends up to 50 ids per `/submissions/bulk` call. Approving
-  skips codes that differ from their master; those are approved one at a time
-  from the detail panel with "Replace the existing master code".
-- **Locally:** `./.venv/bin/python tools/local_api.py --demo-submissions 120 --review-viewer tester`,
-  then open `http://127.0.0.1:8000/review` (any name signs in; `tester` with
-  Groups empty is view-only).
-
-## Button dictionary
-
-`lambda/ir_shared/button_dictionary.py` is the seed; at runtime the API reads
-the `-buttons` table. To change it: edit the seed, bump `dictionaryVersion` in
-`config/<env>.json`, deploy. The bootstrap adds new buttons, deactivates removed
-ones (never deletes) and **aborts if an existing `operation_id` would be bound
-to a different button**, because that ID is a firmware contract.
-
-Buttons added in review (`origin: REVIEW`, ids 10000+), aliases (`~ALIAS~#<name>`)
-and the id counter (`~NEXT-OPERATION-ID~`) live in the same table. A deploy never
-deactivates or renumbers them; a seed entry that gives a review button another
-`operation_id` aborts the deploy. To make a review button part of the seed, add it
-with the same `operation_id`.
-
-## Configuration (`config/<env>.json`)
+Key settings:
 
 | Key | Meaning |
 |---|---|
-| `reviewerGroup` | Cognito group allowed to review (`admin`) |
-| `reviewViewers` | read-only viewers: `[{"email": ..., "sub": ...}]`. Only the Cognito `sub` (UUID) is used, since users can change their email; the email is a label. A malformed sub fails synth. Find a sub with `aws cognito-idp admin-get-user`. |
-| `reviewUiCognitoClientId` | Cognito app client the review page signs in with (`digilux`; password sign-in, no secret) |
-| `reviewUiLogoFile`, `reviewUiLogoAlt` | Logo shown on the review page (path relative to `infra/`; png/jpg/svg/webp, under 200 KB), embedded into the page at deploy |
-| `submissionRetentionDays` | Days kept per status; `null` = keep (`REJECTED: 90`; PENDING never expires) |
-| `auditRetentionDays` | Days audit rows are kept (90) |
-| `verifyController`, `subscriptionsTable`, `controllerThingTypes` | Legacy controller checks (no route uses them) |
-| `lambdaSettings.<fn>` | `memory`, `timeout`, `reservedConcurrency`, `rateLimitEnabled` per Lambda |
-| `readRateLimit`, `readBurstLimit` | API Gateway stage throttling |
-| `rateLimits.<fn>` | `limit`/`burst` for each API Lambda's token bucket (`learn` also sets the gateway method throttle) |
-| `rateLimitAggregate`, `rateLimitFailClosed`, `rateLimitTtlSeconds` | Per-identity limiter |
-| `alertEmails` | Alert recipients; synth fails if empty |
-| `dictionaryVersion` | Button dictionary version to apply |
-| `logRetentionDays`, `logLevel` | Lambda logs |
-| `vpc` | Optional VPC attachment; off, because the subnets would need a route to Secrets Manager and IoT Core |
+| `account`, `region`, `namePrefix` | AWS target and resource prefix |
+| `cognitoUserPoolId`, `cognitoDomain`, `readScope`, `writeScope` | auth |
+| `apiStageName`, `lambdaRuntime`, `logRetentionDays` | API/Lambda base |
+| `rateLimits` | per-route token bucket `limit`/`burst`; `lambdaSettings.<fn>.rateLimitEnabled` enables per function (learn/catalog/codes/review true) |
+| `endpointTypes` | canonical device type → firmware endpoint code (100–104) |
+| `reviewerGroup`, `reviewViewers` | reviewer group (`admin`), read-only viewer subs |
+| `reviewUiCognitoClientId`, `reviewUiLogoFile/Alt` | review page + docs OAuth |
+| `submissionRetentionDays` | `{"REJECTED": 90}` (PENDING never expires; approved rows deleted) |
+| `auditRetentionDays` | audit table TTL (90) |
+| `idempotencyTtlSeconds`, `idempotencyLeaseSeconds` | idempotency records |
+| `paginationSecret`, `paginationKeyId` | HMAC key for paging tokens (Secrets Manager) |
+| `dictionaryVersion`, `dictionaryCacheSeconds` | button dictionary |
+| `alertEmails`, `alertCapPerMinute` | conflict alerting (legacy conflict notifier) |
+| `publishVersions`, `lambdaAliasName` | version + `live` alias |
+| `lambdaSettings` | memory/timeout/reserved concurrency per function |
 
-**Secret that must exist before deploy:** `digilux-ir-pagination`
-(`{"k1": "<base64url 32-byte key>"}`).
-
-## Deliberate choices
-
-- **A dedicated REST API**, not new routes on the platform API `ds6nxf8ac5`:
-  that API is deployed from another stack, and adding routes from CDK would
-  drop the live routes CDK doesn't know about.
-- **No SQS in the alert path:** the account's SQS consumers have been left
-  disabled before, so the notifier reads the DynamoDB stream directly.
-- **No load model:** the planning figure of ~460 writes/s is unmeasured; alarms
-  use errors and outcomes, not throughput.
-
-## Open before production
-
-- Live IoT things have no `thingTypeName`, so the thing-type check passes
-  through when the type is unset. Tighten once provisioning sets a type.
-- See also the open-items section above.
-
-## Tests
-
-`tests/run_all.py` runs all 16 suites (774 checks) against moto, plus the
-synthesized stacks; details in the Tests section below. Local end-to-end runs:
-`tools/local_api.py` with the collections in `postman/`.
-
----
-
-# Test suites
+Deployment (manual, consent required before any AWS write):
 
 ```bash
 cd infra
-./.venv/bin/python tests/run_all.py        # all suites, one summary
-./.venv/bin/python tests/test_review.py    # one suite
+PATH="$PWD/.venv/bin:$PATH" npx aws-cdk@2 diff -c env=dev --app "./.venv/bin/python app.py"
+PATH="$PWD/.venv/bin:$PATH" npx aws-cdk@2 deploy --all -c env=dev --app "./.venv/bin/python app.py"
 ```
 
-**774 checks across 16 suites.** No AWS account is needed:
-DynamoDB, SNS, IoT and Secrets Manager are **moto**, and the stacks are
-synthesized in-process. Real-service emulation is deliberate: moto rejects
-parameters a hand-written stub would accept.
+Deploy order notes: `digilux-ir-alarms` imports lambdas from `digilux-ir-lambda`
+and the API; normal `--all` handles dependencies. Changes to the OpenAPI spec
+or review page deploy with `digilux-ir-review-ui`. Dev tables are retained on
+stack delete; deleting a stack is not needed for schema changes (DynamoDB is
+schemaless; new GSIs deploy in place).
 
-| Suite | Checks | Covers |
-|---|---:|---|
-| **Review and learn** | | |
-| `test_review.py` | 224 | Reviewer group only (403 `REVIEWER_NOT_AUTHORIZED`, group-claim formats, configurable group); read-only viewers by sub; per-user rows (same user overwrite, different user separate), device sample/count, approve INSERTED / ALREADY_MASTER / `MASTER_CODE_EXISTS` / REPLACED with row deletion, reject and reopen, namespaces, learned button names, bulk review, races, logs/metrics/audit, retention |
-| `test_controller_auth.py` | 62 | Controller routes end to end: who counts as a controller (other role, account, IAM user, non-certificate, unknown or orphan certificate → 401), `X-Controller-Id`, app token can't learn or bulk-download, learn → submission → reviewer approves/rejects → download, forged body identity ignored, registry refusals, plain JSON download |
-| `test_handlers.py` | 90 | Catalog, codes and learn handler branches; learn audit, log and metric; dictionary reads; pagination edges |
-| `test_idempotency.py` | 21 | `Idempotency-Key` state machine, FAILED recovery, lease reclaim |
-| `test_registry.py` | 13 | Registered controller: IoT thing, certificate and subscription states |
-| **Infrastructure** | | |
-| `test_stacks.py` | 84 | Synthesized CloudFormation: no response-encryption settings, learn has no master-table access, catalog/codes can't reach submissions, review is the only master writer, controller role can't invoke review routes, authorizers per route, submissions table settings, review Lambda config and logging, alarms; review page: no CloudFront, private HTTPS-only bucket, CSP as object metadata, `/review` the only unauthenticated route, page role reads only the page, bulk route on Cognito; page rendering: CSP hash, logo from config; viewer subs reach the review Lambda, malformed `reviewViewers` fails synth |
-| **Shared modules** | | |
-| `test_middleware.py` | 54 | Request pipeline: identity, permission, validation, error envelope, redaction, rate-limit gating, replay of stored outcomes |
-| `test_shared_branches.py` | 49 | Logging and redaction, metric dimension sets, response sizing, validation edges, DECODED bit widths |
-| `test_acceptance.py` | 21 | RAW tolerance, code validation, token bucket, alert storm recovery |
-| `test_failure_paths.py` | 30 | Outages of Secrets Manager, IoT and DynamoDB; transaction errors |
-| `test_repository_integration.py` | 28 | Direct master writes used by review approvals (insert, update, conflict), catalog entries, reconcile, manufacturers by device type and id allocation |
-| `test_backfill_manufacturer_ids.py` | 7 | Deterministic alphabetical allocation, dry run writes nothing, second run is a no-op |
-| `test_dictionary.py` | 22 | Button definitions, applicability, migration rules |
-| `test_bootstrap.py` | 38 | Dictionary deploy-time resource: response contract, downgrade/rebind refusal, deactivation, delete |
-| **Conflict alerts** | | |
-| `test_conflict_notifier.py` | 16 | Alert selection, cap, digest, delivery audit |
-| `test_notifier_failures.py` | 17 | SNS retry classes, dedup store outage, lease reclaim, digest failure |
+Tools:
 
-`tests/_callers.py` sends a test event marked as a controller through the
-middleware with a certificate-verified controller identity, the way production
-resolves it from the AWS signature (proved end to end in
-`test_controller_auth.py`); other events go through the handler as a signed-in
-user.
+- `infra/tools/oauth_login.py app|reviewer` — one-time PKCE sign-in writing
+  access + refresh tokens into the gitignored
+  `.local/postman/digilux-ir-dev-ready.postman_environment.json` (the
+  collection refreshes from the refresh token).
+- `infra/tools/reset_dev_data.py` — dry-run by default; `--yes` deletes rows
+  in `digilux-ir-submissions`, `digilux-ir-codes`, `digilux-ir-conflicts`
+  (keeps buttons, manufacturers registry, audit, idempotency, rate limit).
+- `infra/tools/backfill_manufacturer_ids.py` — repairs registry id rows.
+- `infra/tools/local_api.py` — local moto-backed HTTP harness (no Postman
+  collection remains).
 
-Coverage:
+Logs, audit, metrics: every request through `ir_shared/middleware.py` logs
+structured JSON (route, status, ids/outcome, no code content; payload key
+names only), checks size/content-type, identity, permissions, rate limiting,
+maps errors, audits denials/rate limits and emits EMF metrics under
+`DigiluxIR` with dimensions `{Environment}` and `{Environment, Route}`.
+Business audit rows: `codes:learn` (`SUBMITTED`/`ALREADY_APPROVED`/`REPLAY`),
+`codes:review` (`APPROVED`/`REJECTED`/`REFUSED`), `codes:download` (`SUCCESS`).
+Alarms watch errors, throttles, p99 latency, iterator age, master replacements.
 
-```bash
-./.venv/bin/python -m coverage run --append tests/test_<name>.py
-./.venv/bin/python -m coverage report
-```
-
-Known flake: `test_acceptance.py` "concurrent spends do not overspend the
-bucket" can fail under `coverage run`, which slows the threads it races. It
-passes on a rerun.
-
----
-
-# Postman collections
-
-One collection, maintained directly as JSON (there is no generator): `digilux-ir-dev` targets the **deployed** API in the dev account and acts as the app user and reviewer (Cognito **access tokens**); learn and download are app routes. (The local collection was removed 2026-12-19.)
-
-The three callers:
-
-- **App user**: the mobile app acting for a person. Cognito-authenticated; reads the
-  catalog and codes, and invokes `POST /codes/learn` and `/codes/download` with the
-  `smarthome_server/write` scope.
-- **Reviewer**: a signed-in user in the Cognito group `admin`. Lists learned codes
-  and approves or rejects them; only approved codes reach download and the catalog.
-- In the deployed API controllers do not call IR; no controller simulation remains in the collection.
-
-## Before importing
-
-In Postman, delete the old Digilux IR collection/environment copies first, then import the dev collection and the environment below. The files carry no fixed IDs, so a re-import creates a second copy rather than replacing the first.
-
-## Dev (deployed): `digilux-ir-dev`
-
-The API accepts Cognito **access tokens** only; an ID token gets **401**. Cognito
-issues the platform scopes (`smarthome_server/read|write`) only through the OAuth
-endpoints, so each role signs in once with a browser:
+## 12. Testing
 
 ```bash
 cd infra
-./.venv/bin/python tools/oauth_login.py app        # an app user, not in admin
-./.venv/bin/python tools/oauth_login.py reviewer   # a user in the admin group
+./.venv/bin/python tests/run_all.py          # 17 suites, 750 checks
+./.venv/bin/python tests/test_review.py      # one suite
 ```
 
-Each run writes an access token and a refresh token into
-`.local/postman/digilux-ir-dev-ready.postman_environment.json`, so re-import that
-environment after logging in. The collection then refreshes the access token from
-the refresh token by itself, in Postman and in newman (typically for 30 days).
+Suites: `test_acceptance` (rate limiter, notifier, identity), `test_backfill_manufacturer_ids`,
+`test_bootstrap`, `test_conflict_notifier`, `test_controller_auth` (app routes
+end-to-end + download selection rules), `test_dictionary`, `test_failure_paths`,
+`test_handlers` (handler/shared-module branches), `test_idempotency`,
+`test_middleware` (auth, validation, replay, error envelope), `test_notifier_failures`,
+`test_openapi` (OpenAPI vs synthesized API drift), `test_registry`, `test_repository_integration`
+(moto DynamoDB transactions), `test_review` (review flows, per-user overwrite,
+races, button decisions, bulk, namespaces), `test_shared_branches`,
+`test_stacks` (synth/IAM/GSI/route guarantees). Most tests use moto (real
+DynamoDB/SNS semantics); stacks are synthesized in-process.
 
-- **App and reviewer requests:** send `{{accessToken}}` / `{{reviewerAccessToken}}`,
-  refreshed from `{{refreshToken}}` / `{{reviewerRefreshToken}}`.
-- **Learn/download requests:** send `{{accessToken}}` and a `device_id`
-  (`{{deviceId}}`); no client certificate is involved.
+Dev Postman collection `infra/postman/digilux-ir-dev.postman_collection.json`
+(7 folders, maintained directly as JSON) against the deployed dev API:
 
-Every default (URL, client id, role alias and so on) is built into the collection, so
-it works without choosing an environment.
+| Folder | Covers |
+|---|---|
+| 1. App: learn | 202 learn, idempotent replay, same-user overwrite, another user separate row, 409 key reuse, unknown device_type, non-object code 400, missing key 400 (fresh model per run) |
+| 2. Reviewer: approve or reject | pending list, detail, approve, 409 `MASTER_CODE_EXISTS`, reject validation, reject, unknown submission 404 |
+| 3. App: download | manufacturer id resolution, download, cursor, unknown model → 200 empty |
+| 4. App: catalog | manufacturers, device-types (both forms), models, buttons, pages, GET codes |
+| 5. Security and errors | 401/400/403 cases, validation limits |
+| 6. Namespaces | tagged/untagged learns, approve keep/override, GET codes/download namespaces, invalid tag, key reuse |
+| 7. Learned buttons | NEW_BUTTON, decision required, correct/alias, alias learn, 422, new button `ZZ_POSTMAN_TEST` (operation_id ≥ 10000), final GET codes |
 
-### Quickest path: everything filled in for you
-```bash
-cd infra
-./.venv/bin/python tools/dev_test_controller.py postman-env    # writes the environment
-./.venv/bin/python tools/oauth_login.py app                    # once per role
-./.venv/bin/python tools/oauth_login.py reviewer
-```
-Then in Postman:
-1. Import `postman/digilux-ir-dev.postman_collection.json` and
-   `.local/postman/digilux-ir-dev-ready.postman_environment.json`.
-2. Select the **Digilux IR dev (ready)** environment.
-3. Run the collection, or click any request.
+Expected: **57 requests / 112 assertions / 0 failures**; run order folders 1→7.
+Login gotcha: `oauth_login.py app` must sign in `ir-postman-test@digilux.co.in`
+(sub `81430daa…`), not the reviewer (`61138d8a…`).
 
-The environment holds the Cognito refresh/access tokens and app logins. The old
-controller credentials in it are no longer used by the dev collection.
+An additional live check (41 requests / 46 assertions, all green) exercised
+opaque vendor payloads, overwrite/reopen, cross-user duplicates, bulk
+approve/reject, 208 already-approved across user/namespace, row deletion on
+approval, and all download selection rules.
 
-### Without the helper
-- **App and reviewer requests:** the same `tools/oauth_login.py` commands; the tokens
-  live in the environment the tool updates.
+## 13. Key decisions (why)
 
+- **DynamoDB single-table-style** over S3: atomic approve transaction (master
+  + markers + delete submission), secondary indexes for review lists and
+  user pending lookups, per-record conditions/counters, TTL; cost-neutral vs
+  S3 at pilot scale; catalog reads are Queries, no Scans.
+- **No CloudFront** for review UI: same-origin static page through the API
+  avoids CORS/BFF duplication; assets are private S3 served via integration.
+- **Cognito access tokens + existing scopes/group:** matches the platform's
+  authorization model; no IR-specific groups; `admin` is the reviewer group.
+- **Learn never writes master:** a reviewer gates the catalogue; only the
+  review Lambda can write master rows.
+- **Opaque `button_code` with metadata in identity:** vendors differ in
+  encoded/decoded payload shape; enforcing hex/format failed real inputs
+  (e.g. trailing `h`). Identity is the whole object.
+- **Per-user submission key with overwrite:** a customer pressing again
+  replaces their previous attempt; another user's attempt is a separate row
+  for the reviewer; dedup is a review decision.
+- **Master-first 208:** once a button has an approved code, any later learn
+  returns 208 and is ignored; transaction `ConditionCheck` makes this race-safe.
+- **Rows deleted on approval, statuses PENDING/REJECTED:** no stale approved
+  queue rows; master + audit are the history.
+- **Download selection:** GENERAL master for everyone; CUSTOM master only to
+  its owner (`last_learned_by`); own pending codes as a fallback when no
+  custom master exists for the caller.
+- **Controls:** JWE removed (TLS only); controllers retired from the API;
+  branch work pushed to `feat/ir-infra-cdk`; deploy only with explicit consent.
 
-| Folder | Requests | Notes |
-|---|---:|---|
-| 1. App: learn | 7 | submit → 202, replay, same user's different code overwrites the same row, another user (reviewer token) gets a separate row, key reuse 409, unknown device type 400, non-object code 400, missing key 400. Fresh `modelNumber` per run |
-| 2. Reviewer: approve or reject | 7 | list pending, detail, approve, approve over a different master → 409 `MASTER_CODE_EXISTS`, reject without reason → 400, reject, unknown → 404 |
-| 3. App: download | 4 | manufacturer id, download, cursor, unknown model → 200 empty |
-| 4. App: catalog | 10 | manufacturers, manufacturers for a device type, device types (by manufacturer), all device types (no filter), all device types pages 1+2, models, buttons, next page, GET codes |
-| 5. Security and errors | 8 | no token → 401, app token on learn/download → 403, non-reviewer on `/submissions` → 403 `REVIEWER_NOT_AUTHORIZED`, 4 validation errors |
-| 6. Namespaces | 12 | learn tagged `acme` → ACME, untagged → GENERAL; detail shows the tag; approve keeps it, approve with `"namespace": "beta"` re-tags; GET codes and download return ACME / BETA / GENERAL; older codes read GENERAL; invalid tag → 400; same key + other tag → 409. Needs an app write token and a reviewer. Each run learns into a new test model `IR-NS-<time>` under `DigiluxTest` / `TV` |
-| 7. Learned buttons | 9 | learn `"pwr btn"` → 202 `NEW_BUTTON` (no `operation_id`); approve without a decision → 409 `BUTTON_DECISION_REQUIRED`; approve with `"button_id": "TV_POWER"` → saved under it; learn `"PWR-BTN"` again → `KNOWN` via the alias; unknown `button_id` → 422; reject (clean-up); learn and approve `ZZ_POSTMAN_TEST` as a `new_button` → `operation_id` ≥ 10000; GET codes shows both. The first run in dev permanently adds the button `ZZ_POSTMAN_TEST` and the alias `PWR_BTN` → `TV_POWER`; later runs take the `KNOWN` path. New test model `IR-BTN-<time>` per run |
+## 14. Known limitations & open items
 
-Learn never writes the master table: a learned code reaches download (as GENERAL) only after folder 2 approves it. If the master already has a code for model+button any later learn returns 208 `IR_CODE_ALREADY_APPROVED`. Each run generates a fresh model, so re-runs don't collide with a master.
+- **Vendor payload contract:** `button_code` is opaque and the decode recipe
+  lives in `metadata`; the exact metadata conventions, protocol naming
+  vocabulary and size limits need agreeing with the SA/firmware.
+- **Endpoint codes:** STB and MEDIA have no firmware endpoint code yet, so
+  those catalog reads cannot address them.
+- **AC state model:** learned AC buttons replay the captured full state; a
+  state-based design is pending.
+- **Reviewer notifications:** no push/email on new submissions; the review
+  page is pull-only (alerts exist only for the legacy conflict notifier).
+- **Legacy pieces still deployed:** controller role/alias and IoT policy
+  draft, conflict notifier + conflicts table (no new rows from current
+  flows), `conflicts` alerts (SNS email subscription state to verify before
+  relying on it).
+- **Catalog Lambda logging:** log group historically showed no streams; not
+  investigated.
+- **Approval race response:** if the submission changes/re-learns mid-approval
+  the reviewer gets 503 `SERVICE_UNAVAILABLE` and retries.
+- **Dev test residue:** test models (`IR-POSTMAN-*`, `IR-NS-*`, `IR-BTN-*`,
+  `API-CHK-*`) accumulate in dev; use `reset_dev_data.py` for a clean slate.
 
-**What the app needs:** a Cognito access token with `smarthome_server/write`, and a `device_id` the user owns (ownership is checked best-effort).
-- No encryption key: responses are plain JSON over HTTPS.
+## 15. Repository map
 
-
-
-## Expected results
-
-- **Dev under newman:** 57 requests, 112 assertions, 0 failures.
-
----
-
-# Local API harness
-
-Run the real Lambda handlers behind real HTTP, with moto standing in for
-DynamoDB, SNS, Secrets Manager and IoT. No AWS account, no deploy, no Docker.
-
-```bash
-./.venv/bin/python tools/local_api.py
-./.venv/bin/python tools/local_api.py --verify              # IoT + subscription checks
-./.venv/bin/python tools/local_api.py --rate-limit          # token bucket on
-./.venv/bin/python tools/local_api.py --verify --rate-limit --port 8000
-./.venv/bin/python tools/local_api.py --demo-submissions 120   # data for the review page
-```
-
-The review web page is served at `http://127.0.0.1:8000/review`. Locally any
-name signs in; the groups box sets `X-Local-Groups` (leave `admin` to review).
-`--review-viewer NAME` (repeatable) makes NAME a read-only viewer: sign in as
-NAME with the groups box empty.
-`--demo-submissions N` learns about N codes through the real handlers, with
-repeats, a few approved masters and some codes that differ from them.
-
-The server binds `127.0.0.1` only and seeds itself on start: the full button
-dictionary, the pagination secret, and two registered
-controllers — `demo-controller` and `other-controller` — each with a thing, an active certificate, a policy and an ACTIVE
-subscription. `--verify` turns on the registry/subscription checks; the
-certificate-to-controller check always runs.
-
-## Two kinds of caller
-
-| Caller | Routes | Identity in the harness |
-|---|---|---|
-| App user (a person) | `GET /api/v1/ir/...` | `X-Local-Sub` (any value = signed in). |
-| Reviewer (a person in group `admin`) | `GET /api/v1/ir/submissions[/{id}]`, `POST .../{id}/approve`, `POST .../{id}/reject` | `X-Local-Sub` plus `X-Local-Groups: admin` (the token's `cognito:groups`) |
-| Controller (device) | `POST /api/v1/ir/codes/learn`, `POST /api/v1/ir/codes/download` | `X-Local-Certificate: <controller>` = that controller's certificate signed the request |
-
-For a controller route the harness builds the `requestContext.identity` API
-Gateway passes after verifying an AWS signature, and the real Lambda then proves
-the certificate is attached to a controller. Other values of
-`X-Local-Certificate` are used verbatim as the session name (a non-certificate
-signer → 401); `X-Local-Role` changes the role name (another IAM role → 401). A
-controller route with no `X-Local-Certificate` is unsigned, so the harness
-answers as API Gateway would: `403 Missing Authentication Token`.
-
-## Walkthrough
-
-```bash
-B=http://127.0.0.1:8000
-C=(-H 'Content-Type: application/json' -H 'X-Local-Certificate: demo-controller')
-R=(-H 'Content-Type: application/json' -H 'X-Local-Sub: demo-reviewer' -H 'X-Local-Groups: admin')
-
-# controller learns a code (Idempotency-Key required) -> 202, waiting for review
-SID=$(curl -s -X POST "$B/api/v1/ir/codes/learn" "${C[@]}" -H 'Idempotency-Key: learn-0001' -d '{
-  "manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700",
-  "button_id":"POWER_TOGGLE",
-  "button_code":{"format":"DECODED","protocol":"SAMSUNG32",
-                 "frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}' \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["submission_id"])')
-
-# not approved yet -> download is 404
-# the reviewer lists pending codes and approves this one
-curl -s "$B/api/v1/ir/submissions" "${R[@]}"
-curl -s -X POST "$B/api/v1/ir/submissions/$SID/approve" "${R[@]}" -d '{"note":"checked"}'
-
-# controller downloads the model (now has the approved code)
-curl -s -X POST "$B/api/v1/ir/codes/download" "${C[@]}" -d '{
-  "manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700"}'
-
-# a signer that is not a controller certificate -> 401
-curl -s -X POST "$B/api/v1/ir/codes/learn" -H 'Content-Type: application/json' \
-  -H 'X-Local-Certificate: someone' -H 'Idempotency-Key: learn-0002' -d '{}'
-
-# the app reads
-curl -s "$B/api/v1/ir/manufacturers"
-curl -s "$B/api/v1/ir/codes?manufacturer=1&device_type=101&model_number=UA43AU7700"
-```
-
-## What this proves and what it does not
-
-**Proves:** request parsing, validation, authorization (including the reviewer
-group), idempotency, the learn → review → download flow, catalog consistency, rate limiting, and the
-error envelopes — with DynamoDB enforcing real transaction and condition
-semantics.
-
-**Does not prove:** API Gateway routing and authorizer wiring, SigV4 signature
-verification, the IoT credentials provider and role alias, IAM permissions,
-Lambda packaging, cold starts, VPC, or the Cognito token flow. Those only
-surface on a deploy.
-
-**Shell gotcha (zsh):** variables are *not* word-split, so
-`H='-H A -H B'; curl $H ...` sends one malformed header. Put headers inline, or
-use an array: `H=(-H "A: b" -H "C: d"); curl "${H[@]}" ...`.
-
-**`Idempotency-Key` must be 8-128 characters** of `A-Z a-z 0-9 . _ : -`.
-
-**Always restart after changing flags:** handler modules read configuration
-at import time, so the flags only take effect on a fresh process.
-
-## Known local-only differences
-
-- moto's DynamoDB does not enforce `ReturnValuesOnConditionCheckFailure`; the
-  limiter degrades to its local counter when a call fails there.
-- `MessageDeduplicationId` behaviour is not replicated; SNS parameter validity
-  *is* (moto rejects FIFO parameters on a standard topic, which is how that
-  defect was originally found).
-- The bootstrap migration's final `ResponseURL` PUT is skipped; the migration
-  logic itself runs.
-
----
-
-## Swagger / OpenAPI
-
-- Contract: `infra/openapi/openapi.json` (OpenAPI 3.1), covering every route,
-  the auth model (`x-scopes`), request/response schemas, the `DGIR###` errors
-  and examples.
-- UI: `GET /docs` on the API, served from the same private bucket as `/review`.
-  "Authorize" takes a Cognito access token (paste one from the app or
-  `tools/oauth_login.py`).
-- Drift test: `infra/tests/test_openapi.py` compares the spec's paths, methods,
-  auth and scopes with the synthesized API, so the document cannot silently
-  diverge from the deployed routes.
+| Path | Contents |
+|---|---|
+| `infra/app.py` | CDK app wiring the five stacks |
+| `infra/config/dev.json` | environment config |
+| `infra/stacks/storage_stack.py` | tables, GSIs, KMS key |
+| `infra/stacks/lambda_stack.py` | functions, roles, env, grants, aliases |
+| `infra/stacks/api_stack.py` | REST API routes, authorizer, IAM role, `/review` and `/docs` integrations |
+| `infra/stacks/review_ui_stack.py` | private S3 bucket/assets for review page + docs |
+| `infra/stacks/alarms_stack.py` | CloudWatch alarms |
+| `infra/lambda/ir_shared/` | shared middleware, errors, validators, repository, submissions, dictionary, ir_code, idempotency, rate limit, audit, metrics, pagination, response, device ownership, device types, config |
+| `infra/lambda/{catalog,codes,learn,review,bootstrap_dictionary,conflict_notifier}/handler.py` | route/event handlers |
+| `infra/openapi/openapi.json` | OpenAPI 3.1 contract |
+| `infra/review_ui/index.html` | review web page (OAuth PKCE, columns, drawer, bulk) |
+| `infra/tests/` | 17 suites + `run_all.py` |
+| `infra/postman/digilux-ir-dev.postman_collection.json` | dev E2E collection |
+| `infra/tools/` | login, dev reset, backfill, local harness |
