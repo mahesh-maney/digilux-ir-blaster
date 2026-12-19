@@ -814,12 +814,7 @@ passes on a rerun.
 
 # Postman collections
 
-Two collections, maintained directly as JSON (there is no generator).
-
-| Collection | Target | Who it acts as |
-|---|---|---|
-| `digilux-ir-dev` | the **deployed** API in the dev account | app user and reviewer (Cognito **access tokens**); learn and download are app routes |
-| `digilux-ir-local` | `tools/local_api.py` on your machine | app user, reviewer and a simulated controller, via headers |
+One collection, maintained directly as JSON (there is no generator): `digilux-ir-dev` targets the **deployed** API in the dev account and acts as the app user and reviewer (Cognito **access tokens**); learn and download are app routes. (The local collection was removed 2026-12-19.)
 
 The three callers:
 
@@ -828,16 +823,11 @@ The three callers:
   `smarthome_server/write` scope.
 - **Reviewer**: a signed-in user in the Cognito group `admin`. Lists learned codes
   and approves or rejects them; only approved codes reach download and the catalog.
-- **Controller (local only)**: the local collection can simulate a device with the
-  `X-Local-Certificate` header. In the deployed API, controllers do not call IR.
+- In the deployed API controllers do not call IR; no controller simulation remains in the collection.
 
-## Before importing: remove older copies
+## Before importing
 
-There is one file per target; each collection carries its own defaults, so no
-environment file is needed. In Postman, delete every Digilux IR collection and
-environment first (including the old "Digilux IR dev" / "Digilux IR local"
-environments), then import only the files below. The files carry no fixed IDs, so re-importing creates a
-second copy rather than replacing the first.
+In Postman, delete the old Digilux IR collection/environment copies first, then import the dev collection and the environment below. The files carry no fixed IDs, so a re-import creates a second copy rather than replacing the first.
 
 ## Dev (deployed): `digilux-ir-dev`
 
@@ -887,53 +877,24 @@ controller credentials in it are no longer used by the dev collection.
 
 | Folder | Requests | Notes |
 |---|---:|---|
-| 1. App: learn | 7 | submit → 202, replay, a different code for the same button → 202 (own submission), key reuse 409, unknown device type 400, opaque code 422, missing key 400 |
+| 1. App: learn | 7 | submit → 202, replay, same user's different code overwrites the same row, another user (reviewer token) gets a separate row, key reuse 409, unknown device type 400, non-object code 400, missing key 400. Fresh `modelNumber` per run |
 | 2. Reviewer: approve or reject | 7 | list pending, detail, approve, approve over a different master → 409 `MASTER_CODE_EXISTS`, reject without reason → 400, reject, unknown → 404 |
-| 3. App: download | 3 | model, cursor, unknown model 404 |
+| 3. App: download | 4 | manufacturer id, download, cursor, unknown model → 200 empty |
 | 4. App: catalog | 10 | manufacturers, manufacturers for a device type, device types (by manufacturer), all device types (no filter), all device types pages 1+2, models, buttons, next page, GET codes |
 | 5. Security and errors | 8 | no token → 401, app token on learn/download → 403, non-reviewer on `/submissions` → 403 `REVIEWER_NOT_AUTHORIZED`, 4 validation errors |
 | 6. Namespaces | 12 | learn tagged `acme` → ACME, untagged → GENERAL; detail shows the tag; approve keeps it, approve with `"namespace": "beta"` re-tags; GET codes and download return ACME / BETA / GENERAL; older codes read GENERAL; invalid tag → 400; same key + other tag → 409. Needs an app write token and a reviewer. Each run learns into a new test model `IR-NS-<time>` under `DigiluxTest` / `TV` |
 | 7. Learned buttons | 9 | learn `"pwr btn"` → 202 `NEW_BUTTON` (no `operation_id`); approve without a decision → 409 `BUTTON_DECISION_REQUIRED`; approve with `"button_id": "TV_POWER"` → saved under it; learn `"PWR-BTN"` again → `KNOWN` via the alias; unknown `button_id` → 422; reject (clean-up); learn and approve `ZZ_POSTMAN_TEST` as a `new_button` → `operation_id` ≥ 10000; GET codes shows both. The first run in dev permanently adds the button `ZZ_POSTMAN_TEST` and the alias `PWR_BTN` → `TV_POWER`; later runs take the `KNOWN` path. New test model `IR-BTN-<time>` per run |
 
-Learn no longer writes the master table: a learned code reaches download only after
-folder 2 approves it. Folder 2 can be re-run: an approval made by an earlier run
-answers 409 `SUBMISSION_ALREADY_REVIEWED`, which the test accepts.
-
-Dev requests use a clearly-test model (`DigiluxTest` / `TV` / `IR-POSTMAN-1`), so runs
-never touch real catalog entries. Change `manufacturer` / `modelNumber` to read real
-data.
+Learn never writes the master table: a learned code reaches download (as GENERAL) only after folder 2 approves it. If the master already has a code for model+button any later learn returns 208 `IR_CODE_ALREADY_APPROVED`. Each run generates a fresh model, so re-runs don't collide with a master.
 
 **What the app needs:** a Cognito access token with `smarthome_server/write`, and a `device_id` the user owns (ownership is checked best-effort).
 - No encryption key: responses are plain JSON over HTTPS.
 
 
 
-## Local: `digilux-ir-local`
-
-```bash
-cd infra
-./.venv/bin/python tools/local_api.py --verify --rate-limit
-```
-
-| Folder | Requests | Notes |
-|---|---:|---|
-| 1. App: learn | 7 | as in dev |
-| 2. Reviewer: approve or reject | 7 | as in dev; `X-Local-Groups: admin` stands for the group claim |
-| 3. App: download | 3 | as in dev |
-| 4. App: catalog | 7 | as in dev, now with data |
-| 5. Security | 6 | another IAM role → 401, non-certificate signer → 401, unsigned → 403, app user learns without device_id → 400; app user may download, non-reviewer on `/submissions` → 403 |
-| 6. Errors and limits | 4 | validation errors |
-
-**Run in order.** Learn submits codes, the reviewer approves them, then the reads see them.
-
-`X-Local-Certificate: {{controllerId}}` stands in for the signature. The harness passes
-the identity API Gateway would pass after verifying it, and the real Lambda proves the
-certificate belongs to a controller.
-
 ## Expected results
 
-- **Local under newman:** 34 requests, 64 assertions, 0 failures.
-- **Dev under newman:** 56 requests, 108 assertions, 0 failures.
+- **Dev under newman:** 57 requests, 112 assertions, 0 failures.
 
 ---
 
