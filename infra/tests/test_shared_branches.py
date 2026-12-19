@@ -109,90 +109,34 @@ check("missing button_code rejected",
                                                  "model_number": "M",
                                                  "button_id": "POWER_ON"}))
       == "INVALID_REQUEST")
-check("oversized string code rejected",
-      code_of(lambda: validators.validate_learn({
-          "manufacturer": "S", "device_type": "TV", "model_number": "M",
-          "button_id": "POWER_ON", "button_code": "x" * 9000}))
-      == "INVALID_BUTTON_CODE")
-check("unknown code format rejected",
-      code_of(lambda: validators.validate_learn({
-          "manufacturer": "S", "device_type": "TV", "model_number": "M",
-          "button_id": "POWER_ON",
-          "button_code": {"format": "WAT", "data": "aa"}}))
-      == "INVALID_BUTTON_CODE")
-check("non-dict non-string code rejected",
+check("non-object code rejected",
       code_of(lambda: validators.validate_learn({
           "manufacturer": "S", "device_type": "TV", "model_number": "M",
           "button_id": "POWER_ON", "button_code": [1, 2]}))
-      == "INVALID_BUTTON_CODE")
+      == "INVALID_REQUEST")
+check("empty object code rejected",
+      code_of(lambda: validators.validate_learn({
+          "manufacturer": "S", "device_type": "TV", "model_number": "M",
+          "button_id": "POWER_ON", "button_code": {}}))
+      == "INVALID_REQUEST")
+check("any non-empty object passes validation unchanged",
+      validators.validate_learn({
+          "manufacturer": "S", "device_type": "TV", "model_number": "M",
+          "button_id": "POWER_ON",
+          "button_code": {"format": "WAT", "data": "x", "metadata": {"a": [1]}}}
+      )["button_code"] == {"format": "WAT", "data": "x", "metadata": {"a": [1]}})
 
-# ══ ir_code ═══════════════════════════════════════════════════════════════
-check("non-object code rejected",
-      code_of(lambda: ir_code.validate("raw")) == "INVALID_BUTTON_CODE")
-check("missing data rejected",
-      code_of(lambda: ir_code.validate({"format": "RAW"})) == "INVALID_BUTTON_CODE")
-check("inferred format from a list",
-      ir_code.validate({"data": [9000, 4500]})["format"] == "RAW")
-check("inferred format from a string",
-      ir_code.validate({"data": "aabb"})["format"] == "DECODED")
-check("unknown format rejected",
-      code_of(lambda: ir_code.validate({"format": "X", "data": [1]}))
-      == "INVALID_BUTTON_CODE")
-check("missing frequency defaults to 38kHz",
-      ir_code.validate({"format": "RAW", "data": [9000, 4500]})["frequency_khz"] == 38)
-check("bad frequency unit rejected",
-      code_of(lambda: ir_code.validate({"format": "RAW", "data": [1],
-                                        "frequency_hz": 38000,
-                                        "frequency_unit": "mhz"}))
-      == "INVALID_BUTTON_CODE")
-check("frequency above range rejected",
-      code_of(lambda: ir_code.validate({"format": "RAW", "data": [1],
-                                        "frequency_hz": 90000}))
-      == "INVALID_BUTTON_CODE")
-check("boolean bit_length rejected",
-      code_of(lambda: ir_code.validate({"format": "DECODED", "data": "aa",
-                                        "bit_length": True}))
-      == "INVALID_BUTTON_CODE")
-check("data wider than bit_length rejected",
-      code_of(lambda: ir_code.validate({"format": "DECODED", "data": "aa",
-                                        "bit_length": 6}))
-      == "INVALID_BUTTON_CODE")
-# Step 2: widths that are not whole hex digits (RC5 13/14, Sony 12/15/20 bits).
-rc5 = ir_code.validate({"format": "DECODED", "protocol": "RC5", "frequency_hz": 36000,
-                        "bit_length": 13, "data": "1A0C"})
-check("RC5 13-bit code accepted", (rc5["bit_length"], rc5["data"]) == (13, "1a0c"), rc5)
-check("Sony 15-bit code accepted",
-      ir_code.validate({"format": "DECODED", "protocol": "SONY15", "frequency_hz": 40000,
-                        "bit_length": 15, "data": "7fff"})["bit_length"] == 15)
-check("15-bit code with bit 16 set rejected",
-      code_of(lambda: ir_code.validate({"format": "DECODED", "bit_length": 15,
-                                        "data": "8000"})) == "INVALID_BUTTON_CODE")
-padded = ir_code.validate({"format": "DECODED", "bit_length": 12, "data": "0a90"})
-bare = ir_code.validate({"format": "DECODED", "bit_length": 12, "data": "A90"})
-check("zero-padded and bare 12-bit codes are one canonical code", padded == bare,
-      (padded, bare))
-check("32-bit canonical form unchanged by the width rule",
-      ir_code.validate({"format": "DECODED", "bit_length": 32, "data": "E0E040BF"})
-      == ir_code.validate({"format": "DECODED", "data": "e0e040bf"}))
-check("bad protocol name rejected",
-      code_of(lambda: ir_code.validate({"format": "DECODED", "data": "aa",
-                                        "protocol": "bad name!"}))
-      == "INVALID_BUTTON_CODE")
-check("too many RAW samples rejected",
-      code_of(lambda: ir_code.validate({"format": "RAW",
-                                        "data": [1] * 5000}))
-      == "INVALID_BUTTON_CODE")
-check("bad timing_unit rejected",
-      code_of(lambda: ir_code.validate({"format": "RAW", "data": [1],
-                                        "timing_unit": "ms"}))
-      == "INVALID_BUTTON_CODE")
-check("bad starts_with rejected",
-      code_of(lambda: ir_code.validate({"format": "RAW", "data": [1],
-                                        "starts_with": "MIDDLE"}))
-      == "INVALID_BUTTON_CODE")
-check("non-list RAW data rejected",
-      code_of(lambda: ir_code.validate({"format": "RAW", "data": "aa"}))
-      == "INVALID_BUTTON_CODE")
+# ══ ir_code: opaque payload ═══════════════════════════════════════════════
+check("non-object code rejected by ir_code.validate",
+      code_of(lambda: ir_code.validate("raw")) == "INVALID_REQUEST")
+check("missing data is not checked",
+      ir_code.validate({"format": "RAW"}) == {"format": "RAW"})
+check("vendor format accepted",
+      ir_code.validate({"format": "X", "data": [1], "frequency_hz": 0})
+      == {"format": "X", "data": [1], "frequency_hz": 0})
+check("identity covers every field including metadata",
+      ir_code.identity_code({"a": 1, "metadata": {"b": 2}})
+      == {"a": 1, "metadata": {"b": 2}})
 
 # ══ error codes ═══════════════════════════════════════════════════════════
 check("unknown error code is rejected",

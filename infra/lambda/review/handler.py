@@ -17,6 +17,9 @@
          its master comes back as MASTER_CODE_EXISTS for individual review, and
          a NEW_BUTTON one as BUTTON_DECISION_REQUIRED.
 
+Submission statuses are PENDING and REJECTED only: approval writes the master
+and deletes the submission row.
+
 Cognito-authenticated. Reading (the two GETs) needs `review:view`: the reviewer
 group (REVIEWER_GROUP, default "admin") or a user whose sub is listed in
 REVIEW_VIEWERS (read-only viewers). Approve, reject and bulk need `review`,
@@ -65,11 +68,11 @@ def _summary(item: dict, relation: str) -> dict:
         # Identity of the code, so the page can flag duplicate submissions
         # even when their model strings differ.
         "code_hash": item.get("code_hash"),
-        "raw_signature": item.get("raw_signature"),
         "submitted_by": item.get("first_submitted_by"),
         "last_submitted_by": item.get("last_submitted_by"),
+        "user_id": item.get("user_id"),
         "submission_count": int(item.get("submission_count", 0)),
-        "controller_count": int(item.get("controller_count", 0)),
+        "device_count": int(item.get("device_count", 0)),
         "first_submitted_at": item.get("first_submitted_at"),
         "last_submitted_at": item.get("last_submitted_at"),
         "queued_at": item.get("queued_at"),
@@ -83,13 +86,11 @@ def _detail(item: dict, master: dict | None) -> dict:
     data.update({
         "button_code": item["button_code"],
         "code_hash": item.get("code_hash"),
-        # The first 50 controllers; controller_count is the exact total.
-        "controllers_sample": sorted(item.get("controllers_sample") or ()),
+        # Distinct device ids seen for this user's button (sample bounded).
+        "devices_sample": sorted(item.get("devices_sample") or ()),
         "review_note": item.get("review_note"),
         "master_action": item.get("master_action"),
         "last_rejection": item.get("last_rejection"),
-        "superseded_by": item.get("superseded_by"),
-        "superseded_at": item.get("superseded_at"),
         "master": None if not master else {
             "button_code": master.get("button_code"),
             "code_hash": master.get("code_hash"),
@@ -190,7 +191,8 @@ def _approve_one(request, sid, fields):
     if fields.get("new_button"):
         details["new_button"] = fields["new_button"]
     if previous:
-        # The replaced code survives only here and on its own submission row.
+        # Approved submission rows are deleted; the replaced code survives in
+        # this audit record and in the previous master's approved_submission_id.
         details.update({"previous_code_hash": previous.get("code_hash"),
                         "previous_button_code": previous.get("button_code"),
                         "previous_approved_by": previous.get("approved_by"),

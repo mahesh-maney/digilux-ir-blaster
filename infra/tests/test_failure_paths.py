@@ -7,6 +7,7 @@ branches that a happy-path suite never reaches.
 import json
 import os
 import sys
+from decimal import Decimal
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lambda"))
@@ -157,12 +158,11 @@ with mock_aws():
           code_of(lambda: registry._subscription("c")) == "CONFIGURATION_ERROR")
 
     # ══ repository defensive branches ═════════════════════════════════════
-    check("legacy string code is stringified",
-          repo.canonical_code("abc") == "abc")
-    check("non-RAW codes have no signature",
-          repo.raw_signature({"format": "DECODED", "data": "aa"}) is None)
-    check("empty RAW data has no signature",
-          repo.raw_signature({"format": "RAW", "data": []}) is None)
+    check("legacy string code canonicalises as JSON",
+          repo.canonical_code("abc") == json.dumps("abc"))
+    check("Decimal values canonicalise like numbers",
+          repo.canonical_code({"a": Decimal("1.5")})
+          == repo.canonical_code({"a": 1.5}))
     check("floats become Decimal", str(repo._ddb_number(1.5)) == "1.5")
     check("nested floats become Decimal",
           str(repo._ddb_number({"a": [1.5]})["a"][0]) == "1.5")
@@ -198,19 +198,16 @@ with mock_aws():
     check("COMMON entry expands to all categories",
           device_types.resolve_applicability("TV", ["COMMON"]) == sorted(device_types.CATEGORIES))
 
-    # ══ ir_code remaining branches ════════════════════════════════════════
-    check("missing required integer field rejected",
-          code_of(lambda: ir_code._int_field({"frequency_hz": 1}, "missing"))
-          == "INVALID_BUTTON_CODE")
-    check("below-minimum integer rejected",
-          code_of(lambda: ir_code._int_field({"n": 0}, "n", lo=1))
-          == "INVALID_BUTTON_CODE")
-    check("above-maximum integer rejected",
-          code_of(lambda: ir_code._int_field({"n": 9}, "n", hi=5))
-          == "INVALID_BUTTON_CODE")
-    check("non-integer field rejected",
-          code_of(lambda: ir_code._int_field({"n": "x"}, "n"))
-          == "INVALID_BUTTON_CODE")
+    # ══ ir_code: opaque payload ═══════════════════════════════════════════
+    payload = {"anything": {"vendor": "x", "h": "not-hex"}, "data": [1, -5, None]}
+    check("opaque payload passes through unchanged",
+          ir_code.validate(payload) is payload)
+    check("missing object rejected",
+          code_of(lambda: ir_code.validate(None)) == "INVALID_REQUEST")
+    check("empty object rejected",
+          code_of(lambda: ir_code.validate({})) == "INVALID_REQUEST")
+    check("non-object rejected",
+          code_of(lambda: ir_code.validate([1, 2])) == "INVALID_REQUEST")
 
 print(f"\n{PASS} passed, {len(FAIL)} failed")
 for f in FAIL:

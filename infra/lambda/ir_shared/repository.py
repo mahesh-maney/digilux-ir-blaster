@@ -21,7 +21,7 @@ Catalog marker items (written only when a code INSERT succeeds; idempotent)
 Conflict rule
     UpdateItem condition: attribute_not_exists(catalog_key) OR code_hash = :h
       - no item        -> INSERT (201)  (detected via created_at in UPDATED_NEW)
-      - same hash      -> metadata update only (200)
+      - same hash      -> counters refresh only (200)
       - different hash -> ConditionalCheckFailedException -> 409 + audit row;
         the master is preserved because a failed condition performs no write.
 """
@@ -146,47 +146,33 @@ def item_sk(button_id: str) -> str:
 
 # ── code identity ─────────────────────────────────────────────────────────────
 
+def _jsonable(value):
+    """DynamoDB returns Decimal for numbers; normalise them so the canonical
+    serialisation of a stored code and an incoming one agree."""
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, dict):
+        return {k: _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    return value
+
+
 def canonical_code(button_code) -> str:
     """Deterministic serialisation used for the code hash.
 
-    Dict payloads are key-sorted; strings pass through. Tolerance-based RAW
-    matching is deliberately not implemented (it needs a versioned
-    compare-and-swap; see the design notes).
+    The entire button_code object — metadata included — is hashed; nested
+    keys are sorted recursively by json.dumps(sort_keys=True).
     """
-    if isinstance(button_code, dict):
-        return json.dumps(ir_code.identity_code(button_code),
-                          sort_keys=True, separators=(",", ":"))
-    return str(button_code)
-
-
-def raw_signature(button_code) -> str | None:
-    """Tolerance-independent identity for a RAW code (#11).
-
-    Two captures of the same remote differ by a few microseconds. Quantising
-    each duration independently already helps, but a burst that straddles a
-    bucket boundary still hashes differently. This signature coarsens the
-    timings far more aggressively (a coarse bucket) so near-identical captures
-    compare equal, while genuinely different protocols do not.
-    """
-    if not isinstance(button_code, dict) or button_code.get("format") != "RAW":
-        return None
-    data = button_code.get("data") or []
-    if not data:
-        return None
-    coarse = [int(round(d / 100.0)) for d in data]
-    payload = f"{button_code.get('frequency_khz')}|{button_code.get('starts_with')}|{coarse}"
-    return hashlib.sha256(payload.encode()).hexdigest()
+    return json.dumps(_jsonable(ir_code.identity_code(button_code)),
+                      sort_keys=True, separators=(",", ":"), default=str)
 
 
 def codes_equivalent(existing: dict, incoming) -> bool:
-    """#11: equivalence check used instead of a strict hash compare."""
-    existing_code = existing.get("button_code")
-    if ir_code.identity_code(existing_code) == ir_code.identity_code(incoming):
-        return True
-    sig = raw_signature(incoming)
-    if sig is not None and sig == existing.get("raw_signature"):
-        return True
-    return False
+    """Two code payloads are equivalent exactly when their whole-object hash
+    matches (metadata is part of the identity)."""
+    stored = existing.get("code_hash") or code_hash(existing.get("button_code"))
+    return stored == code_hash(incoming)
 
 
 def code_hash(button_code) -> str:
@@ -290,9 +276,6 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "submission_count": 1,
         "last_request_id": request_id,
     })
-    # DECODED codes have no RAW signature: leave the attribute out, not null.
-    if raw_signature(button_code):
-        values["raw_signature"] = raw_signature(button_code)
 
     # ── Path 1: INSERT ────────────────────────────────────────────────────
     written = _transact_code_write(
@@ -323,31 +306,19 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
                                 button_id, operation_id, button_code, idem=idem)
 
     # ── Path 2: UPDATE ────────────────────────────────────────────────────
-    # metadata is mutable and not part of the code identity: merge it
-    # shallowly, last write wins. The IR fields themselves never change here.
-    incoming_meta = button_code.get("metadata") if isinstance(button_code, dict) else None
-    merged_meta = None
-    if incoming_meta is not None:
-        existing_meta = (existing.get("button_code") or {}).get("metadata") or {}
-        merged_meta = {**existing_meta, **incoming_meta}
-
+    # Equivalent payloads (same whole-object hash) only refresh the counters.
     update_expr = {
         "UpdateExpression": _UPDATE_EXPR,
-        "ConditionExpression": "code_hash = :h OR raw_signature = :sig",
+        "ConditionExpression": "code_hash = :h",
         "ExpressionAttributeNames": {"#m": "manufacturer"},
         "ExpressionAttributeValues": {
             ":m": manufacturer, ":dt": canonical_device_type(device_type),
             ":b": normalize(manufacturer), ":mn": model_number,
             ":bid": button_id, ":oid": operation_id, ":h": incoming,
             ":c": controller_id, ":t": now, ":zero": 0, ":one": 1,
-            ":rid": request_id, ":sig": raw_signature(button_code) or "__none__",
+            ":rid": request_id,
         },
     }
-    if merged_meta is not None:
-        update_expr["UpdateExpression"] += ", #bc.#md = :md"
-        update_expr["ExpressionAttributeNames"]["#bc"] = "button_code"
-        update_expr["ExpressionAttributeNames"]["#md"] = "metadata"
-        update_expr["ExpressionAttributeValues"][":md"] = merged_meta
     updated = _transact_code_write(
         manufacturer, device_type, model_number, sk,
         put_item=None, update=update_expr, condition=None,

@@ -5,8 +5,8 @@ No AWS calls and no Docker: the stacks are built in-process from
 config/dev.json with dependency bundling switched off.
 
 The table-access rules here are the ones the review design depends on:
-  - learn can write submissions and can NOT touch the master (codes) table;
-  - catalog and codes read only the master table, never submissions;
+  - learn can write submissions and can only READ the master (codes) table;
+  - catalog reads only the master table; codes reads master + submissions;
   - only the review Lambda writes the master table;
   - the controller role can invoke learn and download, never the review routes.
 """
@@ -79,12 +79,19 @@ sub = tables.get("digilux-ir-submissions", {}).get("Properties", {})
 check("submissions table exists", sub, sorted(tables))
 check("submissions key is submission_id",
       sub.get("KeySchema") == [{"AttributeName": "submission_id", "KeyType": "HASH"}], sub)
-gsi = (sub.get("GlobalSecondaryIndexes") or [{}])[0]
+gsis = {i.get("IndexName"): i for i in (sub.get("GlobalSecondaryIndexes") or [])}
+gsi = gsis.get("status-index", {})
 check("status-index on review_status + queued_at, all attributes",
       gsi.get("IndexName") == "status-index"
       and gsi.get("KeySchema") == [{"AttributeName": "review_status", "KeyType": "HASH"},
                                    {"AttributeName": "queued_at", "KeyType": "RANGE"}]
       and gsi.get("Projection") == {"ProjectionType": "ALL"}, gsi)
+ugsi = gsis.get("user-index", {})
+check("user-index on user_id + catalog_key, all attributes",
+      ugsi.get("IndexName") == "user-index"
+      and ugsi.get("KeySchema") == [{"AttributeName": "user_id", "KeyType": "HASH"},
+                                    {"AttributeName": "catalog_key", "KeyType": "RANGE"}]
+      and ugsi.get("Projection") == {"ProjectionType": "ALL"}, ugsi)
 check("submissions TTL on expires_at",
       sub.get("TimeToLiveSpecification") == {"AttributeName": "expires_at", "Enabled": True})
 check("submissions encrypted with the IR key",
@@ -141,10 +148,16 @@ review = role_access("ReviewRole")
 catalog = role_access("CatalogRole")
 codes = role_access("CodesRole")
 
-check("learn role has NO access to the master table", CODES not in learn, learn)
+check("learn role can READ the master table (already-approved check)",
+      {"dynamodb:GetItem", "dynamodb:ConditionCheckItem"} <= learn.get(CODES, set()),
+      learn)
+check("learn role can NOT write the master table",
+      not (WRITE & learn.get(CODES, set())), learn)
 check("learn role can write submissions", WRITE & learn.get(SUBS, set()), learn)
 check("catalog role cannot reach submissions", SUBS not in catalog, catalog)
-check("codes role cannot reach submissions", SUBS not in codes, codes)
+check("codes role can READ submissions (pending download fallback)",
+      "dynamodb:Query" in codes.get(SUBS, set()), codes)
+check("codes role can NOT write submissions", not (WRITE & codes.get(SUBS, set())), codes)
 check("catalog role cannot write the master",
       not (WRITE & catalog.get(CODES, set())), catalog)
 check("codes role cannot write the master", not (WRITE & codes.get(CODES, set())), codes)

@@ -1,15 +1,15 @@
 """Learned-code submissions: the review queue in front of the master table.
 
-A controller's learn never touches the master (codes) table. It records a
-submission here; a reviewer (Cognito group `admin` by default) approves or
-rejects it, and only an approval writes the master.
+A learn never touches the master (codes) table (it only checks it, read-only,
+to see whether the button is already approved). It records a submission here;
+a reviewer approves or rejects it, and only an approval writes the master.
 
 Item (table {prefix}-submissions, PK submission_id)
-    submission_id   hash of model + button + code identity. One row per
-                    distinct code, so repeat learns of the same code collapse
-                    into one row with a count, and a different code for the
-                    same button is a separate row.
-    review_status   PENDING | APPROVED | REJECTED | SUPERSEDED
+    submission_id   hash of catalog key + button + user_id. One row per user
+                    per model+button: the same user learning again overwrites
+                    this row; a different user gets a different row.
+    review_status   PENDING | REJECTED. There is no APPROVED row: approval
+                    writes the master and deletes this item.
     queued_at       when the row last entered PENDING (GSI sort key)
     catalog_key, sk the master-table key the code would be written to
     manufacturer, device_type, model_number
@@ -20,16 +20,14 @@ Item (table {prefix}-submissions, PK submission_id)
     operation_id    absent while the button is NEW_BUTTON
     button_decision on approval: AS_LEARNED | CORRECTED | DEVICE_TYPE_ADDED |
                     NEW_BUTTON_CREATED
-    button_code, code_hash
+    button_code, code_hash   the whole payload as sent; code_hash covers every
+                    field including metadata
     namespace       GENERAL or a custom tag from the learn; on approval, the
                     namespace written to the master code
-    raw_signature   RAW codes only (absent for DECODED): timings rounded to
-                    100 us, so capture jitter is the same code
-    submission_count    every accepted learn, retries by one device included
-    controller_count    distinct controllers that sent this code (exact)
-    controllers_sample  the first CONTROLLER_SAMPLE of them (string set), so
-                        the row cannot outgrow DynamoDB's 400 KB item limit
-    first_submitted_at/_by, last_submitted_at/_by
+    user_id         Cognito sub of the user whose row this is
+    first_submitted_at, last_submitted_at
+    submission_count    every accepted learn from this user for this button
+    device_count, devices_sample   distinct device ids seen (sample bounded)
     reviewed_by, reviewed_by_name, reviewed_at, review_note
     master_action   on approval: INSERTED | ALREADY_MASTER | REPLACED
     last_rejection  {by, at, reason} kept when a rejected code is re-learned
@@ -37,20 +35,14 @@ Item (table {prefix}-submissions, PK submission_id)
 
 GSI status-index: PK review_status, SK queued_at — lists a status, oldest first,
 without a Scan.
-
-Controller marker rows (same table)
-    submission_id = "<submission_id>#CTRL#<controller_id>". One per controller
-    per code; it is what keeps controller_count exact once the sample is full.
-    Markers have no review_status, so they never appear in the status index.
+GSI user-index:   PK user_id, SK catalog_key — download's fallback lookup of a
+user's PENDING rows for one model.
 
 Status changes
-    learn (new code)            -> PENDING
-    learn (row REJECTED)        -> PENDING again, last_rejection kept
-    learn (row SUPERSEDED)      -> PENDING again (its master was replaced)
-    learn (row PENDING/APPROVED)-> count and last-submitted only
-    approve                     PENDING -> APPROVED, master written
-    approve, replace_master     the previous master's submission, if any,
-                                APPROVED -> SUPERSEDED
+    learn (new tuple)           -> PENDING (insert)
+    learn (row PENDING)         -> overwrite payload, count++, refresh queued_at
+    learn (row REJECTED)        -> overwrite, PENDING again, last_rejection kept
+    approve                     writes master and DELETES the row
     reject                      PENDING -> REJECTED
 """
 import hashlib
@@ -66,12 +58,13 @@ from . import applog, errors, repository
 from .validators import GENERAL_NAMESPACE
 
 STATUS_INDEX = "status-index"
-STATUSES = ("PENDING", "APPROVED", "REJECTED", "SUPERSEDED")
+USER_INDEX = "user-index"
+STATUSES = ("PENDING", "REJECTED")
 
 # Learn retries a status change that raced another write this many times.
 _LEARN_ATTEMPTS = 3
-# Controller ids kept on a submission row; the count stays exact beyond it.
-CONTROLLER_SAMPLE = 50
+# Device ids kept on a submission row; device_count stays exact up to it.
+DEVICE_SAMPLE = 50
 
 _ddb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
 
@@ -91,8 +84,8 @@ def retention_days(status: str) -> int | None:
     """Days a row in `status` is kept, from SUBMISSION_RETENTION_DAYS.
 
     The variable is the JSON of config/<env>.json `submissionRetentionDays`,
-    e.g. {"APPROVED": null, "REJECTED": 90, "SUPERSEDED": 90}. null, a missing
-    status, or 0 means "keep". PENDING rows never expire.
+    e.g. {"REJECTED": 90}. null, a missing status, or 0 means "keep". PENDING
+    rows never expire.
     """
     if status == "PENDING":
         return None
@@ -114,18 +107,9 @@ def _expiry(status: str) -> int | None:
     return int(time.time()) + days * 86400 if days else None
 
 
-def code_identity(button_code) -> str:
-    """RAW captures of one remote differ by microseconds; they share a
-    coarse signature and must count as one submission."""
-    return repository.raw_signature(button_code) or repository.code_hash(button_code)
-
-
-def submission_id(ck: str, sk: str, button_code) -> str:
-    return hashlib.sha256(f"{ck}|{sk}|{code_identity(button_code)}".encode()).hexdigest()[:32]
-
-
-def controller_marker(sid: str, controller_id: str) -> dict:
-    return {"submission_id": f"{sid}#CTRL#{controller_id}"}
+def submission_id(ck: str, sk: str, user_id: str) -> str:
+    """Row identity: one submission per user per model+button."""
+    return hashlib.sha256(f"{ck}|{sk}|{user_id}".encode()).hexdigest()[:32]
 
 
 def _cancelled(exc: ClientError) -> bool:
@@ -134,21 +118,34 @@ def _cancelled(exc: ClientError) -> bool:
         "TransactionConflictException")
 
 
+def _master_absent_check(ck: str, sk: str) -> dict:
+    """Transaction guard: an approval must not land between the read and the
+    write. If the master exists the transaction cancels and the learn reports
+    the already-approved reply instead of recording a duplicate row."""
+    return {"ConditionCheck": {
+        "TableName": repository.CODES_TABLE,
+        "Key": {"catalog_key": ck, "sk": sk},
+        "ConditionExpression": "attribute_not_exists(catalog_key)",
+    }}
+
+
 # ── learn ─────────────────────────────────────────────────────────────────────
 
-def record(controller_id: str, manufacturer: str, device_type: str,
-           model_number: str, button_id: str, button_code, operation_id: int,
+def record(*, user_id: str, manufacturer: str, device_type: str,
+           model_number: str, button_id: str, button_code, operation_id,
            idem: dict | None = None, completion=None,
            namespace: str = GENERAL_NAMESPACE, learned_button_id: str | None = None,
            button_status: str = "KNOWN", legacy_code: int | None = None,
-           submitted_by_user_id: str | None = None, device_id: str | None = None,
-           device_verified: bool | None = None, device_thing_name: str | None = None,
+           device_id: str | None = None, device_verified: bool | None = None,
+           device_thing_name: str | None = None,
            device_site_id: str | None = None) -> dict:
-    """Record a learned code. Never reads or writes the master table.
+    """Record (or overwrite) a learned code for this user. Never writes the
+    master table.
 
-    `namespace` is taken from the learn that creates the row, or reopens it
-    after a rejection; repeat learns of a pending or approved row leave it as
-    it is. A reviewer can change it when approving.
+    Same user + model + button overwrites the existing row with the latest
+    payload; a REJECTED row is reopened to PENDING (last_rejection kept). If a
+    master code already exists for the button, nothing is written and
+    {"already_approved": True} is returned.
 
     `completion(result) -> idempotency payload` builds the outcome stored for
     the Idempotency-Key; it is written in the same transaction as the
@@ -156,113 +153,146 @@ def record(controller_id: str, manufacturer: str, device_type: str,
     """
     ck = repository.catalog_key(manufacturer, device_type, model_number)
     sk = repository.item_sk(button_id)
-    sid = submission_id(ck, sk, button_code)
-    stored_code = button_code if isinstance(button_code, dict) else {
-        "format": "LEGACY", "data": str(button_code)}
+    sid = submission_id(ck, sk, user_id)
+    canonical_device = repository.canonical_device_type(device_type)
+    brand = repository.normalize(manufacturer)
+    code_hash = repository.code_hash(button_code)
 
     for _ in range(_LEARN_ATTEMPTS):
+        if repository.get_code(manufacturer, device_type, model_number, button_id):
+            return {"already_approved": True}
+
         current = _table().get_item(Key={"submission_id": sid},
                                     ConsistentRead=True).get("Item")
-        marker = controller_marker(sid, controller_id)
-        marker_exists = "Item" in _table().get_item(Key=marker, ConsistentRead=True)
-        # A marker can outlive its row (the row expired by TTL; markers have
-        # none). For a new row every sender is new, and the leftover marker is
-        # simply overwritten.
-        new_controller = current is None or not marker_exists
-        previous = current.get("review_status") if current else None
-        status = "PENDING" if previous in (None, "PENDING", "REJECTED", "SUPERSEDED") \
-            else previous
-        result = {"submission_id": sid, "review_status": status,
-                  "reopened": previous in ("REJECTED", "SUPERSEDED"),
-                  "submission_count": int(current.get("submission_count", 0)) + 1
-                  if current else 1,
-                  "controller_count": int(current.get("controller_count", 0))
-                  + (1 if new_controller else 0) if current else 1}
         now = repository._now()
+        items = []
 
-        names = {"#s": "review_status"}
-        values = {":c": controller_id, ":t": now, ":one": 1, ":new": status}
-        adds = ["submission_count :one"]
-        if new_controller:
-            adds.append("controller_count :one")
-            # Concurrent first-time learns can each see room and add, so the
-            # sample may end a few over CONTROLLER_SAMPLE; it stays bounded.
-            sample = (current or {}).get("controllers_sample") or ()
-            if len(sample) < CONTROLLER_SAMPLE:
-                values[":cs"] = {controller_id}
-                adds.append("controllers_sample :cs")
-        sets = ["last_submitted_by = :c", "last_submitted_at = :t", "#s = :new"]
-        removes = []
         if current is None:
+            devices = [device_id] if device_id else []
             fields = repository._ddb_number({
+                "submission_id": sid,
                 "catalog_key": ck, "sk": sk,
                 "manufacturer": manufacturer,
-                "device_type": repository.canonical_device_type(device_type),
-                "brand": repository.normalize(manufacturer),
+                "device_type": canonical_device,
+                "brand": brand,
                 "model_number": model_number, "button_id": button_id,
-                "operation_id": operation_id, "button_code": stored_code,
-                "code_hash": repository.code_hash(button_code),
-                "namespace": namespace,
                 "learned_button_id": learned_button_id or button_id,
                 "button_status": button_status,
-                "first_submitted_by": controller_id, "first_submitted_at": now,
+                "button_code": button_code,
+                "code_hash": code_hash,
+                "namespace": namespace,
+                "user_id": user_id,
+                "first_submitted_by": user_id,
+                "last_submitted_by": user_id,
+                "first_submitted_at": now,
+                "last_submitted_at": now,
                 "queued_at": now,
+                "review_status": "PENDING",
+                "submission_count": 1,
+                "device_count": len(devices),
+                "devices_sample": list(devices),
             })
-            if operation_id is None:
-                del fields["operation_id"]  # NEW_BUTTON: assigned on approval
+            if operation_id is not None:
+                fields["operation_id"] = operation_id
             if legacy_code is not None:
                 fields["legacy_code"] = legacy_code
             for key, value in (
-                    ("submitted_by_user_id", submitted_by_user_id),
                     ("device_id", device_id),
                     ("device_verified", device_verified),
                     ("device_thing_name", device_thing_name),
                     ("device_site_id", device_site_id)):
                 if value is not None:
                     fields[key] = value
-            signature = repository.raw_signature(button_code)
-            if signature:
-                fields["raw_signature"] = signature
-            for index, (field, value) in enumerate(fields.items()):
-                names[f"#f{index}"] = field
-                values[f":f{index}"] = value
-                sets.append(f"#f{index} = :f{index}")
-            condition = "attribute_not_exists(submission_id)"
+            result = {"submission_id": sid, "review_status": "PENDING",
+                      "reopened": False, "submission_count": 1,
+                      "device_count": len(devices)}
+            items.append({"Put": {
+                "TableName": table_name(), "Item": fields,
+                "ConditionExpression": "attribute_not_exists(submission_id)",
+            }})
         else:
-            values[":prev"] = previous
-            condition = "#s = :prev"
-            if result["reopened"]:
-                sets.append("queued_at = :t")
-                values[":ns"] = namespace
-                names["#ns"] = "namespace"
-                sets.append("#ns = :ns")
-                removes += ["reviewed_by", "reviewed_by_name", "reviewed_at",
-                            "review_note", "master_action", "expires_at",
-                            "superseded_by", "superseded_at"]
-                if previous == "REJECTED":
-                    values[":rej"] = {"by": current.get("reviewed_by"),
-                                      "at": current.get("reviewed_at"),
-                                      "reason": current.get("review_note")}
-                    sets.append("last_rejection = :rej")
+            previous = current.get("review_status")
+            reopened = previous == "REJECTED"
+            prev_devices = list(current.get("devices_sample") or [])
+            device_count = int(current.get("device_count", 0))
+            new_device = bool(device_id) and device_id not in prev_devices
+            if new_device:
+                device_count += 1
+            devices = list(prev_devices)
+            if new_device and len(devices) < DEVICE_SAMPLE:
+                devices.append(device_id)
+            result = {"submission_id": sid, "review_status": "PENDING",
+                      "reopened": reopened,
+                      "submission_count": int(current.get("submission_count", 0)) + 1,
+                      "device_count": device_count}
 
-        expression = "SET " + ", ".join(sets) + " ADD " + ", ".join(adds)
-        if removes:
-            expression += " REMOVE " + ", ".join(removes)
+            fields = {
+                "catalog_key": ck, "sk": sk,
+                "manufacturer": manufacturer,
+                "device_type": canonical_device,
+                "brand": brand,
+                "model_number": model_number, "button_id": button_id,
+                "learned_button_id": learned_button_id or button_id,
+                "button_status": button_status,
+                "button_code": button_code,
+                "code_hash": code_hash,
+                "namespace": namespace,
+                "user_id": user_id,
+                "last_submitted_by": user_id,
+                "last_submitted_at": now,
+                "queued_at": now,
+                "device_count": device_count,
+                "devices_sample": devices,
+            }
+            optional = {
+                "operation_id": operation_id,
+                "legacy_code": legacy_code,
+                "device_id": device_id,
+                "device_verified": device_verified,
+                "device_thing_name": device_thing_name,
+                "device_site_id": device_site_id,
+            }
+            removes = ["reviewed_by", "reviewed_by_name", "reviewed_at",
+                       "review_note", "master_action", "expires_at",
+                       "superseded_by", "superseded_at"]
+            for attr, value in optional.items():
+                if value is None:
+                    removes.append(attr)
+                else:
+                    fields[attr] = value
+            if reopened:
+                fields["last_rejection"] = {
+                    "by": current.get("reviewed_by"),
+                    "at": current.get("reviewed_at"),
+                    "reason": current.get("review_note"),
+                }
 
-        items = [{"Update": {
-            "TableName": table_name(), "Key": {"submission_id": sid},
-            "UpdateExpression": expression, "ConditionExpression": condition,
-            "ExpressionAttributeNames": names, "ExpressionAttributeValues": values,
-        }}]
-        if new_controller:
-            # Conditional: if another learn from this controller got here
-            # first, the transaction cancels and the loop re-reads.
-            put = {"TableName": table_name(),
-                   "Item": {**marker, "entry_type": "CONTROLLER_MARKER",
-                            "first_submitted_at": now}}
-            if not marker_exists:
-                put["ConditionExpression"] = "attribute_not_exists(submission_id)"
-            items.append({"Put": put})
+            names, values, sets = {}, {":one": 1, ":prev": previous}, []
+            for index, (attr, value) in enumerate(fields.items()):
+                name, placeholder = f"#f{index}", f":v{index}"
+                names[name] = attr
+                values[placeholder] = repository._ddb_number(value)
+                sets.append(f"{name} = {placeholder}")
+            names["#s"] = "review_status"
+            sets.append("#s = :pending")
+            values[":pending"] = "PENDING"
+            expression = "SET " + ", ".join(sets) + " ADD submission_count :one"
+            if removes:
+                remove_names = []
+                for index, attr in enumerate(removes):
+                    alias = f"#r{index}"
+                    names[alias] = attr
+                    remove_names.append(alias)
+                expression += " REMOVE " + ", ".join(remove_names)
+            items.append({"Update": {
+                "TableName": table_name(), "Key": {"submission_id": sid},
+                "UpdateExpression": expression,
+                "ConditionExpression": "#s = :prev",
+                "ExpressionAttributeNames": names,
+                "ExpressionAttributeValues": values,
+            }})
+
+        items.append(_master_absent_check(ck, sk))
         if idem and completion:
             from . import idempotency
 
@@ -272,17 +302,42 @@ def record(controller_id: str, manufacturer: str, device_type: str,
                     idem["principal"], idem["route"], idem["key"],
                     completion(result), idem["fingerprint"]),
             }})
+
         try:
             _ddb.meta.client.transact_write_items(TransactItems=items)
         except ClientError as exc:
             if _cancelled(exc):
-                continue  # another learn or a review changed the row; re-read
+                # An approval may have landed; report it rather than retrying.
+                if repository.get_code(manufacturer, device_type, model_number,
+                                       button_id):
+                    return {"already_approved": True}
+                continue  # another learn changed the row; re-read
             raise
         result["completion_recorded"] = bool(idem and completion)
         return result
 
     raise errors.AppError("SERVICE_UNAVAILABLE",
                           "The submission is being updated; retry the request")
+
+
+def list_pending_for_user(user_id: str, catalog_key_value: str,
+                          button_id: str | None = None) -> list[dict]:
+    """A user's PENDING rows for one model (download fallback)."""
+    condition = (Key("user_id").eq(user_id)
+                 & Key("catalog_key").eq(catalog_key_value))
+    flt = Attr("review_status").eq("PENDING")
+    if button_id:
+        flt = flt & Attr("sk").eq(repository.item_sk(button_id))
+    kwargs = {"IndexName": USER_INDEX, "KeyConditionExpression": condition,
+              "FilterExpression": flt}
+    items: list[dict] = []
+    while True:
+        resp = _table().query(**kwargs)
+        items.extend(resp.get("Items", []))
+        start = resp.get("LastEvaluatedKey")
+        if not start:
+            return items
+        kwargs["ExclusiveStartKey"] = start
 
 
 # ── review reads ──────────────────────────────────────────────────────────────
@@ -358,23 +413,22 @@ def _master_item(item: dict, reviewer: dict, now: str, sid: str,
         "code_hash": item["code_hash"],
         "button_code": item["button_code"],
         "namespace": namespace,
-        "first_learned_by": item["first_submitted_by"],
-        "last_learned_by": item["last_submitted_by"],
+        # User ids are recorded for auditing (first learner, latest learner).
+        "created_by_user_id": item.get("user_id") or item.get("first_submitted_by"),
+        "first_learned_by": item.get("first_submitted_by"),
+        "last_learned_by": item.get("last_submitted_by"),
         "submission_count": item.get("submission_count", 1),
         "created_at": item.get("first_submitted_at", now), "updated_at": now,
         "approved_submission_id": sid,
         "approved_by": reviewer["principal"], "approved_at": now,
     }
     for source, target in (
-            ("submitted_by_user_id", "created_by_user_id"),
             ("device_id", "created_by_device_id"),
             ("device_verified", "device_verified"),
             ("device_thing_name", "device_thing_name"),
             ("device_site_id", "device_site_id")):
         if item.get(source) is not None:
             master[target] = item[source]
-    if item.get("raw_signature"):
-        master["raw_signature"] = item["raw_signature"]
     if item.get("legacy_code") is not None:
         master["legacy_code"] = item["legacy_code"]
     if replacing:
@@ -459,15 +513,15 @@ def _button_decision(item: dict, button_id: str | None, new_button: dict | None,
 def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
             namespace: str | None = None, button_id: str | None = None,
             new_button: dict | None = None, add_device_type: bool = False) -> dict:
-    """PENDING -> APPROVED and write the master, in one transaction.
+    """PENDING -> master written, submission row DELETED, in one transaction.
 
     The master code's namespace is `namespace` when the reviewer gives one;
     otherwise the submission's (INSERTED, REPLACED) or the master's own
     (ALREADY_MASTER: approving the same code again doesn't re-tag it).
-    The applied namespace is also recorded on the submission.
+    The applied namespace is also recorded in the response item.
 
     Returns {"master_action": INSERTED | ALREADY_MASTER | REPLACED,
-             "previous_master": item or None, "submission": updated item}.
+             "previous_master": item or None, "submission": response item}.
     """
     item = get(sid)
     if item["review_status"] != "PENDING":
@@ -480,6 +534,7 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
     now = repository._now()
     target, op_id, decision, button_writes, legacy = _button_decision(
         item, button_id, new_button, add_device_type, reviewer, sid, now)
+    item_hash = item.get("code_hash") or repository.code_hash(item.get("button_code"))
     # From here on the submission is the code under its approved button.
     item = {**item, "button_id": target, "sk": repository.item_sk(target),
             "operation_id": op_id, "legacy_code": legacy}
@@ -500,26 +555,16 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
     action = {"NO_MASTER": "INSERTED", "SAME_AS_MASTER": "ALREADY_MASTER",
               "DIFFERS_FROM_MASTER": "REPLACED"}[relation]
     applied = namespace or namespace_of(master if action == "ALREADY_MASTER" else item)
-    names = {"#s": "review_status", "#ns": "namespace", "#sk": "sk"}
-    values = {":pending": "PENDING", ":approved": "APPROVED",
-              ":by": reviewer["principal"], ":name": reviewer.get("email") or reviewer.get("username", ""),
-              ":t": now, ":note": note or "", ":action": action, ":ns": applied,
-              ":b": target, ":sk": item["sk"], ":op": op_id, ":known": "KNOWN",
-              ":dec": decision}
-    sets = ["#s = :approved", "reviewed_by = :by", "reviewed_by_name = :name",
-            "reviewed_at = :t", "review_note = :note", "master_action = :action",
-            "#ns = :ns", "button_id = :b", "#sk = :sk", "operation_id = :op",
-            "button_status = :known", "button_decision = :dec"]
-    expires = _expiry("APPROVED")
-    if expires:
-        values[":exp"] = expires
-        sets.append("expires_at = :exp")
-    transact = [{"Update": {
-        "TableName": table_name(), "Key": {"submission_id": sid},
-        "UpdateExpression": "SET " + ", ".join(sets),
-        "ConditionExpression": "#s = :pending",
-        "ExpressionAttributeNames": names, "ExpressionAttributeValues": values,
-    }}] + button_writes
+    reviewed_name = reviewer.get("email") or reviewer.get("username", "")
+    # Approval removes the transactional row: no APPROVED rows are kept.
+    transact = [{
+        "Delete": {
+            "TableName": table_name(), "Key": {"submission_id": sid},
+            "ConditionExpression": "#s = :pending AND code_hash = :h",
+            "ExpressionAttributeNames": {"#s": "review_status"},
+            "ExpressionAttributeValues": {":pending": "PENDING", ":h": item_hash},
+        }
+    }] + button_writes
 
     if action == "INSERTED":
         transact.append({"Put": {
@@ -538,7 +583,7 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
                                 " approved_submission_id = :sid, #ns = :ns",
             "ConditionExpression": "code_hash = :h",
             "ExpressionAttributeNames": {"#ns": "namespace"},
-            "ExpressionAttributeValues": {":t": now, ":c": item["last_submitted_by"],
+            "ExpressionAttributeValues": {":t": now, ":c": item.get("last_submitted_by"),
                                           ":by": reviewer["principal"], ":sid": sid,
                                           ":h": master["code_hash"], ":ns": applied}}})
     else:
@@ -548,21 +593,6 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
             "TableName": repository.CODES_TABLE, "Item": replacement,
             "ConditionExpression": "code_hash = :h",
             "ExpressionAttributeValues": {":h": master["code_hash"]}}})
-        old_sid = master.get("approved_submission_id")
-        if old_sid and old_sid != sid:
-            sup_values = {":approved": "APPROVED", ":sup": "SUPERSEDED",
-                          ":sid": sid, ":t": now}
-            sup_sets = ["#s = :sup", "superseded_by = :sid", "superseded_at = :t"]
-            sup_expires = _expiry("SUPERSEDED")
-            if sup_expires:
-                sup_values[":exp"] = sup_expires
-                sup_sets.append("expires_at = :exp")
-            transact.append({"Update": {
-                "TableName": table_name(), "Key": {"submission_id": old_sid},
-                "UpdateExpression": "SET " + ", ".join(sup_sets),
-                "ConditionExpression": "#s = :approved",
-                "ExpressionAttributeNames": {"#s": "review_status"},
-                "ExpressionAttributeValues": sup_values}})
 
     try:
         _ddb.meta.client.transact_write_items(TransactItems=transact)
@@ -576,14 +606,28 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
     # not fail the approval, the catalog read path heals it.
     repository.note_manufacturer(item["manufacturer"])
 
+    updated = {
+        **item,
+        "review_status": "APPROVED",
+        "reviewed_by": reviewer["principal"],
+        "reviewed_by_name": reviewed_name,
+        "reviewed_at": now,
+        "review_note": note or "",
+        "master_action": action,
+        "namespace": applied,
+        "button_status": "KNOWN",
+        "button_decision": decision,
+    }
+    for stale in ("expires_at", "superseded_by", "superseded_at"):
+        updated.pop(stale, None)
     return {"master_action": action,
             "previous_master": master if action == "REPLACED" else None,
-            "button_decision": decision, "submission": get(sid)}
+            "button_decision": decision, "submission": updated}
 
 
 def _explain_lost_race(sid: str, exc: ClientError):
-    """The transaction lost a race: another reviewer decided first, or the
-    master changed between our read and our write."""
+    """The transaction lost a race: another reviewer decided first, the master
+    changed, or the submitting user re-learned the button."""
     item = get(sid)
     if item["review_status"] != "PENDING":
         raise errors.AppError("SUBMISSION_ALREADY_REVIEWED",
@@ -594,8 +638,8 @@ def _explain_lost_race(sid: str, exc: ClientError):
     applog.warn("approve lost a race on the master", submission_id=sid,
                 error=str(exc))
     raise errors.AppError("SERVICE_UNAVAILABLE",
-                          "The master code or the button dictionary changed during "
-                          "approval; review and retry")
+                          "The master code, the submission or the button dictionary "
+                          "changed during approval; review and retry")
 
 
 def reject(sid: str, reviewer: dict, reason: str) -> dict:

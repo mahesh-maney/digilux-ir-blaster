@@ -78,44 +78,35 @@ Idempotency-Key: learn-0001
   - `~CATALOG~#<MANUFACTURER>#<DEVICE_TYPE>` / `M#<MODEL>`
   - `~CATALOG~#~TYPE~#<DEVICE_TYPE>` / `M#<MANUFACTURER>` (manufacturers by device type)
 - **Manufacturer ids** (`digilux-ir-manufacturers`): PK `~REGISTRY~`, SK `M#<MANUFACTURER>` holds a stable numeric `manufacturer_id`; SK `~NEXT-ID~` is the allocation counter. Ids are allocated when a code is approved (or seeded) and healed on read; `GET /manufacturers` returns `{name, id}` objects. The canonical name stays the key segment in the codes table — no stored code depends on the registry.
-- **Submission item** (`digilux-ir-submissions`, PK `submission_id`): the code and its master-table key, `review_status`, `queued_at`, `submission_count`, `controller_count`, `controllers_sample`, first and last submitting device (legacy names), and after review `reviewed_by`, `reviewed_at`, `review_note`, `master_action`. Index `status-index` (`review_status`, `queued_at`) lists a status oldest first.
+- **Submission item** (`digilux-ir-submissions`, PK `submission_id` = hash(model+button+**user_id**)): one row per user per model+button. Holds the code and its master-table key, `review_status` (PENDING or REJECTED), `queued_at`, `user_id`, `first_submitted_by`/`last_submitted_by` (user ids), `device_id`, `device_count`/`devices_sample`, `submission_count`. Indexes: `status-index` (`review_status`, `queued_at`) lists a status oldest first; `user-index` (`user_id`, `catalog_key`) finds one user's PENDING rows for a model (download fallback).
 - No scans. Every read is a Query or GetItem; lists page with an HMAC-signed `next_token`.
 
 ## 5. Learn and review: one approved code
-- **Learn never writes the master table**, under any condition. The learn Lambda's IAM role has no access to it at all; only the review Lambda can write it.
+- **Learn never writes the master table**, under any condition. The learn Lambda's IAM role can only READ the master (the already-approved check and the transaction guard); only the review Lambda can write it.
 - **Learn** records the code in `digilux-ir-submissions` and returns **202 `IR_CODE_SUBMITTED`** with a `submission_id` and `review_status`.
-  - One row per model + button + code: the same code from several devices is one row with `submission_count` (every learn), `controller_count` (distinct devices, exact; legacy name) and `controllers_sample` (the first 50 device IDs, so the row stays small).
-  - A different code for the same button is a separate row, so the reviewer sees the alternatives side by side.
-  - RAW captures that differ only by timing jitter count as the same code.
-- **Submission states:** `PENDING` → `APPROVED` or `REJECTED`. An approved row becomes `SUPERSEDED` when a later approval replaces its master code.
-- **Approve** (reviewer): marks the row APPROVED and writes the master in one transaction.
+  - Row identity is the **user id** (Cognito `sub`) + model + button: the same user learning again overwrites the row (payload replaced, `submission_count`++, `queued_at` refreshed); a different user gets a separate row even for the identical code.
+  - Device ids seen for that user's row are tracked in `devices_sample` (bounded) with `device_count`.
+  - If the master already has a code for model+button, the learn is ignored (no writes; any user, any namespace) and returns **208 `IR_CODE_ALREADY_APPROVED`** with a success envelope, `data: null` and a message. The condition is re-checked inside the learn transaction so an approval racing a learn wins.
+- **Submission states:** `PENDING` or `REJECTED` only. There is no APPROVED or SUPERSEDED row: an approval writes the master and **deletes** the submission row in the same transaction.
+- **Approve** (reviewer): writes the master and deletes the row in one transaction.
   - No master yet → the code is inserted and the model appears in the catalog.
-  - Same code already the master → nothing changes but the approval details.
-  - **A different master exists** → refused with **409 `DGIR204` (MASTER_CODE_EXISTS)**, showing both codes. The reviewer either rejects the submission or approves again with `"replace_master": true`. The replaced code is kept in the audit table and on its own (now SUPERSEDED) submission row.
+  - Same code already the master → nothing changes but the approval details; row deleted.
+  - **A different master exists** → refused with **409 `DGIR204` (MASTER_CODE_EXISTS)**, showing both codes. The reviewer either rejects the submission or approves again with `"replace_master": true`. The replaced code is kept in the audit table and as `replaced_code_hash` on the master.
 - **Reject** (reviewer, reason required): marks the row REJECTED. The master is untouched.
-- **Learning the same code again:**
-  - PENDING or APPROVED → only the count and last submitting device change.
-  - REJECTED or SUPERSEDED → back to PENDING for review; the earlier rejection stays visible.
+- **Learning the same row again:**
+  - PENDING → payload replaced, counts and `queued_at` refreshed.
+  - REJECTED → payload replaced, back to PENDING for review; the earlier rejection stays visible in `last_rejection`.
+- **Master user fields (audit):** `created_by_user_id`, `last_learned_by` (user ids), `created_by_device_id`, `approved_by`. One master row per model+button, always unique.
 - **Every step is logged and audited:** learn, approve, reject, refused attempts (e.g. approving over a different master) and denied callers each write an app log line (IDs and outcome, no code content), an audit row naming the submitter/device or reviewer, and a CloudWatch metric. A master replacement also emails the alert list. Audit rows are kept 90 days (`auditRetentionDays`).
-- **Rows are kept** after review as the history of who sent and who approved each code. Retention per status is set in `infra/config/<env>.json` (`submissionRetentionDays`): APPROVED kept forever, REJECTED and SUPERSEDED 90 days, PENDING never expires.
-- **Until approval** a learned code is not in download, `GET /codes` or the catalog, for any caller; the app/device still has the code locally.
+- **Approved rows are deleted** from the transactional table; the master row and the audit table are the history. Retention per status is set in `infra/config/<env>.json` (`submissionRetentionDays`): REJECTED 90 days, PENDING never expires.
+- **Until approval** a learned code is not in the catalog and not shared with other users; the caller's own PENDING codes are returned by download/`GET /codes` as a fallback (see Download).
 - **Retries:** the same `Idempotency-Key` replays the original response, for 24 hours. The same key with a different body → 409 `IDEMPOTENCY_KEY_CONFLICT`.
 
 ## 6. The IR code (`button_code`)
-- **DECODED** (protocol recognised):
-  `{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"E0E040BF","repeat_count":0}`
-- **RAW** (timings in microseconds, starting with a mark):
-  `{"format":"RAW","frequency_hz":38000,"timing_unit":"us","starts_with":"MARK","data":[9000,4500,560,1690,560]}`
-- **Fields:**
-  - `format`: how to read `data`. Optional on learn: a hex string is treated as DECODED, a list as RAW.
-  - `protocol`: the encoding recipe the device encoder uses. Stored as `UNKNOWN` if absent.
-  - `data`: the message (hex) or the mark/space timings.
-  - `bit_length`: 1–2048 bits. For widths that aren't whole hex digits, the value sits in the low bits (RC5 13-bit: `1A0C`).
-  - `frequency_hz`: the carrier, 20–60 kHz; 38 kHz if omitted.
-  - `repeat_count`: extra frames for hold-to-repeat buttons, 0–100; 0 if omitted.
-  - `metadata`: optional free-form object (≤16 KB, ≤50 keys, ≤3 nesting levels, keys `A-Z a-z 0-9 _`). Stored and returned as sent, but **excluded** from `code_hash`, master comparison and idempotency. On a repeat learn of the same code it is merged shallowly, last write wins. Unknown top-level fields inside `button_code` are rejected; free-form data belongs under `metadata`.
-  - `code_hash`: SHA-256 of the canonical IR fields (metadata excluded). Decides whether a submission is the same code as another or as the master, and lets a device skip unchanged codes.
-- **Canonical form:** DECODED hex is lowercased and padded to `bit_length`. RAW is stored as protocol `RAW` with `frequency_khz`, plus a `raw_signature` (timings rounded to 100 µs) so captures that differ only by jitter count as the same code. DECODED codes have no `raw_signature`.
+- `button_code` is an **opaque, vendor-defined JSON object**: stored exactly as sent. There is no hex, format, RAW/DECODED, frequency, bit-length or metadata validation; only a non-empty object is required. Vendors may ship encoded or decoded payloads, with the decode mechanism inside the object (conventionally under `metadata`).
+- Example: `{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"E0E040BF","metadata":{"decode":"samsung32"}}`
+- **`code_hash`** = SHA-256 of the entire canonical object (nested keys sorted, numbers normalised); `metadata` IS part of the identity: changing it changes the code hash and idempotency fingerprint. There is no `raw_signature` and no jitter tolerance any more: captures compare by exact whole-object hash.
+- A code is stored as the exact object sent; a master row holds one unique code per model+button regardless of user or namespace.
 - **Air conditioners:** a learned AC button replays the full state that was captured (mode, temperature, fan). A state-based design is still pending.
 
 ## 7. Button dictionary
@@ -163,12 +154,17 @@ Idempotency-Key: learn-0001
   {"device_id":"0f0e1d2c-…","manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_id":"TV_POWER",
    "button_code":{"format":"DECODED","protocol":"SAMSUNG32","frequency_hz":38000,"bit_length":32,"data":"E0E040BF"}}
   ```
-- 202 (every accepted learn; `review_status` is `APPROVED` if this exact code is already approved):
+- 202 (accepted learn; same user + model + button overwrites their row, a different user gets a new row):
   ```json
   {"success":true,"code":"IR_CODE_SUBMITTED","message":"IR code received and awaiting review",
    "data":{"manufacturer":"Samsung","device_type":"TV","model_number":"UA43AU7700","button_name":"TV_POWER","operation_id":1,
            "device_id":"0f0e1d2c-…","device_verified":true,"submitted_by_user_id":"…",
            "action":"SUBMITTED","submission_id":"9c1f0e6a2b7d4c3e8f5a6b7c8d9e0f1a","review_status":"PENDING"}}
+  ```
+- 208 when the master already has a code for this model+button (ignored, no writes; any user/namespace):
+  ```json
+  {"success":true,"code":"IR_CODE_ALREADY_APPROVED",
+   "message":"This IR code has already been learned and approved. No changes were made.","data":null}
   ```
 
 ### 8.1 Review — `/submissions` (reviewer only)
@@ -177,12 +173,12 @@ Idempotency-Key: learn-0001
   {"status":"PENDING","count":1,"next_token":null,
    "submissions":[{"submission_id":"9c1f0e6a…","review_status":"PENDING","manufacturer":"Samsung","device_type":"TV",
                    "model_number":"UA43AU7700","button_name":"TV_POWER","operation_id":1,
-                   "master_comparison":"DIFFERS_FROM_MASTER","submission_count":3,"controller_count":2,
-                   "submitted_by":"ctrl-a","last_submitted_by":"ctrl-b",
+                   "master_comparison":"DIFFERS_FROM_MASTER","submission_count":3,"device_count":2,"user_id":"…",
+                   "submitted_by":"<user-id>","last_submitted_by":"<user-id>",
                    "first_submitted_at":"…","last_submitted_at":"…","queued_at":"…","reviewed_by":null,"reviewed_at":null}]}
   ```
   `master_comparison` is `NO_MASTER`, `SAME_AS_MASTER` or `DIFFERS_FROM_MASTER`, worked out when the list is read.
-- **Detail** `GET /submissions/{id}` adds `button_code`, `controllers_sample`, `review_note`, `master_action` (after approval: `INSERTED`, `ALREADY_MASTER` or `REPLACED`), `last_rejection` and the current `master` code.
+- **Detail** `GET /submissions/{id}` adds `button_code`, `devices_sample`, `review_note`, `last_rejection` and the current `master` code. Approved submissions are deleted, so their detail returns 404 `SUBMISSION_NOT_FOUND`.
 - **Approve** `POST /submissions/{id}/approve` `{"note":"checked on the TV"}` → 200 `IR_SUBMISSION_APPROVED`, `data.master_action` = `INSERTED`, `ALREADY_MASTER` or `REPLACED`.
 - **Approve over a different master** without `replace_master` → 409:
   ```json
@@ -219,8 +215,8 @@ Idempotency-Key: learn-0001
                     {"button_name":"VOLUME_UP","operation_id":4,"code_hash":"cefc3062…",
                      "button_code":{"format":"RAW","protocol":"RAW","frequency_khz":38,"timing_unit":"us","starts_with":"MARK","data":[9000,4500,561,1683,561],"repeat_count":0}}]}}
   ```
-- Codes come in `operation_id` order. If a response is cut short, resume with `after_operation_id`.
-- Only approved codes are returned. No approved codes for the model → 404 `IR_RESOURCE_NOT_FOUND`; the app can then learn it.
+- Codes come in `operation_id` order (pending NEW_BUTTON rows have `operation_id: null`, sorted last). If a response is cut short, resume with `after_operation_id`.
+- **Selection (by caller = access-token `sub`):** master rows that are `GENERAL` plus `CUSTOM` master rows whose `last_learned_by` is the caller. If the caller has at least one CUSTOM master row for the model, only those are returned. Otherwise the caller's **PENDING** submission rows for the model (skipping buttons already on master) are appended to the GENERAL master rows. Another user's CUSTOM rows and REJECTED rows are never returned. No matching codes → 200 with an empty `codes` list.
 
 ### Catalog — GET routes (`data` shown)
 - `/manufacturers?device_type=101` → `{"manufacturers":[{"name":"SAMSUNG","id":1}],"device_type":"TV","next_token":null}`
@@ -263,8 +259,7 @@ Idempotency-Key: learn-0001
 - No public IR data is bundled or loaded by this repository. Codes enter the master only through an app-submitted learn and a reviewer's approval.
 
 ## 11. Open items
-- **Duplicate submissions on DECODED codes:** `repeat_count` and `frequency_hz` are in `code_hash`, so a longer press of the same button becomes a separate submission that differs from the master. Proposed fix: compare only `protocol`, `bit_length` and `data`.
-- **Code format with firmware:** whether RAW should be required, and a fixed protocol list. Needs the SA's decision.
+- **Code payload contract with firmware:** `button_code` is opaque (no validation) and the whole object including metadata is identity; firmware/vendor payload conventions still need agreeing.
 - **AC state model:** state-based button IDs or protocol state generation.
 - **Review:** built (section 5). Still open: whether reviewers get notified of new submissions, and a review screen in the app. The conflicts table and its RED alert no longer receive new rows and can be removed later.
 - **Catalog names:** lists return normalised UPPERCASE (`SAMSUNG`), not display names.
@@ -324,10 +319,12 @@ same learn).
   other tag (`A-Z 0-9 _ -`, ≤64).
 - `button_id` is the learned button name. An unknown name is accepted as a
   `NEW_BUTTON` submission; it does not fail.
-- `button_code.metadata` is optional free-form data (≤16 KB, ≤50 keys, ≤3
-  levels). It is stored and returned, and never changes the code's identity.
-- A learned code is **not** published immediately. It becomes a submission; a
-  reviewer approves it into the master table.
+- `button_code` is opaque and stored exactly as sent (no hex/format validation);
+  the whole object including `metadata` is the code's identity.
+- A learned code is **not** published immediately. It becomes a submission (one
+  row per user per model+button; the same user's new learn overwrites it); a
+  reviewer approves it into the master table. If the master already has a code
+  for model+button the learn is ignored with **208 `IR_CODE_ALREADY_APPROVED`**.
 
 Response `202`:
 
@@ -354,8 +351,11 @@ Device ownership is checked against the user's devices and recorded as
 `button_id` and `after_operation_id` are optional. The response `data` holds
 `codes` (each with `button_name`, `operation_id`, `button_code`, `code_hash`,
 `namespace`) in `operation_id` order, plus `total_codes` and `returned_codes`.
-Only **approved** codes are returned. No approved codes → `404
-IR_RESOURCE_NOT_FOUND`.
+Selection: GENERAL master rows + the caller's CUSTOM master rows (by
+`last_learned_by`); if the caller has no custom master row for the model, the
+caller's own PENDING submissions are appended to the GENERAL master rows.
+Another user's custom rows and REJECTED rows are never returned; nothing
+matching → 200 with an empty list.
 
 ## Errors
 
@@ -365,7 +365,7 @@ code and `"message"` = the standard message. `details` carries specifics.
 | Code | HTTP | Meaning |
 |---|---|---|
 | `DGIR001` | 400 | malformed request or missing field (`details.field`) |
-| `DGIR002` | 422 | invalid `button_code` (bad hex, RAW data, unsupported field) |
+| `DGIR002` | 422 | reserved (button_code is no longer validated) |
 | `DGIR003` | 422 | invalid button |
 | `DGIR006` | 400 | `device_type` not a firmware endpoint code |
 | `DGIR007` | 400 | `manufacturer` not a known id |
@@ -558,24 +558,26 @@ the architecture/API sections above.
 
 ## Learn and review
 
-Learn **never** writes the master table. Every accepted learn returns
-`202 IR_CODE_SUBMITTED` and records a submission: one row per model + button +
-code (RAW captures that differ only by jitter are the same code). Repeats add to
-`submission_count`; `controller_count` counts distinct submitting devices exactly (legacy name), and
-`controllers_sample` keeps the first 50 device IDs.
+Learn **never** writes the master table (read-only check of it). Every accepted
+learn returns `202 IR_CODE_SUBMITTED` and records a submission: one row per
+user + model + button. The same user's new learn overwrites that row (payload,
+`submission_count`++, `queued_at` refreshed, device tracked in
+`device_count`/`devices_sample`); a different user gets a separate row. If the
+master already has a code for model+button the learn is ignored: `208
+IR_CODE_ALREADY_APPROVED` (success envelope, `data: null`).
 
 | Review action | Result |
 |---|---|
-| Approve, no master yet | `INSERTED`: master code and catalog entries written in the same transaction that marks the row APPROVED |
-| Approve, same code already the master | `ALREADY_MASTER` |
+| Approve, no master yet | `INSERTED`: master code and catalog entries written in the same transaction that DELETES the submission row |
+| Approve, same code already the master | `ALREADY_MASTER`; row deleted |
 | Approve, a different master exists | `409 MASTER_CODE_EXISTS`, both codes in the error details |
-| Approve with `"replace_master": true` | `REPLACED`; the old master's submission becomes SUPERSEDED, the old code is kept in the audit row |
+| Approve with `"replace_master": true` | `REPLACED`; old code kept in the audit row and `replaced_code_hash`; row deleted |
 | Reject (`reason` required) | row REJECTED; master untouched |
-| Already approved or rejected | `409 SUBMISSION_ALREADY_REVIEWED` |
+| Rejected row learned again by the same user | payload overwritten, reopened PENDING, `last_rejection` kept |
 
-A REJECTED or SUPERSEDED code learned again returns to PENDING at the back of
-the queue. Retention per final status is `submissionRetentionDays` in config
-(TTL on `expires_at`; `null` keeps the row).
+There are no APPROVED or SUPERSEDED rows in the transactional table. Retention
+is `submissionRetentionDays` in config (`REJECTED`: 90 days TTL on `expires_at`;
+PENDING never expires).
 
 ### Code namespace
 
@@ -585,12 +587,13 @@ one customer.
 
 | Where | How the tag is set |
 |---|---|
-| Learn body `"namespace"` (optional) | Recorded on the submission. Absent or empty means `GENERAL`. It is taken from the learn that creates the row or reopens it after a rejection; repeat learns of a pending or approved code don't change it. A different tag under the same `Idempotency-Key` is a new request (409), not a replay. |
+| Learn body `"namespace"` (optional) | Recorded on the submission. Absent or empty means `GENERAL`. Overwrites take the latest learn's tag. A different tag under the same `Idempotency-Key` is a new request (409), not a replay. |
 | Approve body `"namespace"` (optional; bulk approve too) | Overrides the submission's tag. Without it, the master gets the submission's tag (`INSERTED`, `REPLACED`), or keeps its own (`ALREADY_MASTER`). The applied tag is also stored on the submission and in the approval audit row. |
 
 GET `/codes` and download return `namespace` on every code. Master codes stored
-before this feature have no attribute and read as `GENERAL`. Namespaces don't
-restrict who can read a code yet; that rule is still to be decided.
+before this feature have no attribute and read as `GENERAL`. Download returns
+all GENERAL master codes plus the caller's own CUSTOM master codes
+(`last_learned_by` = caller); another user's custom codes are not returned.
 
 Code: `lambda/ir_shared/submissions.py`, `lambda/learn/handler.py`,
 `lambda/review/handler.py`.
@@ -636,6 +639,7 @@ and emits metrics.
 | Event | Log line | Audit row (BUSINESS unless noted) | Metric |
 |---|---|---|---|
 | Learn accepted | `code submitted for review` | `codes:learn` / `SUBMITTED` | `CodeSubmitted` |
+| Learn ignored (master exists) | `learn ignored: master already exists` | `codes:learn` / `ALREADY_APPROVED` | `CodeAlreadyApproved` |
 | Approve | `submission approved` | `codes:review` / `APPROVED` (old code too, on a replace) | `SubmissionApproved`, `MasterReplaced` |
 | Reject | `submission rejected` | `codes:review` / `REJECTED` | `SubmissionRejected` |
 | Approve or reject refused (409/404) | `review refused` | `codes:review` / `REFUSED` with the reason | `ReviewRefused` |
@@ -714,7 +718,7 @@ with the same `operation_id`.
 | `reviewViewers` | read-only viewers: `[{"email": ..., "sub": ...}]`. Only the Cognito `sub` (UUID) is used, since users can change their email; the email is a label. A malformed sub fails synth. Find a sub with `aws cognito-idp admin-get-user`. |
 | `reviewUiCognitoClientId` | Cognito app client the review page signs in with (`digilux`; password sign-in, no secret) |
 | `reviewUiLogoFile`, `reviewUiLogoAlt` | Logo shown on the review page (path relative to `infra/`; png/jpg/svg/webp, under 200 KB), embedded into the page at deploy |
-| `submissionRetentionDays` | Days kept per final status; `null` = keep (`APPROVED: null`, `REJECTED: 90`, `SUPERSEDED: 90`) |
+| `submissionRetentionDays` | Days kept per status; `null` = keep (`REJECTED: 90`; PENDING never expires) |
 | `auditRetentionDays` | Days audit rows are kept (90) |
 | `verifyController`, `subscriptionsTable`, `controllerThingTypes` | Legacy controller checks (no route uses them) |
 | `lambdaSettings.<fn>` | `memory`, `timeout`, `reservedConcurrency`, `rateLimitEnabled` per Lambda |
@@ -769,7 +773,7 @@ parameters a hand-written stub would accept.
 | Suite | Checks | Covers |
 |---|---:|---|
 | **Review and learn** | | |
-| `test_review.py` | 222 | Reviewer group only (403 `REVIEWER_NOT_AUTHORIZED`, group-claim formats, configurable group); read-only viewers by sub (list and detail allowed; approve, reject and bulk refused; never matched on email); pending and rejected codes never served by `GET /codes` or the catalog, approved ones are; submissions collapse repeats and RAW jitter; exact controller count with a 50-ID sample; list, paging, filters, limits, master comparison; approve INSERTED / ALREADY_MASTER / `MASTER_CODE_EXISTS` / REPLACED (learned or seeded master, SUPERSEDED, old code kept in audit); reject; re-learn and queue order; refused actions audited; log lines without code content; metrics; input validation; configuration and DynamoDB failures; races; retention; bulk approve/reject (per-item results, never replaces a master, one reason for the batch, limits), `submitted_by` in the list |
+| `test_review.py` | 224 | Reviewer group only (403 `REVIEWER_NOT_AUTHORIZED`, group-claim formats, configurable group); read-only viewers by sub; per-user rows (same user overwrite, different user separate), device sample/count, approve INSERTED / ALREADY_MASTER / `MASTER_CODE_EXISTS` / REPLACED with row deletion, reject and reopen, namespaces, learned button names, bulk review, races, logs/metrics/audit, retention |
 | `test_controller_auth.py` | 62 | Controller routes end to end: who counts as a controller (other role, account, IAM user, non-certificate, unknown or orphan certificate → 401), `X-Controller-Id`, app token can't learn or bulk-download, learn → submission → reviewer approves/rejects → download, forged body identity ignored, registry refusals, plain JSON download |
 | `test_handlers.py` | 90 | Catalog, codes and learn handler branches; learn audit, log and metric; dictionary reads; pagination edges |
 | `test_idempotency.py` | 21 | `Idempotency-Key` state machine, FAILED recovery, lease reclaim |

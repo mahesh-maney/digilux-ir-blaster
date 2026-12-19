@@ -347,7 +347,7 @@ async function api(method, path, body, retried) {
 }
 
 // ── state ──────────────────────────────────────────────────────────────────
-const STATUSES = [["PENDING", "Pending"], ["APPROVED", "Approved"], ["REJECTED", "Rejected"], ["SUPERSEDED", "Superseded"]];
+const STATUSES = [["PENDING", "Pending"], ["REJECTED", "Rejected"]];
 const DEVICE_TYPES = ["TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA"];
 // Firmware endpoint codes, the ids the catalog reads take. STB and MEDIA have
 // none yet, so their button suggestions are unavailable until firmware adds them.
@@ -382,7 +382,7 @@ const COLUMNS = [
       r._same > 1 && r.review_status === "PENDING" ? el("span", { class: "badge", title: "Other pending submissions share this exact code" }, `${r._same} same`) : null,
       r.learned_button_name && r.learned_button_name !== r.button_name ? el("span", { class: "muted" }, ` (learned as ${r.learned_button_name})`) : null] },
   { key: "submitted_by", label: "Submitted by", search: true,
-    render: r => [r.submitted_by || "", r.controller_count > 1 ? el("span", { class: "muted" }, ` +${r.controller_count - 1} more`) : null] },
+    render: r => [r.submitted_by || ""] },
   { key: "first_submitted_at", label: "Submitted on",
     render: r => el("span", { title: r.last_submitted_at ? "Latest: " + fmtDate(r.last_submitted_at) : null }, fmtDate(r.first_submitted_at)) },
   { key: "master_comparison", label: "Compared with master",
@@ -396,7 +396,7 @@ const visibleColumns = () => COLUMNS.filter(c => !c.history || state.status !== 
 // (custom learns), so group on the code identity and button, not the model.
 function duplicateKey(r) {
   return [r.manufacturer, r.device_type, r.button_name,
-          r.code_hash || r.raw_signature || ""].join("|");
+          r.code_hash || ""].join("|");
 }
 
 const minChars = (col) => col.minChars || MIN_CHARS;
@@ -922,7 +922,7 @@ async function openDetail(sid) {
     d.button_decision && d.button_decision !== "AS_LEARNED" ? ["Button decision", { CORRECTED: "Corrected to an existing button", DEVICE_TYPE_ADDED: `Existing button, extended to ${d.device_type}`, NEW_BUTTON_CREATED: "Added to the dictionary" }[d.button_decision] || d.button_decision] : null,
     ["Compared with master", el("span", { class: "badge " + cmpClass }, cmpText)],
     others.length ? ["Same code", `${others.length} other submission${others.length > 1 ? "s" : ""} share${others.length > 1 ? "" : "s"} this exact code`] : null,
-    ["Submitted by", d.submitted_by], ["Controllers", `${d.controller_count} (${(d.controllers_sample || []).join(", ")})`],
+    ["Submitted by", d.submitted_by], ["Devices", `${d.device_count} (${(d.devices_sample || []).join(", ")})`],
     ["Submission count", d.submission_count], ["First submitted", fmtDate(d.first_submitted_at)],
     ["Last submitted", fmtDate(d.last_submitted_at)],
     d.reviewed_by ? ["Reviewed by", `${d.reviewed_by} · ${fmtDate(d.reviewed_at)}`] : null,

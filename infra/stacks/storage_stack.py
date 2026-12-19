@@ -17,10 +17,12 @@ Tables
     allocated once and never reused (gaps are possible; not reused).
 
 {dp}-submissions
-    Learned codes awaiting review. PK submission_id; GSI status-index
-    (review_status, queued_at) lists a status without a Scan. Learn writes
-    only here; an approval copies the code into {dp}-codes. TTL per final
-    status from config `submissionRetentionDays`.
+    Learned codes awaiting review. PK submission_id (hash of model + button +
+    user_id); GSI status-index (review_status, queued_at) lists a status
+    without a Scan; GSI user-index (user_id, catalog_key) finds one user's
+    PENDING rows for a model (download fallback). Learn writes only here; an
+    approval copies the code into {dp}-codes and deletes the row. TTL per
+    final status (REJECTED) from config `submissionRetentionDays`.
 
 {dp}-conflicts
     Durable audit of rejected conflicting uploads; streams feed the RED ALERT.
@@ -128,6 +130,12 @@ class StorageStack(Stack):
             index_name="status-index",
             partition_key=dynamodb.Attribute(name="review_status", type=dynamodb.AttributeType.STRING),
             sort_key=dynamodb.Attribute(name="queued_at", type=dynamodb.AttributeType.STRING),
+            projection_type=dynamodb.ProjectionType.ALL,
+        )
+        self.submissions.add_global_secondary_index(
+            index_name="user-index",
+            partition_key=dynamodb.Attribute(name="user_id", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="catalog_key", type=dynamodb.AttributeType.STRING),
             projection_type=dynamodb.ProjectionType.ALL,
         )
 

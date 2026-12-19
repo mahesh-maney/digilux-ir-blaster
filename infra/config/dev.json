@@ -95,9 +95,7 @@
   "reviewUiLogoFile": "review_ui/assets/digilux-logo.png",
   "reviewUiLogoAlt": "Digilux",
   "submissionRetentionDays": {
-    "APPROVED": null,
-    "REJECTED": 90,
-    "SUPERSEDED": 90
+    "REJECTED": 90
   },
   "auditRetentionDays": 90
 }

@@ -133,8 +133,7 @@ def configure(args):
         "REVIEWER_GROUP": "admin",
         # Read-only viewers, matched on the local sign-in name (X-Local-Sub).
         "REVIEW_VIEWERS": ",".join(args.review_viewer),
-        "SUBMISSION_RETENTION_DAYS": json.dumps(
-            {"APPROVED": None, "REJECTED": 90, "SUPERSEDED": 90}),
+        "SUBMISSION_RETENTION_DAYS": json.dumps({"REJECTED": 90}),
         "LOG_LEVEL": args.log_level,
         "LOG_DEBUG_SAMPLE": "0",
         "PAGINATION_SECRET": "digilux-ir-pagination",
@@ -164,11 +163,18 @@ def seed(resource, client, *, verify):
         TableName="submissions",
         KeySchema=[{"AttributeName": "submission_id", "KeyType": "HASH"}],
         AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
-                              for a in ("submission_id", "review_status", "queued_at")],
-        GlobalSecondaryIndexes=[{"IndexName": "status-index", "KeySchema": [
-            {"AttributeName": "review_status", "KeyType": "HASH"},
-            {"AttributeName": "queued_at", "KeyType": "RANGE"}],
-            "Projection": {"ProjectionType": "ALL"}}],
+                              for a in ("submission_id", "review_status", "queued_at",
+                                        "user_id", "catalog_key")],
+        GlobalSecondaryIndexes=[
+            {"IndexName": "status-index", "KeySchema": [
+                {"AttributeName": "review_status", "KeyType": "HASH"},
+                {"AttributeName": "queued_at", "KeyType": "RANGE"}],
+             "Projection": {"ProjectionType": "ALL"}},
+            {"IndexName": "user-index", "KeySchema": [
+                {"AttributeName": "user_id", "KeyType": "HASH"},
+                {"AttributeName": "catalog_key", "KeyType": "RANGE"}],
+             "Projection": {"ProjectionType": "ALL"}},
+        ],
         BillingMode="PAY_PER_REQUEST",
     )
     # The platform's subscription table is read, not owned.

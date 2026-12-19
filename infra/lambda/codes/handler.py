@@ -1,16 +1,27 @@
-"""Code retrieval.
+"""Code retrieval (app, Cognito access token).
 
     GET  /api/v1/ir/codes?manufacturer=&device_type=&model_number=[&button_id=]
-         The app (Cognito). Plain JSON over TLS.
-
     POST /api/v1/ir/codes/download
-         A controller (AWS signature, see ir_shared/controller_auth.py). Plain
-         JSON over TLS. Optional `after_operation_id` returns only codes after that cursor, so
-         a controller can resume a partial download.
+         Optional `after_operation_id` returns only codes after that cursor.
 
-Both share one retrieval function and one 5 MB response cap.
+Retrieval rules (user = the access-token sub):
+  1. Master rows for the model:
+       - GENERAL codes (all)
+       - CUSTOM codes (namespace != GENERAL) whose last_learned_by is this user
+  2. If the user has at least one CUSTOM master row for the model, return
+     GENERAL + their CUSTOM rows. The transactional table is not touched.
+  3. Otherwise (no custom row for this user) return GENERAL master rows plus
+     this user's PENDING submission rows for the model (any namespace), skipping
+     buttons that already exist on the master under any namespace/owner.
+     REJECTED rows and other users' rows are never returned.
+  4. If nothing matches, return an empty list (success), not an error.
+
+Both routes share one retrieval function and one 5 MB response cap.
 """
-from ir_shared import audit, config, device_types, errors, middleware, repository, response
+from ir_shared import (
+    audit, config, device_types, errors, middleware, repository, response,
+    submissions,
+)
 from ir_shared.validators import validate_download
 
 # R3-21: a full model payload must fit an API Gateway response (10 MB max,
@@ -23,7 +34,8 @@ def _shape(items):
     codes = [
         {
             "button_name": item["button_id"],
-            "operation_id": int(item["operation_id"]),
+            "operation_id": int(item["operation_id"])
+            if item.get("operation_id") is not None else None,
             "button_code": item["button_code"],
             "code_hash": item.get("code_hash"),
             # The SA's irCodeValue; absent on codes learned before v2.
@@ -34,7 +46,7 @@ def _shape(items):
         }
         for item in items
     ]
-    codes.sort(key=lambda c: c["operation_id"])
+    codes.sort(key=lambda c: (c["operation_id"] is None, c["operation_id"] or 0))
     return codes
 
 
@@ -53,18 +65,39 @@ def _dispatch(request):
     fields["manufacturer"], fields["device_type"] = manufacturer, device_type
     target = "/".join((fields["manufacturer"], fields["device_type"],
                        fields["model_number"]))
+    user_id = request.actor
 
-    items = repository.list_codes(
+    master_items = repository.list_codes(
         fields["manufacturer"], fields["device_type"],
         fields["model_number"], fields["button_id"],
     )
-    if not items:
-        raise errors.AppError("IR_RESOURCE_NOT_FOUND",
-                              "No IR codes available for this model")
+
+    def namespace_of(item):
+        return item.get("namespace") or "GENERAL"
+
+    general = [i for i in master_items if namespace_of(i) == "GENERAL"]
+    custom = [i for i in master_items
+              if namespace_of(i) != "GENERAL"
+              and i.get("last_learned_by") == user_id]
+
+    pending_count = 0
+    if custom:
+        items = general + custom
+    else:
+        master_sks = {i.get("sk") for i in master_items}
+        ck = repository.catalog_key(fields["manufacturer"], fields["device_type"],
+                                    fields["model_number"])
+        pending = submissions.list_pending_for_user(
+            user_id, ck, fields["button_id"])
+        pending = [p for p in pending if p.get("sk") not in master_sks]
+        pending_count = len(pending)
+        items = general + pending
 
     all_codes = _shape(items)
     after = fields.get("after_operation_id")
-    codes = [c for c in all_codes if after is None or c["operation_id"] > after]
+    codes = [c for c in all_codes
+             if after is None or (c["operation_id"] is not None
+                                  and c["operation_id"] > after)]
 
     # #3 (round 4): measure the response *as serialised*, using the same
     # Decimal-safe encoder the response path uses.
@@ -84,6 +117,7 @@ def _dispatch(request):
     audit.record("BUSINESS", "codes:download", "SUCCESS", actor=request.actor,
                  target=target, request_id=request.request_id,
                  details={"code_count": len(codes), "bytes": size,
+                          "pending_count": pending_count,
                           "after_operation_id": after})
 
     return ({"manufacturer": fields["manufacturer"],

@@ -177,7 +177,7 @@ class LambdaStack(Stack):
             "REVIEW_VIEWERS": ",".join(_review_viewer_subs(config)),
             "SUBMISSION_RETENTION_DAYS": json.dumps(
                 config.get("submissionRetentionDays")
-                or {"APPROVED": None, "REJECTED": 90, "SUPERSEDED": 90}),
+                or {"REJECTED": 90}),
             "AUDIT_TABLE": audit_table.table_name,
             "RATE_LIMIT_TABLE": rate_limit_table.table_name,
             "IDEMPOTENCY_TABLE": idempotency_table.table_name,
@@ -355,13 +355,18 @@ class LambdaStack(Stack):
             actions=["iot:ListPrincipalThings"],
             resources=["*"],  # does not support resource-level scoping
         ))
+        # Download's pending fallback reads the caller's PENDING rows from the
+        # transactional table (read-only).
+        submissions_table.grant_read_data(codes_role)
         self.codes_fn = make_fn("Codes", "codes.handler.handler", codes_role)
 
-        # ── learn role: submissions write. NO access to the codes (master)
-        # table at all — learn can never write a master code, even by a bug;
-        # only the review role below can.
+        # ── learn role: submissions write; master is READ-ONLY (the
+        # already-approved check and the transaction ConditionCheck). Learn
+        # can never write a master code, even by a bug; only the review role
+        # below can.
         write_role = iam.Role(self, "IrWriteRole",
                               assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
+        codes_table.grant_read_data(write_role)
         submissions_table.grant_read_write_data(write_role)
         buttons_table.grant_read_data(write_role)
         audit_table.grant_read_write_data(write_role)

@@ -70,51 +70,43 @@ with mock_aws():
         importlib.reload(mod)
 
     res = boto3.resource("dynamodb", region_name="ap-south-1")
-    # ══ V3: RAW tolerance ══════════════════════════════════════════════════
+    # ══ V3: whole-object code identity ════════════════════════════════════
     clean = {"format": "RAW", "frequency_hz": 38000, "timing_unit": "us",
              "starts_with": "MARK", "data": [9000, 4500, 560, 560, 560, 1690]}
     jitter = {"format": "RAW", "frequency_hz": 38000, "timing_unit": "us",
               "starts_with": "MARK", "data": [8995, 4510, 555, 562, 561, 1688]}
     canon_a = ir_code.validate(clean)
     canon_b = ir_code.validate(jitter)
-    check("V3 jitter captures are equivalent",
-          repo.codes_equivalent({"button_code": canon_a,
-                                 "raw_signature": repo.raw_signature(canon_a)}, canon_b))
+    stored_a = {"button_code": canon_a, "code_hash": repo.code_hash(canon_a)}
+    check("V3 identical payloads are equivalent",
+          repo.codes_equivalent(stored_a, dict(clean)))
+    check("V3 different timings are not equivalent (no RAW tolerance any more)",
+          not repo.codes_equivalent(stored_a, canon_b))
     other = {"format": "RAW", "frequency_hz": 40000, "timing_unit": "us",
              "starts_with": "MARK", "data": [2400, 600, 1200, 600]}
-    check("V3 different protocol is not equivalent",
-          not repo.codes_equivalent({"button_code": canon_a,
-                                     "raw_signature": repo.raw_signature(canon_a)},
-                                    ir_code.validate(other)))
-    # A larger offset than tolerance must NOT be merged.
-    far = {"format": "RAW", "frequency_hz": 38000, "timing_unit": "us",
-           "starts_with": "MARK", "data": [12000, 4500, 560, 560, 560, 1690]}
-    check("V3 beyond-tolerance capture is not equivalent",
-          not repo.codes_equivalent({"button_code": canon_a,
-                                     "raw_signature": repo.raw_signature(canon_a)},
-                                    ir_code.validate(far)))
+    check("V3 different code is not equivalent",
+          not repo.codes_equivalent(stored_a, ir_code.validate(other)))
+    with_meta = {**clean, "metadata": {"decode": "raw-us"}}
+    check("V3 metadata is part of identity",
+          not repo.codes_equivalent(stored_a, with_meta)
+          and repo.code_hash(with_meta) != repo.code_hash(clean))
 
-    # ══ V4: RAW and DECODED validation ════════════════════════════════════
-    def rejects(code, label):
-        try:
-            ir_code.validate(code)
-            check(f"V4 rejects {label}", False)
-        except errors.AppError:
-            check(f"V4 rejects {label}", True)
-
-    rejects({"format": "RAW", "frequency_hz": 0, "data": [1, 2]}, "zero frequency")
-    rejects({"format": "RAW", "frequency_hz": 38000, "data": []}, "empty RAW array")
-    rejects({"format": "RAW", "frequency_hz": 38000, "data": [1, "x"]}, "string sample")
-    rejects({"format": "RAW", "frequency_hz": 38000, "data": [1, True]}, "bool sample")
-    rejects({"format": "RAW", "frequency_hz": 38000, "data": [-5]}, "negative sample")
-    rejects({"format": "RAW", "frequency_hz": 38000, "data": [5_000_000]}, "over-long sample")
-    rejects({"format": "DECODED", "frequency_hz": 38000, "data": "zz"},
-            "non-hex DECODED")
-    rejects({"format": "DECODED", "frequency_hz": 38000, "bit_length": 16,
-             "data": "e0e040bf"}, "bit_length mismatch")
-    check("V4 accepts kHz frequency",
-          ir_code.validate({"format": "RAW", "frequency_khz": 38,
-                            "data": [9000, 4500]})["frequency_khz"] == 38)
+    # ══ V4: button_code is opaque (no format/hex/RAW validation) ═════════
+    for code, label in (
+            ({"format": "RAW", "frequency_hz": 0, "data": [1, 2]}, "zero frequency"),
+            ({"format": "RAW", "frequency_hz": 38000, "data": []}, "empty RAW array"),
+            ({"format": "RAW", "frequency_hz": 38000, "data": [1, "x", True, -5]},
+             "mixed RAW samples"),
+            ({"format": "DECODED", "frequency_hz": 38000, "data": "ZZ"},
+             "non-hex data"),
+            ({"format": "VENDOR_X", "data": "E0E040BFh", "decode": {"step": 1}},
+             "vendor format with trailing h")):
+        check(f"V4 accepts {label}", ir_code.validate(code) == code)
+    try:
+        ir_code.validate({})
+        check("V4 rejects an empty object", False)
+    except errors.AppError:
+        check("V4 rejects an empty object", True)
 
     # ══ V5: token bucket, aggregate, concurrency, fail-closed ═════════════
     rl._ddb = res

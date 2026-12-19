@@ -237,22 +237,13 @@ def validate_learn(payload: dict) -> dict:
         raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
                               details={"field": "device_type",
                                        "device_type": validated["device_type"]})
+    # button_code is vendor-defined and opaque: no format, hex, RAW/DECODED,
+    # frequency, bit length or metadata validation. Only a JSON object is
+    # required (the decode recipe travels inside it under `metadata`).
     code = payload.get("button_code")
-    if code in (None, "", {}):
+    if not isinstance(code, dict) or not code:
         raise errors.AppError("INVALID_REQUEST", "button_code is required",
                               details={"field": "button_code"})
-    if isinstance(code, str):
-        if len(code.encode("utf-8")) > MAX_STRING_BYTES:
-            raise errors.AppError("INVALID_BUTTON_CODE", "button_code is too large")
-    elif isinstance(code, dict):
-        if len(str(code).encode("utf-8")) > MAX_CODE_BYTES:
-            raise errors.AppError("INVALID_BUTTON_CODE", "button_code is too large")
-        fmt = code.get("format")
-        if fmt is not None and fmt not in ("RAW", "DECODED"):
-            raise errors.AppError("INVALID_BUTTON_CODE", "Unknown code format",
-                                  details={"format": fmt})
-    else:
-        raise errors.AppError("INVALID_BUTTON_CODE", "button_code must be a string or object")
     validated["button_code"] = code
     validated["namespace"] = validate_namespace(payload) or GENERAL_NAMESPACE
     device_id = payload.get("device_id")

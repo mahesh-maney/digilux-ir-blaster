@@ -83,7 +83,7 @@
                   "pm.test('recorded as a submission', () => {",
                   "    const d = pm.response.json().data;",
                   "    pm.expect(d.action).to.eql('SUBMITTED');",
-                  "    pm.expect(d.review_status).to.be.oneOf(['PENDING', 'APPROVED']);",
+                  "    pm.expect(d.review_status).to.eql('PENDING');",
                   "    pm.collectionVariables.set('submissionId', d.submission_id);",
                   "});"
                 ]
@@ -399,7 +399,7 @@
           ]
         },
         {
-          "name": "Opaque code string  [expect 422]",
+          "name": "Opaque code string  [expect 400]",
           "request": {
             "method": "POST",
             "header": [
@@ -469,7 +469,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('opaque string refused', () => pm.response.to.have.status(422));"
+                  "pm.test('non-object button_code refused with 400', () => pm.response.to.have.status(400));"
                 ]
               }
             }

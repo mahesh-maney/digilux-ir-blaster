@@ -38,6 +38,7 @@ METRIC_NAMES = {
     "LatencyMs": "Milliseconds",
     # Learned-code review
     "CodeSubmitted": "Count",
+    "CodeAlreadyApproved": "Count",
     "SubmissionApproved": "Count",
     "SubmissionRejected": "Count",
     "MasterReplaced": "Count",

@@ -64,6 +64,7 @@ import ir_shared.applog as applog        # noqa: E402
 import ir_shared.errors as errors        # noqa: E402
 
 audit.record = lambda *a, **k: None
+subs.list_pending_for_user = lambda *a, **k: []
 ratelimit.check = lambda *a, **k: {"limited": False}
 idem.claim = lambda *a, **k: {"state": "NEW"}
 idem.complete = lambda *a, **k: None
@@ -205,8 +206,9 @@ check("buttons without device_type -> 400", r["statusCode"] == 400, r.get("statu
 
 # ── learn records a submission, never the master ─────────────────────────────
 _SUB = {"submission_id": "a" * 32, "review_status": "PENDING", "reopened": False,
-        "submission_count": 1, "controller_count": 1, "completion_recorded": True}
+        "submission_count": 1, "device_count": 1, "completion_recorded": True}
 subs.record = lambda **k: dict(_SUB)
+repo.get_code = lambda *a, **k: None
 
 
 def _no_master_write(**k):
@@ -223,12 +225,19 @@ check("learn returns the submission id and PENDING",
       and body["data"]["review_status"] == "PENDING"
       and body["code"] == "IR_CODE_SUBMITTED", body)
 
-subs.record = lambda **k: {**_SUB, "review_status": "APPROVED", "submission_count": 4}
+# When the master already has a code for the model+button the learn is
+# ignored: 208 with a success envelope, no submission write.
+repo.get_code = lambda *a, **k: {"catalog_key": "x", "sk": "y"}
+called = []
+subs.record = lambda **k: called.append(k) or dict(_SUB)
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0002"}, body=learn_body()))
-check("learn of an approved code -> 202 APPROVED",
-      r["statusCode"] == 202 and json.loads(r["body"])["data"]["review_status"] == "APPROVED",
-      r.get("body"))
+body = json.loads(r["body"])
+check("learn of an already-approved button -> 208 with success envelope",
+      r["statusCode"] == 208 and body["success"] is True
+      and body["code"] == "IR_CODE_ALREADY_APPROVED" and body["data"] is None
+      and "already" in body["message"].lower() and not called, (r["statusCode"], body, called))
+repo.get_code = lambda *a, **k: None
 subs.record = lambda **k: dict(_SUB)
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
@@ -239,17 +248,17 @@ r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups
                         headers={"Idempotency-Key": "short"}, body=learn_body()))
 check("LRN-17 too-short idempotency key -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
-# LRN-10 / LRN-16: code schema
+# button_code is opaque: no hex/format validation; only a non-empty object is required.
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0003"},
                         body=learn_body(button_code="A90F0012")))
-check("LRN-10 opaque string code -> 422", r["statusCode"] == 422, r.get("statusCode"))
+check("a non-object button_code -> 400", r["statusCode"] == 400, r.get("statusCode"))
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0004"},
-                        body=learn_body(button_code={"format": "DECODED", "data": "ZZZZ",
+                        body=learn_body(button_code={"format": "DECODED", "data": "E0E040BFh",
                                                      "frequency_hz": 38000})))
-check("LRN-10 non-hex decoded data -> 422", r["statusCode"] == 422, r.get("statusCode"))
+check("non-hex / trailing-h data is accepted as sent", r["statusCode"] == 202, r.get("statusCode"))
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0005"},
@@ -318,17 +327,6 @@ check("LRN-06 key reuse with different payload -> 409", r["statusCode"] == 409, 
 
 idem.claim = lambda *a, **k: {"state": "NEW"}
 
-# LRN-01/02: controller verification
-import ir_shared.config as cfgmod
-cfgmod.VERIFY_CONTROLLER = True
-
-def _revoked(cid):
-    raise errors.AppError("CONTROLLER_NOT_AUTHORIZED", details={"reason": "entitlement:SUSPENDED"})
-registry.verify = _revoked
-r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
-                        headers={"Idempotency-Key": "learn-key-0010"}, body=learn_body()))
-check("LRN-02 revoked controller -> 403", r["statusCode"] == 403, r.get("statusCode"))
-cfgmod.VERIFY_CONTROLLER = False
 
 # ── rate limit + Retry-After ─────────────────────────────────────────────────
 import ir_shared.config as _cfg429  # noqa: E402

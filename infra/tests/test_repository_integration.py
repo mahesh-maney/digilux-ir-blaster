@@ -187,7 +187,7 @@ with mock_aws():
           and repo.manufacturer_name(int(ids["Daikin"])) == "DAIKIN")
     check("an unknown id resolves to nothing", repo.manufacturer_name(999999) is None)
 
-    # ── button_code metadata: identity-neutral, shallow merge on update ─────
+    # ── button_code metadata is part of the code identity ───────────────────
     meta_learn = lambda meta, rid: repo.upsert_code(
         controller_id="ctrl-meta", request_id=rid, manufacturer="Meta",
         device_type="TV", model_number="M1", button_id="POWER_ON",
@@ -195,14 +195,18 @@ with mock_aws():
     first_meta = meta_learn({"a": 1, "keep": "x"}, "meta-1")
     second_meta = meta_learn({"a": 2, "b": 3}, "meta-2")
     stored = repo.get_code("Meta", "TV", "M1", "POWER_ON")
-    check("a second learn with different metadata is an UPDATE",
-          first_meta["action"] == "INSERTED" and second_meta["action"] == "UPDATED",
+    check("a different metadata payload is a CONFLICT (metadata is identity)",
+          first_meta["action"] == "INSERTED" and second_meta["action"] == "CONFLICT",
           (first_meta, second_meta))
-    check("metadata merges shallowly, last write wins",
-          stored["button_code"]["metadata"] == {"a": 2, "keep": "x", "b": 3},
+    check("the master keeps the first metadata payload",
+          stored["button_code"]["metadata"] == {"a": 1, "keep": "x"},
           stored["button_code"].get("metadata"))
-    check("metadata does not change the code hash",
-          stored["code_hash"] == repo.code_hash(GOOD))
+    check("metadata changes the code hash",
+          stored["code_hash"] == repo.code_hash({**GOOD, "metadata": {"a": 1, "keep": "x"}})
+          and stored["code_hash"] != repo.code_hash(GOOD))
+    same_meta = meta_learn({"a": 1, "keep": "x"}, "meta-3")
+    check("identical payload again is an UPDATE",
+          same_meta["action"] == "UPDATED", same_meta)
 
     # ── REP-09: distinct identifiers stay distinct ──────────────────────────
     check("REP-09 'A_B' and 'A B' are different identities",

@@ -69,7 +69,11 @@
                   "    pm.collectionVariables.set(varName,",
                   "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
                   "}",
-                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));",
+                  "// New model per run so a re-run does not hit an already-approved master (208).",
+                  "const genModel = 'IR-POSTMAN-' + Date.now();",
+                  "if (pm.environment && pm.environment.name) { pm.environment.set('modelNumber', genModel); }",
+                  "else { pm.collectionVariables.set('modelNumber', genModel); }"
                 ]
               }
             },
@@ -82,7 +86,7 @@
                   "pm.test('recorded as a submission', () => {",
                   "    const d = pm.response.json().data;",
                   "    pm.expect(d.action).to.eql('SUBMITTED');",
-                  "    pm.expect(d.review_status).to.be.oneOf(['PENDING', 'APPROVED']);",
+                  "    pm.expect(d.review_status).to.eql('PENDING');",
                   "    pm.collectionVariables.set('submissionId', d.submission_id);",
                   "});"
                 ]
@@ -163,7 +167,7 @@
           ]
         },
         {
-          "name": "Different code for the same button  [202, own submission]",
+          "name": "Different code for the same button (another user)  [202, own submission]",
           "request": {
             "method": "POST",
             "header": [
@@ -181,7 +185,7 @@
               },
               {
                 "key": "Authorization",
-                "value": "{{accessToken}}",
+                "value": "{{reviewerAccessToken}}",
                 "type": "text"
               }
             ],
@@ -395,7 +399,7 @@
           ]
         },
         {
-          "name": "Opaque code string  [expect 422]",
+          "name": "Opaque code string  [expect 400]",
           "request": {
             "method": "POST",
             "header": [
@@ -464,7 +468,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('opaque string refused', () => pm.response.to.have.status(422));"
+                  "pm.test('non-object button_code refused with 400', () => pm.response.to.have.status(400));"
                 ]
               }
             }
@@ -1082,7 +1086,7 @@
           ]
         },
         {
-          "name": "Unknown model  [expect 404]",
+          "name": "Unknown model  [200, empty]",
           "request": {
             "method": "POST",
             "header": [
@@ -1128,7 +1132,12 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('not found', () => pm.response.to.have.status(404));"
+                  "pm.test('empty success', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.total_codes).to.eql(0);",
+                  "    pm.expect(d.codes).to.eql([]);",
+                  "});"
                 ]
               }
             }
@@ -3207,7 +3216,7 @@
           ]
         },
         {
-          "name": "Learn \"PWR-BTN\" again  [202, KNOWN via alias]",
+          "name": "Learn \"PWR-BTN\" again on a fresh model  [202, KNOWN via alias]",
           "request": {
             "method": "POST",
             "header": [
@@ -3245,7 +3254,7 @@
             "description": "Same learned name (another spelling) after the correction: KNOWN, stored under TV_POWER with operation_id 1. No reviewer decision needed.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"PWR-BTN\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0B24D\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}-2\",\n  \"button_id\": \"PWR-BTN\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0B24D\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

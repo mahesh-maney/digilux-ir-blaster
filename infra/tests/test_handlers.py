@@ -79,11 +79,18 @@ with mock_aws():
         TableName="submissions",
         KeySchema=[{"AttributeName": "submission_id", "KeyType": "HASH"}],
         AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
-                              for a in ("submission_id", "review_status", "queued_at")],
-        GlobalSecondaryIndexes=[{"IndexName": "status-index", "KeySchema": [
-            {"AttributeName": "review_status", "KeyType": "HASH"},
-            {"AttributeName": "queued_at", "KeyType": "RANGE"}],
-            "Projection": {"ProjectionType": "ALL"}}],
+                              for a in ("submission_id", "review_status", "queued_at",
+                                        "user_id", "catalog_key")],
+        GlobalSecondaryIndexes=[
+            {"IndexName": "status-index", "KeySchema": [
+                {"AttributeName": "review_status", "KeyType": "HASH"},
+                {"AttributeName": "queued_at", "KeyType": "RANGE"}],
+             "Projection": {"ProjectionType": "ALL"}},
+            {"IndexName": "user-index", "KeySchema": [
+                {"AttributeName": "user_id", "KeyType": "HASH"},
+                {"AttributeName": "catalog_key", "KeyType": "RANGE"}],
+             "Projection": {"ProjectionType": "ALL"}},
+        ],
         BillingMode="PAY_PER_REQUEST",
     )
     res = boto3.resource("dynamodb", region_name="ap-south-1")
@@ -273,28 +280,22 @@ with mock_aws():
           response.body({"body": base64.b64encode(b'{"a":1}').decode(),
                          "isBase64Encoded": True}) == {"a": 1})
 
-    # ══ button_code metadata ══════════════════════════════════════════════
+    # ══ button_code payload ══════════════════════════════════════════════
     base = {"format": "DECODED", "protocol": "SAMSUNG32",
             "frequency_hz": 38000, "bit_length": 32, "data": "e0e040bf"}
     meta = {"vendor": "acme", "nested": {"a": 1}, "tags": ["x", "y"]}
     with_meta = ir_code.validate({**base, "metadata": meta})
-    check("metadata is preserved as sent", with_meta["metadata"] == meta)
-    check("metadata is not part of identity",
-          ir_code.identity_code(with_meta)
-          == ir_code.identity_code(ir_code.validate(base)))
-    check("unsupported top-level fields are rejected",
-          code_of(lambda: ir_code.validate({**base, "extra": 1})) == "INVALID_BUTTON_CODE")
-    check("metadata must be an object",
-          code_of(lambda: ir_code.validate({**base, "metadata": [1]})) == "INVALID_BUTTON_CODE")
-    check("metadata key count is bounded",
-          code_of(lambda: ir_code.validate(
-              {**base, "metadata": {f"k{i}": 1 for i in range(51)}})) == "INVALID_BUTTON_CODE")
-    check("metadata nesting is bounded",
-          code_of(lambda: ir_code.validate(
-              {**base, "metadata": {"a": {"b": {"c": {"d": 1}}}}})) == "INVALID_BUTTON_CODE")
-    check("metadata size is bounded",
-          code_of(lambda: ir_code.validate(
-              {**base, "metadata": {"blob": "x" * 17000}})) == "INVALID_BUTTON_CODE")
+    check("button_code is preserved as sent", with_meta["metadata"] == meta)
+    check("metadata is part of identity",
+          repo.code_hash(with_meta) != repo.code_hash(base))
+    check("unknown fields are accepted (opaque payload)",
+          ir_code.validate({**base, "extra": 1, "vendor_blob": "zz-h"})["extra"] == 1)
+    check("metadata may be any JSON value (no validation)",
+          ir_code.validate({**base, "metadata": [1]})["metadata"] == [1])
+    check("empty button_code is rejected",
+          code_of(lambda: ir_code.validate({})) == "INVALID_REQUEST")
+    check("non-object button_code is rejected",
+          code_of(lambda: ir_code.validate("E0E040BF")) == "INVALID_REQUEST")
     user = validators.identity(event(groups="controller:learn"))
     check("Cognito user may read and learn, whatever its groups",
           user["kind"] == "user" and user["roles"] == {"read", "learn"}, user)
@@ -426,13 +427,16 @@ with mock_aws():
     codes_h = importlib.reload(codes_h)
     r = as_caller(codes_h)(event(query={"manufacturer": sony_id, "device_type": "101",
                                      "model_number": "Bravia"}), None)
-    check("codes 404 when no codes exist", r["statusCode"] == 404)
+    check("codes returns an empty list when no codes exist",
+          r["statusCode"] == 200
+          and json.loads(r["body"])["data"]["codes"] == [], r["body"])
     r = as_caller(codes_h)(event(method="POST", resource="/api/v1/ir/codes/download",
                               groups="ir:read",
                               body={"manufacturer": sony_id, "device_type": "101",
                                     "model_number": "Bravia"}), None)
-    check("an app user may POST download (no codes -> 404)",
-          r["statusCode"] in (200, 404))
+    check("an app user may POST download (no codes -> 200 empty)",
+          r["statusCode"] == 200
+          and json.loads(r["body"])["data"]["total_codes"] == 0)
     r = as_caller(codes_h)(event(query={"manufacturer": sony_id}), None)
     check("codes missing fields is 400", r["statusCode"] == 400)
 
@@ -460,8 +464,8 @@ with mock_aws():
     check("learn records a submission (202)", r["statusCode"] == 202, r["statusCode"])
     submitted = [x for x in lines if x.get("message") == "code submitted for review"]
     check("learn logs the submission with ids and counts, no code",
-          len(submitted) == 1 and submitted[0]["controller_id"] == "ctrl-1"
-          and submitted[0]["controller_count"] == 1
+          len(submitted) == 1 and submitted[0]["user_id"] == "ctrl-1"
+          and submitted[0]["device_count"] == 1
           and "e0e040bf" not in buf.getvalue().lower(), submitted)
     check("learn emits the CodeSubmitted metric",
           any("CodeSubmitted" in x and "_aws" in x for x in lines))
@@ -523,15 +527,9 @@ with mock_aws():
     check("a signed-in user may learn with a device_id",
           r["statusCode"] == 202, r.get("statusCode"))
 
-    # ══ learn verification, provisioning and failure release ══════════════
-    import ir_shared.config as _cfg
+    # ══ learn failure release ═════════════════════════════════════════════
     import ir_shared.errors as errors
 
-    _cfg.VERIFY_CONTROLLER = True
-
-    import ir_shared.registry as _reg
-
-    _reg.verify = lambda cid: {"controller": cid}
     learn_h = importlib.reload(learn_h)
     body2 = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
              "button_id": "NETFLIX",
@@ -541,20 +539,7 @@ with mock_aws():
     r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               headers={"Idempotency-Key": "learn-key-9"},
                               body=body2), None)
-    check("learn verifies and provisions before accepting", r["statusCode"] == 202,
-          r["statusCode"])
-
-    # A controller rejected by the registry must not proceed.
-    def _deny(cid):
-        raise errors.AppError("CONTROLLER_NOT_AUTHORIZED")
-    _reg.verify = _deny
-    learn_h = importlib.reload(learn_h)
-    r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
-                              headers={"Idempotency-Key": "learn-key-10"},
-                              body=body2), None)
-    check("unverified controller is refused",
-          r["statusCode"] in (403, 503), r["statusCode"])
-    _reg.verify = lambda cid: {"controller": cid}
+    check("learn accepts a valid submission", r["statusCode"] == 202, r["statusCode"])
 
     # A failed mutation releases the claim so a corrected retry can proceed.
     import ir_shared.idempotency as _idem

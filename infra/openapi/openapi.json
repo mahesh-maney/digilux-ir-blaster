@@ -192,99 +192,24 @@
       },
       "Metadata": {
         "type": "object",
-        "description": "Free-form metadata. Excluded from identity and merges last-write on repeat learns.",
-        "maxProperties": 50,
-        "additionalProperties": true,
-        "propertyNames": {
-          "pattern": "^[A-Za-z0-9_]{1,64}$"
-        }
+        "description": "Free-form vendor metadata inside button_code. Not validated; part of the code identity (changes the code_hash).",
+        "additionalProperties": true
       },
       "ButtonCode": {
-        "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "format",
-              "data"
-            ],
-            "properties": {
-              "format": {
-                "const": "DECODED"
-              },
-              "protocol": {
-                "type": "string",
-                "example": "SAMSUNG32"
-              },
-              "frequency_hz": {
-                "type": "integer",
-                "minimum": 20000,
-                "maximum": 60000,
-                "default": 38000
-              },
-              "bit_length": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 2048
-              },
-              "data": {
-                "type": "string",
-                "pattern": "^[0-9a-fA-F]+$",
-                "example": "E0E040BF"
-              },
-              "repeat_count": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 100,
-                "default": 0
-              },
-              "metadata": {
-                "$ref": "#/components/schemas/Metadata"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "format",
-              "data"
-            ],
-            "properties": {
-              "format": {
-                "const": "RAW"
-              },
-              "frequency_hz": {
-                "type": "integer",
-                "minimum": 20000,
-                "maximum": 60000
-              },
-              "timing_unit": {
-                "const": "us"
-              },
-              "starts_with": {
-                "enum": [
-                  "MARK",
-                  "SPACE"
-                ]
-              },
-              "data": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 2000000
-                }
-              },
-              "repeat_count": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 100
-              },
-              "metadata": {
-                "$ref": "#/components/schemas/Metadata"
-              }
-            }
+        "type": "object",
+        "description": "Vendor-defined IR code payload, stored exactly as sent. No format, hex, RAW/DECODED, frequency, bit-length or metadata validation is applied; the decode recipe lives inside the object (conventionally under `metadata`). The whole object, metadata included, is the code identity (code_hash and idempotency fingerprint).",
+        "minProperties": 1,
+        "additionalProperties": true,
+        "example": {
+          "format": "DECODED",
+          "protocol": "SAMSUNG32",
+          "frequency_hz": 38000,
+          "bit_length": 32,
+          "data": "E0E040BF",
+          "metadata": {
+            "decode": "samsung32"
           }
-        ]
+        }
       },
       "LearnedCode": {
         "type": "object",
@@ -336,7 +261,11 @@
             "type": "string"
           },
           "operation_id": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "null for a pending NEW_BUTTON code (no operation_id yet)"
           },
           "button_code": {
             "$ref": "#/components/schemas/ButtonCode"
@@ -364,9 +293,7 @@
           "review_status": {
             "enum": [
               "PENDING",
-              "APPROVED",
-              "REJECTED",
-              "SUPERSEDED"
+              "REJECTED"
             ]
           },
           "manufacturer": {
@@ -409,9 +336,6 @@
           "submission_count": {
             "type": "integer"
           },
-          "controller_count": {
-            "type": "integer"
-          },
           "code_hash": {
             "type": "string"
           },
@@ -423,8 +347,24 @@
           },
           "queued_at": {
             "type": "string"
+          },
+          "device_count": {
+            "type": "integer"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "last_submitted_by": {
+            "type": "string"
+          },
+          "devices_sample": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
-        }
+        },
+        "description": "One row per user per model+button. Approved rows are deleted from the transactional table; statuses are PENDING and REJECTED only."
       }
     }
   },
@@ -603,7 +543,7 @@
     },
     "/api/v1/ir/codes": {
       "get": {
-        "summary": "Approved codes for a model",
+        "summary": "Codes for a model (same selection rules as download)",
         "operationId": "getCodes",
         "x-scopes": [
           "smarthome_server/read"
@@ -649,19 +589,17 @@
               }
             }
           },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "description": "Selection by caller (user id = access-token sub): master rows that are GENERAL plus CUSTOM master rows whose last_learned_by is the caller. If the caller has at least one CUSTOM master row for the model, only those are returned. Otherwise the caller's PENDING submission rows for the model (skipping buttons already on master) are appended to the GENERAL master rows. Another user's CUSTOM rows and REJECTED rows are never returned. No matching codes -> 200 with an empty codes list."
       }
     },
     "/api/v1/ir/codes/learn": {
       "post": {
         "summary": "Learn a code (submission)",
-        "description": "Records a submission for review. No business rule rejects a code; unknown buttons become NEW_BUTTON.",
+        "description": "Records a submission for review on behalf of the signed-in user (Cognito access token; user id = sub). button_code is opaque. Same user + manufacturer + device_type + model_number + button_id overwrites that user's existing row (a REJECTED row reopens to PENDING); a different user gets a separate row. If the master already has a code for model+button the learn is ignored: 208 IR_CODE_ALREADY_APPROVED with a success envelope and data null. Learn never writes the master table.",
         "operationId": "learnCode",
         "x-scopes": [
           "smarthome_server/write"
@@ -741,17 +679,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "409": {
-            "description": "Idempotency key reused with a different payload",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid button_code",
+            "description": "Idempotency-Key reused with a different payload",
             "content": {
               "application/json": {
                 "schema": {
@@ -762,13 +690,29 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "208": {
+            "description": "Already learned and approved for this model+button; the learn was ignored (no writes).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                },
+                "example": {
+                  "success": true,
+                  "code": "IR_CODE_ALREADY_APPROVED",
+                  "message": "This IR code has already been learned and approved. No changes were made.",
+                  "data": null
+                }
+              }
+            }
           }
         }
       }
     },
     "/api/v1/ir/codes/download": {
       "post": {
-        "summary": "Download a model's approved codes",
+        "summary": "Download codes for a model",
         "operationId": "downloadCodes",
         "x-scopes": [
           "smarthome_server/write"
@@ -809,7 +753,7 @@
         },
         "responses": {
           "200": {
-            "description": "Codes in operation_id order",
+            "description": "Codes in operation_id order (pending rows may have operation_id null)",
             "content": {
               "application/json": {
                 "schema": {
@@ -818,13 +762,11 @@
               }
             }
           },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "description": "Selection by caller (user id = access-token sub): master rows that are GENERAL plus CUSTOM master rows whose last_learned_by is the caller. If the caller has at least one CUSTOM master row for the model, only those are returned. Otherwise the caller's PENDING submission rows for the model (skipping buttons already on master) are appended to the GENERAL master rows. Another user's CUSTOM rows and REJECTED rows are never returned. No matching codes -> 200 with an empty codes list."
       }
     },
     "/api/v1/ir/submissions": {
@@ -840,7 +782,11 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "default": "PENDING"
+              "default": "PENDING",
+              "enum": [
+                "PENDING",
+                "REJECTED"
+              ]
             }
           },
           {
@@ -874,7 +820,8 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           }
-        }
+        },
+        "description": "Lists submissions in the transactional table (PENDING or REJECTED). Approved rows are deleted when the master is written."
       }
     },
     "/api/v1/ir/submissions/{submission_id}": {
