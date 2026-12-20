@@ -458,7 +458,7 @@ Key settings:
 | `idempotencyTtlSeconds`, `idempotencyLeaseSeconds` | idempotency records |
 | `paginationSecret`, `paginationKeyId` | HMAC key for paging tokens (Secrets Manager) |
 | `dictionaryVersion`, `dictionaryCacheSeconds` | button dictionary |
-| `alertEmails`, `alertCapPerMinute` | conflict alerting (legacy conflict notifier) |
+| `alertEmails`, `alertCapPerMinute` | conflict alerting (legacy conflict notifier); `alertEmails` may be empty (no email subscription, no confirmation click needed) |
 | `publishVersions`, `lambdaAliasName` | version + `live` alias |
 | `lambdaSettings` | memory/timeout/reserved concurrency per function |
 
@@ -475,6 +475,51 @@ and the API; normal `--all` handles dependencies. Changes to the OpenAPI spec
 or review page deploy with `digilux-ir-review-ui`. Dev tables are retained on
 stack delete; deleting a stack is not needed for schema changes (DynamoDB is
 schemaless; new GSIs deploy in place).
+
+Pre-deployment permission check (`infra/deploy/`):
+
+- `deploy/permissions.json` is the manifest of every AWS action this identity
+  needs for the prebuilt-CloudFormation-bundle path, grouped by service/stage,
+  with resource patterns, why it is needed and the CloudFormation resource
+  types it covers. A test keeps the manifest in sync with the synthesized
+  stacks.
+- `deploy/check_permissions.py --config <config.json> [--output-dir <dir>]`
+  is a read-only check for the current AWS identity: `sts:GetCallerIdentity`,
+  prerequisite reads (Cognito pool/client/OAuth scopes, platform device
+  tables, pagination secret, existing IR stacks) and every required action via
+  `iam:SimulatePrincipalPolicy`. It writes `permission-report.html` plus
+  `deployer-policy.json` into the same output folder: the least-privilege
+  policy of missing actions, or the full manifest policy when simulation is
+  not permitted (the report then says "Cannot verify" — no policy-audit
+  guessing). Remediation commands for the client admin are printed and shown in the HTML; the script never grants or writes anything to AWS.
+  Limitations: SCPs, resource policies, conditions and service-linked roles
+  are not simulated; not-yet-created resources use representative ARNs.
+
+Client deployment bundle (`infra/deploy/`):
+
+- `deploy/build_release.py --config <client.json> --out <dir>` — run on the
+  Digilux side. Merges the client config over dev defaults, synthesizes the
+  five stacks in-process (no CDK CLI/bootstrap needed at the client), strips
+  `BootstrapVersion` parameters/rules, rewrites CDK asset references to
+  `{prefix}-assets-{account}-{region}`, packages Lambda/UI assets, and copies
+  `deploy.py`, `check_permissions.py`, `permissions.json`, the runbook and the
+  merged non-secret `client_config.json` into the bundle with a checksummed
+  `bundle.json`.
+- `deploy/deploy.py --dry-run|--apply [--output-dir <dir>]` — run by the
+  client engineer (Python + boto3 only). `--dry-run` runs the permission
+  check and prints the plan (no AWS writes). `--apply` requires a READY
+  permission verdict, then: ensures/locks the assets bucket, uploads assets,
+  creates the pagination secret if missing, deploys the stacks through change
+  sets in order (storage → lambda → review-ui → api → alarms, stopping at the
+  first failed stack with recent events), adds `/review` and
+  `/docs/oauth2-redirect.html` callback URLs to the app client, waits for
+  `user-index` ACTIVE, runs smoke checks (401 unsigned API, 200 `/review` and
+  `/docs`), and writes `deploy-report.json`. Re-running is idempotent
+  (unchanged stacks are no-ops); there is no automatic teardown (tables are
+  retained on stack delete).
+- `deploy/RUNBOOK.md` — pre-call checklist and on-call steps; copied into the
+  bundle as `README.md`.
+- `app.py` accepts `IR_CONFIG_PATH` / `IR_SYNTH_OUTDIR` for the bundle build.
 
 Tools:
 
@@ -502,7 +547,7 @@ Alarms watch errors, throttles, p99 latency, iterator age, master replacements.
 
 ```bash
 cd infra
-./.venv/bin/python tests/run_all.py          # 17 suites, 750 checks
+./.venv/bin/python tests/run_all.py          # 19 suites, 836 checks
 ./.venv/bin/python tests/test_review.py      # one suite
 ```
 
@@ -511,7 +556,7 @@ Suites: `test_acceptance` (rate limiter, notifier, identity), `test_backfill_man
 end-to-end + download selection rules), `test_dictionary`, `test_failure_paths`,
 `test_handlers` (handler/shared-module branches), `test_idempotency`,
 `test_middleware` (auth, validation, replay, error envelope), `test_notifier_failures`,
-`test_openapi` (OpenAPI vs synthesized API drift), `test_registry`, `test_repository_integration`
+`test_openapi` (OpenAPI vs synthesized API drift), `test_permissions` (manifest vs synthesized stacks, simulation decisions, policy/HTML output), `test_deploy` (bundle build/rewrites/assets, deploy dry-run/apply/idempotency/failure with fakes), `test_registry`, `test_repository_integration`
 (moto DynamoDB transactions), `test_review` (review flows, per-user overwrite,
 races, button decisions, bulk, namespaces), `test_shared_branches`,
 `test_stacks` (synth/IAM/GSI/route guarantees). Most tests use moto (real
@@ -607,3 +652,4 @@ approval, and all download selection rules.
 | `infra/tests/` | 17 suites + `run_all.py` |
 | `infra/postman/digilux-ir-dev.postman_collection.json` | dev E2E collection |
 | `infra/tools/` | login, dev reset, backfill, local harness |
+| `infra/deploy/` | `build_release.py`, `deploy.py`, `check_permissions.py`, `permissions.json`, `RUNBOOK.md`, `client_config.example.json` (client zero-touch bundle + preflight) |

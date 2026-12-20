@@ -1,0 +1,506 @@
+{
+  "version": 1,
+  "target": "prebuilt-cloudformation-bundle",
+  "description": "Permissions required by the client engineer's identity to deploy the IR Blaster prebuilt CloudFormation bundle (five stacks), create the pagination secret and finish post-deploy configuration. Resource templates use {account}, {region}, {prefix}, {paginationSecret}, {cognitoUserPoolId}, {deviceDataTable}, {deviceInventoryTable}.",
+  "groups": [
+    {
+      "id": "cloudformation",
+      "title": "CloudFormation - stacks and change sets",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::CDK::Metadata"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "cloudformation:CreateStack",
+            "cloudformation:UpdateStack",
+            "cloudformation:DeleteStack",
+            "cloudformation:DescribeStacks",
+            "cloudformation:DescribeStackEvents",
+            "cloudformation:DescribeStackResources",
+            "cloudformation:DescribeStackResource",
+            "cloudformation:GetTemplate",
+            "cloudformation:CreateChangeSet",
+            "cloudformation:DescribeChangeSet",
+            "cloudformation:ExecuteChangeSet",
+            "cloudformation:DeleteChangeSet"
+          ],
+          "resources": [
+            "arn:aws:cloudformation:{region}:{account}:stack/{prefix}-*/*"
+          ],
+          "probes": [
+            "arn:aws:cloudformation:{region}:{account}:stack/{prefix}-storage/*",
+            "arn:aws:cloudformation:{region}:{account}:stack/{prefix}-lambda/*",
+            "arn:aws:cloudformation:{region}:{account}:stack/{prefix}-review-ui/*",
+            "arn:aws:cloudformation:{region}:{account}:stack/{prefix}-api/*",
+            "arn:aws:cloudformation:{region}:{account}:stack/{prefix}-alarms/*"
+          ],
+          "why": "Create or update the five digilux-ir stacks (storage, lambda, review-ui, api, alarms) and inspect their state."
+        }
+      ]
+    },
+    {
+      "id": "s3",
+      "title": "S3 - deployment assets and review UI bucket",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::S3::Bucket",
+        "AWS::S3::BucketPolicy"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "s3:CreateBucket",
+            "s3:DeleteBucket",
+            "s3:HeadBucket",
+            "s3:GetBucketLocation",
+            "s3:ListBucket",
+            "s3:ListBucketVersions",
+            "s3:GetBucketPolicy",
+            "s3:PutBucketPolicy",
+            "s3:DeleteBucketPolicy",
+            "s3:GetBucketEncryption",
+            "s3:PutBucketEncryption",
+            "s3:DeleteBucketEncryption",
+            "s3:GetBucketPublicAccessBlock",
+            "s3:PutBucketPublicAccessBlock",
+            "s3:GetBucketVersioning",
+            "s3:PutBucketVersioning",
+            "s3:GetBucketTagging",
+            "s3:PutBucketTagging"
+          ],
+          "resources": [
+            "arn:aws:s3:::{prefix}-*"
+          ],
+          "probes": [
+            "arn:aws:s3:::{prefix}-review-ui-probe"
+          ],
+          "why": "Create/configure the private review-UI bucket and the staging bucket for release assets."
+        },
+        {
+          "actions": [
+            "s3:GetObject",
+            "s3:PutObject",
+            "s3:DeleteObject",
+            "s3:GetObjectTagging",
+            "s3:PutObjectTagging"
+          ],
+          "resources": [
+            "arn:aws:s3:::{prefix}-*/*"
+          ],
+          "probes": [
+            "arn:aws:s3:::{prefix}-review-ui-probe/probe"
+          ],
+          "why": "Upload the review page/docs/Lambda assets and delete old objects during deployment."
+        }
+      ]
+    },
+    {
+      "id": "iam",
+      "title": "IAM - roles and inline policies created by the stacks",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::IAM::Role",
+        "AWS::IAM::Policy"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "iam:CreateRole",
+            "iam:DeleteRole",
+            "iam:GetRole",
+            "iam:UpdateRole",
+            "iam:UpdateAssumeRolePolicy",
+            "iam:PutRolePolicy",
+            "iam:DeleteRolePolicy",
+            "iam:GetRolePolicy",
+            "iam:ListRolePolicies",
+            "iam:AttachRolePolicy",
+            "iam:DetachRolePolicy",
+            "iam:ListAttachedRolePolicies",
+            "iam:PassRole",
+            "iam:TagRole",
+            "iam:UntagRole",
+            "iam:ListRoleTags"
+          ],
+          "resources": [
+            "arn:aws:iam::{account}:role/{prefix}-*"
+          ],
+          "probes": [
+            "arn:aws:iam::{account}:role/{prefix}-probe-role"
+          ],
+          "why": "CloudFormation creates the Lambda/API/review-UI execution roles and inline policies, and passes the Lambda execution roles to the Lambda service."
+        }
+      ]
+    },
+    {
+      "id": "lambda",
+      "title": "Lambda - functions, versions, aliases and mappings",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::Lambda::Function",
+        "AWS::Lambda::Version",
+        "AWS::Lambda::Alias",
+        "AWS::Lambda::LayerVersion",
+        "AWS::Lambda::Permission",
+        "AWS::Lambda::EventSourceMapping",
+        "AWS::CloudFormation::CustomResource",
+        "Custom::CDKBucketDeployment",
+        "Custom::S3AutoDeleteObjects"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "lambda:CreateFunction",
+            "lambda:DeleteFunction",
+            "lambda:GetFunction",
+            "lambda:GetFunctionConfiguration",
+            "lambda:UpdateFunctionCode",
+            "lambda:UpdateFunctionConfiguration",
+            "lambda:PublishVersion",
+            "lambda:ListVersionsByFunction",
+            "lambda:CreateAlias",
+            "lambda:UpdateAlias",
+            "lambda:DeleteAlias",
+            "lambda:GetAlias",
+            "lambda:ListAliases",
+            "lambda:TagResource",
+            "lambda:UntagResource",
+            "lambda:ListTags",
+            "lambda:AddPermission",
+            "lambda:RemovePermission",
+            "lambda:GetPolicy",
+            "lambda:CreateEventSourceMapping",
+            "lambda:UpdateEventSourceMapping",
+            "lambda:DeleteEventSourceMapping",
+            "lambda:GetEventSourceMapping",
+            "lambda:InvokeFunction"
+          ],
+          "resources": [
+            "arn:aws:lambda:{region}:{account}:function:{prefix}-*"
+          ],
+          "probes": [
+            "arn:aws:lambda:{region}:{account}:function:{prefix}-probe"
+          ],
+          "why": "Publish versions behind live aliases, permissions, the conflicts-table stream mapping, and custom-resource provider Lambdas; custom resources invoke those Lambdas."
+        },
+        {
+          "actions": [
+            "lambda:PublishLayerVersion",
+            "lambda:DeleteLayerVersion",
+            "lambda:GetLayerVersion"
+          ],
+          "resources": [
+            "arn:aws:lambda:{region}:{account}:layer:{prefix}-*"
+          ],
+          "probes": [
+            "arn:aws:lambda:{region}:{account}:layer:{prefix}-probe"
+          ],
+          "why": "The review-UI stack creates the AWS-CLI layer used by its bucket-deployment custom resource."
+        }
+      ]
+    },
+    {
+      "id": "apigateway",
+      "title": "API Gateway - REST API, authorizer, resources, methods, stage",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::ApiGateway::RestApi",
+        "AWS::ApiGateway::Authorizer",
+        "AWS::ApiGateway::Resource",
+        "AWS::ApiGateway::Method",
+        "AWS::ApiGateway::Deployment",
+        "AWS::ApiGateway::Stage"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "apigateway:GET",
+            "apigateway:POST",
+            "apigateway:PUT",
+            "apigateway:PATCH",
+            "apigateway:DELETE"
+          ],
+          "resources": [
+            "arn:aws:apigateway:{region}::/restapis",
+            "arn:aws:apigateway:{region}::/restapis/*",
+            "arn:aws:apigateway:{region}::/restapis/*/*"
+          ],
+          "probes": [
+            "arn:aws:apigateway:{region}::/restapis/probe",
+            "arn:aws:apigateway:{region}::/restapis/probe/*"
+          ],
+          "why": "Create/update the IR REST API (routes, Cognito authorizer, deployment, dev stage) including the /review and /docs S3 integrations."
+        }
+      ]
+    },
+    {
+      "id": "dynamodb",
+      "title": "DynamoDB - IR tables, GSIs, TTL and PITR",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::DynamoDB::Table"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "dynamodb:CreateTable",
+            "dynamodb:UpdateTable",
+            "dynamodb:DeleteTable",
+            "dynamodb:DescribeTable",
+            "dynamodb:UpdateContinuousBackups",
+            "dynamodb:DescribeContinuousBackups",
+            "dynamodb:UpdateTimeToLive",
+            "dynamodb:DescribeTimeToLive",
+            "dynamodb:TagResource",
+            "dynamodb:UntagResource",
+            "dynamodb:ListTagsOfResource"
+          ],
+          "resources": [
+            "arn:aws:dynamodb:{region}:{account}:table/{prefix}-*",
+            "arn:aws:dynamodb:{region}:{account}:table/{prefix}-*/index/*"
+          ],
+          "probes": [
+            "arn:aws:dynamodb:{region}:{account}:table/{prefix}-codes",
+            "arn:aws:dynamodb:{region}:{account}:table/{prefix}-submissions/index/user-index"
+          ],
+          "why": "Create/update the eight IR tables (buttons, manufacturers, codes, submissions with both GSIs, conflicts, audit, idempotency, rate limit) with PITR and TTL."
+        }
+      ]
+    },
+    {
+      "id": "kms",
+      "title": "KMS - IR data key and alias",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::KMS::Key",
+        "AWS::KMS::Alias"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "kms:CreateKey",
+            "kms:DescribeKey",
+            "kms:EnableKeyRotation",
+            "kms:GetKeyPolicy",
+            "kms:PutKeyPolicy",
+            "kms:GetKeyRotationStatus",
+            "kms:TagResource"
+          ],
+          "resources": [
+            "arn:aws:kms:{region}:{account}:key/*"
+          ],
+          "probes": [
+            "arn:aws:kms:{region}:{account}:key/00000000-0000-0000-0000-000000000000"
+          ],
+          "why": "Create the customer-managed data key and its policy/rotation; the stack grants this key to the stack roles."
+        },
+        {
+          "actions": [
+            "kms:CreateAlias",
+            "kms:DeleteAlias",
+            "kms:DescribeKey",
+            "kms:UpdateAlias"
+          ],
+          "resources": [
+            "arn:aws:kms:{region}:{account}:alias/{prefix}-data"
+          ],
+          "probes": [
+            "arn:aws:kms:{region}:{account}:alias/{prefix}-data"
+          ],
+          "why": "Create/update the alias alias/{prefix}-data for the data key."
+        }
+      ]
+    },
+    {
+      "id": "cloudwatch",
+      "title": "CloudWatch - alarms",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::CloudWatch::Alarm"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "cloudwatch:PutMetricAlarm",
+            "cloudwatch:DescribeAlarms",
+            "cloudwatch:DeleteAlarms"
+          ],
+          "resources": [
+            "arn:aws:cloudwatch:{region}:{account}:alarm:{prefix}-*"
+          ],
+          "probes": [
+            "arn:aws:cloudwatch:{region}:{account}:alarm:{prefix}-probe"
+          ],
+          "why": "Create/update the alarms stack (throttles, errors, p99 latency, stream iterator age)."
+        }
+      ]
+    },
+    {
+      "id": "logs",
+      "title": "CloudWatch Logs - Lambda log groups",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::Logs::LogGroup"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "logs:CreateLogGroup",
+            "logs:DeleteLogGroup",
+            "logs:PutRetentionPolicy",
+            "logs:DeleteRetentionPolicy"
+          ],
+          "resources": [
+            "arn:aws:logs:{region}:{account}:log-group:/aws/lambda/{prefix}-*"
+          ],
+          "probes": [
+            "arn:aws:logs:{region}:{account}:log-group:/aws/lambda/{prefix}-probe"
+          ],
+          "why": "Create the Lambda log groups with their retention."
+        }
+      ]
+    },
+    {
+      "id": "sns",
+      "title": "SNS - alert topic and email subscription",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::SNS::Topic",
+        "AWS::SNS::Subscription"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "sns:CreateTopic",
+            "sns:DeleteTopic",
+            "sns:GetTopicAttributes",
+            "sns:SetTopicAttributes",
+            "sns:Subscribe",
+            "sns:Unsubscribe"
+          ],
+          "resources": [
+            "arn:aws:sns:{region}:{account}:{prefix}-*"
+          ],
+          "probes": [
+            "arn:aws:sns:{region}:{account}:{prefix}-alerts"
+          ],
+          "why": "Create the alerts topic and its email subscription (the address still has to confirm the email)."
+        }
+      ]
+    },
+    {
+      "id": "sqs",
+      "title": "SQS - alert-failures DLQ",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::SQS::Queue",
+        "AWS::SQS::QueuePolicy"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "sqs:CreateQueue",
+            "sqs:DeleteQueue",
+            "sqs:GetQueueAttributes",
+            "sqs:SetQueueAttributes",
+            "sqs:GetQueueUrl"
+          ],
+          "resources": [
+            "arn:aws:sqs:{region}:{account}:{prefix}-*"
+          ],
+          "probes": [
+            "arn:aws:sqs:{region}:{account}:{prefix}-probe"
+          ],
+          "why": "Create the conflict notifier dead-letter queue and its policy."
+        }
+      ]
+    },
+    {
+      "id": "iot",
+      "title": "IoT - legacy controller role alias",
+      "stage": "deploy",
+      "cfn_types": [
+        "AWS::IoT::RoleAlias"
+      ],
+      "entries": [
+        {
+          "actions": [
+            "iot:CreateRoleAlias",
+            "iot:DescribeRoleAlias",
+            "iot:UpdateRoleAlias",
+            "iot:DeleteRoleAlias"
+          ],
+          "resources": [
+            "arn:aws:iot:{region}:{account}:rolealias/{prefix}-*"
+          ],
+          "probes": [
+            "arn:aws:iot:{region}:{account}:rolealias/{prefix}-probe"
+          ],
+          "why": "The API stack still creates the legacy digilux-ir-controller role alias."
+        }
+      ]
+    },
+    {
+      "id": "post-deploy",
+      "title": "Post-deploy configuration and secrets",
+      "stage": "post-deploy",
+      "cfn_types": [],
+      "entries": [
+        {
+          "actions": [
+            "secretsmanager:CreateSecret",
+            "secretsmanager:DescribeSecret",
+            "secretsmanager:TagResource"
+          ],
+          "resources": [
+            "arn:aws:secretsmanager:{region}:{account}:secret:{paginationSecret}*"
+          ],
+          "probes": [
+            "arn:aws:secretsmanager:{region}:{account}:secret:{paginationSecret}-probe"
+          ],
+          "why": "Create the pagination signing secret (random key) if it does not exist."
+        },
+        {
+          "actions": [
+            "cognito-idp:DescribeUserPool",
+            "cognito-idp:DescribeUserPoolClient",
+            "cognito-idp:UpdateUserPoolClient",
+            "cognito-idp:ListResourceServers",
+            "cognito-idp:DescribeResourceServer"
+          ],
+          "resources": [
+            "arn:aws:cognito-idp:{region}:{account}:userpool/{cognitoUserPoolId}"
+          ],
+          "probes": [
+            "arn:aws:cognito-idp:{region}:{account}:userpool/{cognitoUserPoolId}"
+          ],
+          "why": "Verify the platform pool/client/scopes and add the /review and /docs/oauth2-redirect.html callback URLs to the existing app client after the API URL is known."
+        }
+      ]
+    },
+    {
+      "id": "prerequisites",
+      "title": "Platform prerequisite reads",
+      "stage": "prerequisite",
+      "cfn_types": [],
+      "entries": [
+        {
+          "actions": [
+            "dynamodb:DescribeTable"
+          ],
+          "resources": [
+            "arn:aws:dynamodb:{region}:{account}:table/{deviceDataTable}",
+            "arn:aws:dynamodb:{region}:{account}:table/{deviceInventoryTable}"
+          ],
+          "probes": [
+            "arn:aws:dynamodb:{region}:{account}:table/{deviceDataTable}",
+            "arn:aws:dynamodb:{region}:{account}:table/{deviceInventoryTable}"
+          ],
+          "why": "Confirm the platform device tables that app learn (best-effort ownership check) reads exist."
+        }
+      ]
+    }
+  ]
+}

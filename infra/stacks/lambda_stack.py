@@ -210,17 +210,11 @@ class LambdaStack(Stack):
         }
 
         self.alerts_topic = sns.Topic(self, "IrAlerts", topic_name=f"{prefix}-alerts")
-        # CNF-05: never leave the topic without a recipient. DEV falls back to
-        # the configured default; an empty list fails the synth so a silent
-        # alert channel cannot be deployed by accident.
+        # Alert email recipients are optional (client bundles may deploy
+        # without an email subscription so no manual confirmation is needed).
         recipients = config.get("alertEmails") or []
         if config.get("alertEmail"):
             recipients = [*recipients, config["alertEmail"]]
-        if not recipients:
-            raise ValueError(
-                "No alert recipient configured. Set alertEmails in config/<env>.json "
-                "— a conflict alert topic with no subscriber is a silent failure."
-            )
         for address in sorted(set(recipients)):
             self.alerts_topic.add_subscription(subs.EmailSubscription(address))
 

@@ -58,9 +58,14 @@ def validate_rate_limits(config: dict) -> None:
                     f"rateLimits.{name}.{key} must be a positive integer, got {value!r}")
 
 
-app = cdk.App()
+app = cdk.App(outdir=os.environ.get("IR_SYNTH_OUTDIR") or None)
 env_name = app.node.try_get_context("env") or "dev"
-config = load_config(env_name)
+config_path = os.environ.get("IR_CONFIG_PATH")
+if config_path:
+    with open(config_path) as fh:
+        config = json.load(fh)
+else:
+    config = load_config(env_name)
 validate_rate_limits(config)
 
 prefix = config["namePrefix"]

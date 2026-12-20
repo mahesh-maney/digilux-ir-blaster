@@ -42,6 +42,7 @@ Flutter app ──learn (opaque code)──▶ submissions table (PENDING)
 | `infra/tests/` | Contract, stack, handler and moto integration suites (`run_all.py`) |
 | `infra/postman/` | Dev Postman collection (`digilux-ir-dev`) |
 | `infra/tools/` | `oauth_login.py`, `reset_dev_data.py`, `backfill_manufacturer_ids.py`, local harness |
+| `infra/deploy/` | Client deployment: `build_release.py`, `deploy.py`, `check_permissions.py`, `permissions.json`, runbook, example config |
 | `IR_Blaster_Documentation.md` | Technical reference: requirements, implementation, data model, API, tests, operations |
 
 ## API
@@ -77,9 +78,10 @@ cd infra
 ./.venv/bin/python tests/run_all.py
 ```
 
-All 17 suites run in separate processes (750 checks): validation, handlers,
+All 19 suites run in separate processes (836 checks): validation, handlers,
 middleware, idempotency, moto integration for DynamoDB transactions and
-review, CDK/IAM guarantees, OpenAPI drift, and failure paths.
+review, CDK/IAM guarantees, OpenAPI drift, deployment permission manifest,
+bundle/deployer tests and failure paths.
 
 Dev end-to-end (Postman collection against the deployed dev API):
 
@@ -103,6 +105,37 @@ cd infra
 PATH="$PWD/.venv/bin:$PATH" npx aws-cdk@2 diff -c env=dev --app "./.venv/bin/python app.py"
 PATH="$PWD/.venv/bin:$PATH" npx aws-cdk@2 deploy --all -c env=dev --app "./.venv/bin/python app.py"
 ```
+
+Before deploying to a new (client) account, run the read-only permission
+doctor for the engineer's identity:
+
+```bash
+cd infra
+./.venv/bin/python deploy/check_permissions.py --config config/dev.json --output-dir .local/permission-report
+```
+
+It writes `permission-report.html` and `deployer-policy.json` (missing
+permissions as a least-privilege policy, or the full manifest policy when
+`iam:SimulatePrincipalPolicy` is not permitted). It never writes to AWS.
+
+### Client deployment bundle (zero-touch)
+
+```bash
+# on the Digilux side, per client config:
+cd infra
+./.venv/bin/python deploy/build_release.py --config client.json --out dist/ir-blast-bundle
+```
+
+The bundle contains rewritten CloudFormation templates (no CDK bootstrap),
+packaged assets, the permission manifest and deploy script. On the client call
+the engineer runs only:
+
+```bash
+python deploy.py --dry-run --output-dir ir-deploy-report   # permission gate + plan
+python deploy.py --apply --output-dir ir-deploy-report     # deploy + post-checks
+```
+
+See `infra/deploy/RUNBOOK.md` (also copied into the bundle as `README.md`).
 
 Configuration lives in `infra/config/dev.json`. `tools/reset_dev_data.py`
 (dry-run by default, `--yes` deletes) clears stale rows from the submissions,
