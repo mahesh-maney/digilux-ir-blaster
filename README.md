@@ -82,7 +82,7 @@ cd infra
 ./.venv/bin/python tests/run_all.py
 ```
 
-All 21 suites run in separate processes (899 checks): validation, handlers,
+All 21 suites run in separate processes (901 checks): validation, handlers,
 middleware, idempotency, moto integration for DynamoDB transactions and
 review, submitter-label resolution, CDK/IAM guarantees, platform-API route
 mirror, OpenAPI drift, deployment permission manifest, bundle/deployer tests

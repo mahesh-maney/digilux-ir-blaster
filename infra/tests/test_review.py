@@ -564,7 +564,7 @@ with mock_aws():
     status, _ = reject(upper["submission_id"], reason="x" * 501)
     check("an over-long reason -> 400", status == 400, status)
     check("400s change nothing", row(upper["submission_id"])["review_status"] == "PENDING")
-    for limit in ("0", "101", "abc"):
+    for limit in ("0", "201", "abc"):
         status, _ = call("GET", "/api/v1/ir/submissions", query={"limit": limit})
         check(f"list limit {limit} -> 400", status == 400, status)
     status, _ = call("POST", "/api/v1/ir/submissions", body={})
@@ -1313,22 +1313,31 @@ with mock_aws():
     check("stats learners respect the minimum sample threshold",
           all(r.get("decisions", 0) >= stats_data.get("learner_min_sample", 10)
               for r in stats_data.get("learners", [])), stats_data.get("learners"))
+    overview_tree = stats_data.get("pending_tree") or {}
+    check("stats overview embeds the pending drill-down tree",
+          overview_tree.get("view") == "pending"
+          and overview_tree.get("total") == kpis_data.get("pending_total")
+          and any(m.get("name") == "Acme"
+                  for m in overview_tree.get("manufacturers", [])),
+          overview_tree.get("total"))
 
     status, body = call("GET", "/api/v1/ir/stats", query={"view": "pending"})
-    check("stats pending breakdown: manufacturers",
-          status == 200 and body["data"]["level"] == "manufacturers"
-          and any(s["name"] == "Acme" for s in body["data"]["slices"]), body)
+    tree = body.get("data") or {}
+    acme_mfr = next((m for m in tree.get("manufacturers", [])
+                     if m.get("name") == "Acme"), None)
+    check("stats pending tree: manufacturers in one response",
+          status == 200 and tree.get("view") == "pending"
+          and acme_mfr is not None and acme_mfr.get("count", 0) > 0, body)
+    tv_node = next((dt for dt in (acme_mfr or {}).get("device_types", [])
+                    if dt.get("name") == "TV"), None)
+    check("stats pending tree: nested device types under Acme",
+          tv_node is not None and tv_node.get("count", 0) > 0, acme_mfr)
+    check("stats pending tree: nested models under Acme/TV",
+          bool(tv_node and tv_node.get("models")), tv_node)
     status, body = call("GET", "/api/v1/ir/stats",
-                        query={"view": "pending", "manufacturer": "Acme"})
-    check("stats pending breakdown: manufacturer -> device types",
-          status == 200 and body["data"]["level"] == "device_types"
-          and any(s["name"] == "TV" for s in body["data"]["slices"]), body)
-    status, body = call("GET", "/api/v1/ir/stats",
-                        query={"view": "pending", "manufacturer": "Acme",
-                               "device_type": "TV"})
-    check("stats pending breakdown: device type -> models",
-          status == 200 and body["data"]["level"] == "models"
-          and body["data"]["slices"], body)
+                        query={"view": "pending", "refresh": "1"})
+    check("stats pending tree supports cache bypass (refresh=1)",
+          status == 200 and body["data"]["view"] == "pending", body)
     status, body = call("GET", "/api/v1/ir/stats",
                         query={"view": "overview", "range": "1d"})
     check("stats rejects an unsupported range", status == 400, body)

@@ -44,7 +44,7 @@ from ir_shared.validators import (
 
 BULK_MAX = 50
 PAGE_DEFAULT = 50
-PAGE_MAX = 100
+PAGE_MAX = 200
 LIST_ROUTE = "submissions"
 
 
@@ -323,12 +323,13 @@ def _dispatch(request):
             raise errors.AppError("INVALID_REQUEST", "Unsupported method")
         query = request.query or {}
         view = str(query.get("view") or "overview").strip().lower()
+        force = str(query.get("refresh") or "").strip().lower() in ("1", "true", "yes")
         if view == "overview":
             roles = request.identity.get("roles") or set()
-            return stats.overview(query.get("range"), include_people=("review" in roles))
+            return stats.overview(query.get("range"), include_people=("review" in roles),
+                                  force=force)
         if view == "pending":
-            return stats.pending_breakdown(query.get("manufacturer"),
-                                           query.get("device_type"))
+            return stats.pending_tree(force=force)
         raise errors.AppError("INVALID_REQUEST", "view must be overview or pending",
                               details={"field": "view", "allowed": ["overview", "pending"]})
     if resource.endswith("/submissions/bulk"):

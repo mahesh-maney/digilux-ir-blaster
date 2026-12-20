@@ -482,11 +482,9 @@ const state = {
   search: "", filters: {}, openFilter: null, sort: { key: "first_submitted_at", dir: "asc" },
   selected: new Set(), rowErrors: {}, page: 1, pageSize: 50, loadedAt: null,
   dashboard: {
-    range: "30d", loading: false, error: "", data: null,
-    mfr: null, dt: null, models: null,
+    range: "30d", loading: false, error: "", data: null, tree: null,
     selected: { manufacturer: null, device_type: null },
-    drillLoading: false, drillError: "",
-    seq: 0, bseq: 0,
+    drillError: "", seq: 0,
   },
 };
 
@@ -614,7 +612,7 @@ async function loadAll() {
   try {
     let token = null, rows = [];
     do {
-      const qs = new URLSearchParams({ status: state.status, limit: "100" });
+      const qs = new URLSearchParams({ status: state.status, limit: "200" });
       if (token) qs.set("next_token", token);
       const data = await api("GET", "/submissions?" + qs);
       if (seq !== loadSeq) return;
@@ -748,7 +746,7 @@ function showApp() {
 function openDashboard() {
   state.view = "dashboard";
   history.pushState({}, "", location.pathname);
-  if (state.dashboard.data) { render(); loadDashboard(); }
+  if (state.dashboard.data && state.dashboard.tree) render();
   else loadDashboard();
 }
 
@@ -822,115 +820,53 @@ function appHeader(active) {
     el("button", { onclick: () => signOut() }, "Sign out"));
 }
 
-async function loadDashboard() {
+function normalizeDashboardSelection(tree, prev) {
+  const mfrs = (tree && tree.manufacturers) || [];
+  if (!mfrs.length) return { manufacturer: null, device_type: null };
+  const mfr = mfrs.find(m => m.name === prev.manufacturer) || mfrs[0];
+  const dts = mfr.device_types || [];
+  const dt = dts.find(t => t.name === prev.device_type) || dts[0];
+  return { manufacturer: mfr.name, device_type: dt ? dt.name : null };
+}
+
+async function loadDashboard(force) {
   const d = state.dashboard;
   const seq = ++d.seq;
-  d.loading = true; d.error = "";
-  if (!d.data) render();
+  d.loading = true; d.error = ""; d.drillError = "";
+  render();
   try {
-    const data = await api("GET", "/stats?view=overview&range=" + encodeURIComponent(d.range));
+    const refresh = force ? "&refresh=1" : "";
+    const data = await api("GET",
+      "/stats?view=overview&range=" + encodeURIComponent(d.range) + refresh);
     if (seq !== d.seq) return;
     d.data = data;
+    d.tree = data.pending_tree || null;
+    d.selected = normalizeDashboardSelection(d.tree, d.selected);
   } catch (e) {
     if (seq !== d.seq) return;
     if (e.code === "REVIEWER_NOT_AUTHORIZED") return showNoAccess();
-    d.error = e.message;
+    if (d.data) d.drillError = e.message || "Dashboard refresh failed";
+    else d.error = e.message || "Dashboard unavailable";
   }
   if (seq !== d.seq) return;
   d.loading = false;
   render();
-  await loadCascade();
-  render();
 }
 
-async function loadCascade() {
+function selectDashboardManufacturer(name) {
   const d = state.dashboard;
-  const seq = ++d.bseq;
-  const prevMfr = d.selected.manufacturer;
-  const prevDt = d.selected.device_type;
-  d.drillLoading = true; d.drillError = "";
-  try {
-    let data = await api("GET", "/stats?view=pending");
-    if (seq !== d.bseq) return;
-    d.mfr = data;
-    const mfrs = data.slices || [];
-    if (!mfrs.length) {
-      d.dt = null; d.models = null;
-      d.selected = { manufacturer: null, device_type: null };
-      return;
-    }
-    const chosenMfr = mfrs.find(s => s.name === prevMfr) || mfrs[0];
-    d.selected = { manufacturer: chosenMfr.name, device_type: null };
-    data = await api("GET", "/stats?" + new URLSearchParams({
-      view: "pending", manufacturer: chosenMfr.name }).toString());
-    if (seq !== d.bseq) return;
-    d.dt = data;
-    const dts = data.slices || [];
-    if (!dts.length) { d.models = null; return; }
-    const chosenDt = dts.find(s => s.name === prevDt) || dts[0];
-    d.selected.device_type = chosenDt.name;
-    data = await api("GET", "/stats?" + new URLSearchParams({
-      view: "pending", manufacturer: chosenMfr.name, device_type: chosenDt.name }).toString());
-    if (seq !== d.bseq) return;
-    d.models = data;
-  } catch (e) {
-    if (seq !== d.bseq) return;
-    d.drillError = e.message;
-  } finally {
-    if (seq === d.bseq) d.drillLoading = false;
-  }
-}
-
-async function selectDashboardManufacturer(name) {
-  const d = state.dashboard;
-  if (d.selected.manufacturer === name && d.dt) return;
-  const seq = ++d.bseq;
-  d.selected = { manufacturer: name, device_type: null };
-  d.dt = null; d.models = null; d.drillLoading = true; d.drillError = "";
-  render();
-  try {
-    let data = await api("GET", "/stats?" + new URLSearchParams({
-      view: "pending", manufacturer: name }).toString());
-    if (seq !== d.bseq) return;
-    d.dt = data;
-    const dts = data.slices || [];
-    if (dts.length) {
-      d.selected.device_type = dts[0].name;
-      render();
-      data = await api("GET", "/stats?" + new URLSearchParams({
-        view: "pending", manufacturer: name, device_type: dts[0].name }).toString());
-      if (seq !== d.bseq) return;
-      d.models = data;
-    }
-  } catch (e) {
-    if (seq !== d.bseq) return;
-    d.drillError = e.message;
-  } finally {
-    if (seq === d.bseq) d.drillLoading = false;
-  }
-  render();
-}
-
-async function selectDashboardDeviceType(name) {
-  const d = state.dashboard;
-  const mfr = d.selected.manufacturer;
+  const mfr = ((d.tree && d.tree.manufacturers) || []).find(m => m.name === name);
   if (!mfr) return;
-  if (d.selected.device_type === name && d.models) return;
-  const seq = ++d.bseq;
-  d.selected.device_type = name;
-  d.models = null; d.drillLoading = true; d.drillError = "";
+  const dts = mfr.device_types || [];
+  d.selected = { manufacturer: mfr.name,
+                 device_type: dts.length ? dts[0].name : null };
   render();
-  try {
-    const data = await api("GET", "/stats?" + new URLSearchParams({
-      view: "pending", manufacturer: mfr, device_type: name }).toString());
-    if (seq !== d.bseq) return;
-    d.models = data;
-  } catch (e) {
-    if (seq !== d.bseq) return;
-    d.drillError = e.message;
-  } finally {
-    if (seq === d.bseq) d.drillLoading = false;
-  }
+}
+
+function selectDashboardDeviceType(name) {
+  const d = state.dashboard;
+  if (!d.selected.manufacturer) return;
+  d.selected.device_type = name;
   render();
 }
 
@@ -1113,6 +1049,7 @@ function columnHeader(title, context, total) {
 
 function renderCascadeCard() {
   const d = state.dashboard;
+  const tree = d.tree;
   const sel = d.selected;
   const card = el("div", { class: "dash-card cascade-card" });
   const crumbs = ["All manufacturers", sel.manufacturer, sel.device_type].filter(Boolean);
@@ -1125,25 +1062,34 @@ function renderCascadeCard() {
     el("button", { class: "link", onclick: () => openQueue() }, "Open full queue →")));
   if (d.drillError) card.append(el("div", { class: "msg error" }, d.drillError));
 
+  const mfrNodes = (tree && tree.manufacturers) || [];
+  const mfrNode = mfrNodes.find(m => m.name === sel.manufacturer) || null;
+  const dtNodes = mfrNode ? (mfrNode.device_types || []) : [];
+  const dtNode = dtNodes.find(t => t.name === sel.device_type) || null;
+  const modelNodes = dtNode ? (dtNode.models || []) : [];
+  const loadingTree = !tree && d.loading;
+
   const cols = el("div", { class: "cascade" });
   const left = el("section", { class: "cascade-col" });
   left.append(columnHeader("Manufacturer", "Select to filter device types",
-    d.mfr ? d.mfr.total : null));
-  if (!d.mfr && d.drillLoading) left.append(skeletonLines(6));
-  else if (d.mfr && d.mfr.slices && d.mfr.slices.length) {
-    left.append(donutChart(d.mfr.slices, { unit: "pending", selected: sel.manufacturer,
-      ariaLabel: "Pending submissions by manufacturer",
-      onSelect: name => selectDashboardManufacturer(name) }));
+    tree ? tree.total : null));
+  if (loadingTree) left.append(skeletonLines(6));
+  else if (mfrNodes.length) {
+    left.append(donutChart(mfrNodes.map(m => ({ name: m.name, count: m.count })),
+      { unit: "pending", selected: sel.manufacturer,
+        ariaLabel: "Pending submissions by manufacturer",
+        onSelect: name => selectDashboardManufacturer(name) }));
   } else left.append(el("div", { class: "empty-state" }, "No pending submissions."));
 
   const mid = el("section", { class: "cascade-col" });
   mid.append(columnHeader("Device type", sel.manufacturer || "Select a manufacturer",
-    d.dt ? d.dt.total : null));
-  if (sel.manufacturer && !d.dt && d.drillLoading) mid.append(skeletonLines(5));
-  else if (d.dt && d.dt.slices && d.dt.slices.length) {
-    mid.append(donutChart(d.dt.slices, { unit: "pending", selected: sel.device_type,
-      ariaLabel: `Pending submissions by device type for ${sel.manufacturer}`,
-      onSelect: name => selectDashboardDeviceType(name) }));
+    mfrNode ? mfrNode.count : null));
+  if (loadingTree) mid.append(skeletonLines(5));
+  else if (dtNodes.length) {
+    mid.append(donutChart(dtNodes.map(t => ({ name: t.name, count: t.count })),
+      { unit: "pending", selected: sel.device_type,
+        ariaLabel: `Pending submissions by device type for ${sel.manufacturer}`,
+        onSelect: name => selectDashboardDeviceType(name) }));
     mid.append(el("button", { class: "link", onclick: () => openQueue({ manufacturer: sel.manufacturer }) },
       `Open queue: ${sel.manufacturer}`));
   } else mid.append(el("div", { class: "empty-state" },
@@ -1152,13 +1098,14 @@ function renderCascadeCard() {
   const right = el("section", { class: "cascade-col" });
   right.append(columnHeader("Models",
     sel.device_type ? `${sel.manufacturer} · ${sel.device_type}` : "Select a device type",
-    d.models ? d.models.total : null));
-  if (sel.device_type && !d.models && d.drillLoading) right.append(skeletonLines(5));
-  else if (d.models && d.models.slices && d.models.slices.length) {
-    right.append(donutChart(d.models.slices, { unit: "pending",
-      ariaLabel: `Pending submissions by model for ${sel.manufacturer} · ${sel.device_type}`,
-      onSelect: model => openQueue({ manufacturer: sel.manufacturer,
-        device_type: sel.device_type, model_number: model }) }));
+    dtNode ? dtNode.count : null));
+  if (loadingTree) right.append(skeletonLines(5));
+  else if (modelNodes.length) {
+    right.append(donutChart(modelNodes.map(m => ({ name: m.name, count: m.count })),
+      { unit: "pending",
+        ariaLabel: `Pending submissions by model for ${sel.manufacturer} · ${sel.device_type}`,
+        onSelect: model => openQueue({ manufacturer: sel.manufacturer,
+          device_type: sel.device_type, model_number: model }) }));
     right.append(el("button", { class: "link",
       onclick: () => openQueue({ manufacturer: sel.manufacturer, device_type: sel.device_type }) },
       `Open queue: ${sel.manufacturer} · ${sel.device_type}`));
@@ -1185,7 +1132,7 @@ function renderDashboard() {
       el("select", { "aria-label": "Date range", onchange: e => setDashRange(e.target.value) },
         [["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"]].map(([value, label]) =>
           el("option", { value, selected: d.range === value || undefined }, label)))),
-    el("button", { onclick: () => loadDashboard(), disabled: d.loading || undefined },
+    el("button", { onclick: () => loadDashboard(true), disabled: d.loading || undefined },
       d.loading ? "Refreshing…" : "Refresh"),
     data ? el("span", { class: "muted" },
       `Updated ${data.generated_at ? fmtDate(data.generated_at) : ""}${data.cache_seconds ? ` · cached up to ${data.cache_seconds}s` : ""}`) : null);

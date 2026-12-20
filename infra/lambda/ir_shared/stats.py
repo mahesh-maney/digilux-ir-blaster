@@ -14,6 +14,7 @@ scans later. Learner/reviewer rates are computed from master rows and rejected
 submissions (approved rows are deleted by design); historical accuracy
 improves as enriched audit events accumulate (submitted_by/queued_at).
 """
+import concurrent.futures
 import os
 import time
 from collections import Counter, defaultdict
@@ -21,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
+from botocore.exceptions import ClientError
 
 from . import device_types, directory, errors, repository, submissions
 
@@ -39,16 +41,16 @@ def reset_cache() -> None:
 
 def _ttl() -> int:
     try:
-        return max(0, int(os.environ.get("STATS_CACHE_SECONDS", "30")))
+        return max(0, int(os.environ.get("STATS_CACHE_SECONDS", "300")))
     except ValueError:
-        return 30
+        return 300
 
 
-def _cached(key, builder):
+def _cached(key, builder, force: bool = False):
     ttl = _ttl()
     now = time.time()
     hit = _cache.get(key)
-    if hit is not None and ttl and now - hit[0] < ttl:
+    if not force and hit is not None and ttl and now - hit[0] < ttl:
         return hit[1]
     value = builder()
     if ttl:
@@ -95,10 +97,26 @@ def _masters():
     return items
 
 
-def _business_audit():
+def _business_audit(since_iso: str | None = None):
     table = _audit_table()
     if table is None:
         return []
+    if since_iso:
+        # Audit SKs start with the UTC timestamp, so a sort-key range query
+        # returns only the requested window instead of scanning the whole table.
+        items = []
+        kwargs = {"KeyConditionExpression":
+                  Key("record_type").eq("BUSINESS") & Key("sk").gte(since_iso)}
+        try:
+            while True:
+                resp = table.query(**kwargs)
+                items.extend(resp.get("Items", []))
+                last = resp.get("LastEvaluatedKey")
+                if not last:
+                    return items
+                kwargs["ExclusiveStartKey"] = last
+        except ClientError:
+            pass
     return _scan(table, FilterExpression=Attr("record_type").eq("BUSINESS"))
 
 
@@ -150,7 +168,8 @@ def _pending_duplicate_stats(pending):
     return clusters, cluster_rows
 
 
-def overview(range_value: str | None = None, include_people: bool = True) -> tuple[dict, str, str, int]:
+def overview(range_value: str | None = None, include_people: bool = True,
+             force: bool = False) -> tuple[dict, str, str, int]:
     raw_range, days = _range_days(range_value)
 
     def build():
@@ -158,12 +177,19 @@ def overview(range_value: str | None = None, include_people: bool = True) -> tup
         start_date = (now - timedelta(days=days - 1)).date()
         dates = [(start_date + timedelta(days=i)).isoformat() for i in range(days)]
         date_set = set(dates)
-        since = dates[0]
+        since_iso = f"{dates[0]}T00:00:00Z"
 
-        pending = _query_status("PENDING")
-        rejected = _query_status("REJECTED")
-        masters = _masters()
-        audit_events = _business_audit()
+        # The four reads are independent: run them concurrently so a cold
+        # stats build costs the slowest source, not the sum of all four.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            f_pending = pool.submit(_query_status, "PENDING")
+            f_rejected = pool.submit(_query_status, "REJECTED")
+            f_masters = pool.submit(_masters)
+            f_audit = pool.submit(_business_audit, since_iso)
+            pending = f_pending.result()
+            rejected = f_rejected.result()
+            masters = f_masters.result()
+            audit_events = f_audit.result()
 
         # ── pending queue health ──────────────────────────────────────────
         queued = [item.get("queued_at") or item.get("first_submitted_at")
@@ -365,58 +391,53 @@ def overview(range_value: str | None = None, include_people: bool = True) -> tup
             "reviewers": reviewer_rows if include_people else [],
             "learners": learner_rows[:50] if include_people else [],
             "learner_min_sample": LEARNER_MIN_SAMPLE,
+            "pending_tree": _build_pending_tree(pending),
         }
 
-    data = _cached(("overview", raw_range, include_people), build)
+    data = _cached(("overview", raw_range, include_people), build, force)
     return (data, "IR_STATS_RETRIEVED", "Dashboard stats retrieved", 200)
 
 
-def pending_breakdown(manufacturer: str | None = None,
-                      device_type: str | None = None) -> tuple[dict, str, str, int]:
-    manufacturer = (manufacturer or "").strip() or None
-    device_type = (device_type or "").strip() or None
-    key = ("pending", manufacturer, device_type)
+def _build_pending_tree(pending):
+    """Nested pending counts: manufacturer -> device types -> models."""
+    mfr_map = {}
+    for item in pending:
+        name = item.get("manufacturer", "")
+        brand = repository.normalize(name)
+        mfr = mfr_map.setdefault(brand, {"name": name, "count": 0,
+                                          "device_types": {}})
+        mfr["count"] += 1
+        dt = device_types.canonical(item.get("device_type", ""))
+        node = mfr["device_types"].setdefault(dt, {"name": dt, "count": 0,
+                                                   "models": {}})
+        node["count"] += 1
+        model = str(item.get("model_number", ""))
+        node["models"][model] = node["models"].get(model, 0) + 1
+    manufacturers = []
+    for brand, mfr in sorted(mfr_map.items(),
+                             key=lambda kv: (-kv[1]["count"], kv[0])):
+        device_types_list = []
+        for dt_key, node in sorted(mfr["device_types"].items(),
+                                   key=lambda kv: (-kv[1]["count"], kv[0])):
+            models = [{"name": model, "count": count}
+                      for model, count in sorted(node["models"].items(),
+                                                 key=lambda kv: (-kv[1], kv[0]))]
+            device_types_list.append({"name": node["name"],
+                                      "count": node["count"],
+                                      "models": models})
+        manufacturers.append({"name": mfr["name"], "count": mfr["count"],
+                              "device_types": device_types_list})
+    return {"view": "pending", "total": len(pending),
+            "manufacturers": manufacturers, "generated_at": _now_iso()}
+
+
+def pending_tree(force: bool = False) -> tuple[dict, str, str, int]:
+    """The whole pending drill-down in one scan: manufacturer -> device
+    types -> models. Kept as a standalone endpoint; the dashboard normally
+    gets the same object inside the overview response."""
 
     def build():
-        pending = _query_status("PENDING")
-        if manufacturer:
-            want = repository.normalize(manufacturer)
-            pending = [i for i in pending
-                       if repository.normalize(i.get("manufacturer", "")) == want]
-        if device_type:
-            want_dt = device_types.canonical(device_type)
-            pending = [i for i in pending
-                       if device_types.canonical(i.get("device_type", "")) == want_dt]
-        if not manufacturer:
-            level = "manufacturers"
-            counts = Counter()
-            names = {}
-            for item in pending:
-                name = item.get("manufacturer", "")
-                brand = repository.normalize(name)
-                names[brand] = names.get(brand) or name
-                counts[brand] += 1
-            slices = [{"name": names[b], "count": c}
-                      for b, c in sorted(counts.items(),
-                                         key=lambda kv: (-kv[1], kv[0]))]
-            return {"view": "pending", "level": level, "slices": slices,
-                    "total": len(pending), "generated_at": _now_iso()}
-        if not device_type:
-            level = "device_types"
-            counts = Counter(device_types.canonical(i.get("device_type", ""))
-                             for i in pending)
-            slices = [{"name": dt, "count": counts[dt]}
-                      for dt in sorted(counts, key=lambda dt: (-counts[dt], dt))]
-            return {"view": "pending", "level": level, "manufacturer": manufacturer,
-                    "slices": slices, "total": len(pending), "generated_at": _now_iso()}
-        level = "models"
-        counts = Counter(i.get("model_number", "") for i in pending)
-        slices = [{"name": model, "count": count}
-                  for model, count in sorted(counts.items(),
-                                             key=lambda kv: (-kv[1], str(kv[0])))]
-        return {"view": "pending", "level": level, "manufacturer": manufacturer,
-                "device_type": device_types.canonical(device_type),
-                "slices": slices, "total": len(pending), "generated_at": _now_iso()}
+        return _build_pending_tree(_query_status("PENDING"))
 
-    data = _cached(key, build)
+    data = _cached(("pending_tree",), build, force)
     return (data, "IR_STATS_RETRIEVED", "Dashboard stats retrieved", 200)
