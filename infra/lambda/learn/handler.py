@@ -184,7 +184,13 @@ def _dispatch(request):
                           "review_status": result["review_status"],
                           "reopened": result["reopened"],
                           "submission_count": result["submission_count"],
-                          "device_count": result["device_count"]})
+                          "device_count": result["device_count"],
+                          "manufacturer": fields["manufacturer"],
+                          "device_type": fields["device_type"],
+                          "model_number": fields["model_number"],
+                          "button_name": button_id,
+                          "learned_button_name": learned_button,
+                          "namespace": namespace})
     metrics.emit("CodeSubmitted", 1, Route=ROUTE)
     applog.info("code submitted for review", request_id=request.request_id,
                 submission_id=result["submission_id"], target=target,

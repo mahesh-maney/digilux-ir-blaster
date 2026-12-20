@@ -54,7 +54,7 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
-from . import applog, errors, repository
+from . import applog, device_types, errors, repository
 from .validators import GENERAL_NAMESPACE
 
 STATUS_INDEX = "status-index"
@@ -512,7 +512,9 @@ def _button_decision(item: dict, button_id: str | None, new_button: dict | None,
 
 def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
             namespace: str | None = None, button_id: str | None = None,
-            new_button: dict | None = None, add_device_type: bool = False) -> dict:
+            new_button: dict | None = None, add_device_type: bool = False,
+            manufacturer: str | None = None, device_type: str | None = None,
+            model_number: str | None = None) -> dict:
     """PENDING -> master written, submission row DELETED, in one transaction.
 
     The master code's namespace is `namespace` when the reviewer gives one;
@@ -520,8 +522,14 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
     (ALREADY_MASTER: approving the same code again doesn't re-tag it).
     The applied namespace is also recorded in the response item.
 
+    Optional `manufacturer`, `device_type` and `model_number` are approval-time
+    corrections: the master, its catalog markers and the response carry the
+    corrected values, while the submitted row is what the device sent. The
+    original values are returned under "corrections" for the audit trail.
+
     Returns {"master_action": INSERTED | ALREADY_MASTER | REPLACED,
-             "previous_master": item or None, "submission": response item}.
+             "previous_master": item or None, "submission": response item,
+             "corrections": {field: {"from": ..., "to": ...}}}.
     """
     item = get(sid)
     if item["review_status"] != "PENDING":
@@ -530,6 +538,32 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
                                        "review_status": item["review_status"],
                                        "reviewed_by": item.get("reviewed_by"),
                                        "reviewed_at": item.get("reviewed_at")})
+
+    original = {"manufacturer": item.get("manufacturer"),
+                "device_type": item.get("device_type"),
+                "model_number": item.get("model_number")}
+    updates = {}
+    if manufacturer is not None and manufacturer.strip() != item.get("manufacturer"):
+        updates["manufacturer"] = manufacturer.strip()
+    if device_type is not None:
+        canonical = device_types.canonical(device_type)
+        if not device_types.is_supported(canonical):
+            raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
+                                  details={"field": "device_type",
+                                           "device_type": device_type})
+        if canonical != item.get("device_type"):
+            updates["device_type"] = canonical
+    if model_number is not None and model_number.strip() != item.get("model_number"):
+        updates["model_number"] = model_number.strip()
+    corrections = {}
+    if updates:
+        item = {**item, **updates}
+        item["catalog_key"] = repository.catalog_key(
+            item["manufacturer"], item["device_type"], item["model_number"])
+        item["brand"] = repository.normalize(item["manufacturer"])
+        for field in ("manufacturer", "device_type", "model_number"):
+            if item.get(field) != original[field]:
+                corrections[field] = {"from": original[field], "to": item.get(field)}
 
     now = repository._now()
     target, op_id, decision, button_writes, legacy = _button_decision(
@@ -622,7 +656,8 @@ def approve(sid: str, reviewer: dict, note: str | None, replace_master: bool,
         updated.pop(stale, None)
     return {"master_action": action,
             "previous_master": master if action == "REPLACED" else None,
-            "button_decision": decision, "submission": updated}
+            "button_decision": decision, "submission": updated,
+            "corrections": corrections}
 
 
 def _explain_lost_race(sid: str, exc: ClientError):

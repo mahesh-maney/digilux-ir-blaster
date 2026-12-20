@@ -31,8 +31,8 @@ Unapproved codes are visible only here: download, GET /codes and the catalog
 read the master table, which only an approval writes.
 """
 from ir_shared import (
-    applog, audit, config, device_types, errors, metrics, middleware, pagination,
-    repository, submissions, validators,
+    applog, audit, config, device_types, directory, errors, metrics, middleware,
+    pagination, repository, stats, submissions, validators,
 )
 from ir_shared.validators import (
     validate_approve,
@@ -48,7 +48,8 @@ PAGE_MAX = 100
 LIST_ROUTE = "submissions"
 
 
-def _summary(item: dict, relation: str) -> dict:
+def _summary(item: dict, relation: str, labels: dict | None = None) -> dict:
+    labels = labels or {}
     return {
         "submission_id": item["submission_id"],
         "review_status": item["review_status"],
@@ -69,8 +70,11 @@ def _summary(item: dict, relation: str) -> dict:
         # even when their model strings differ.
         "code_hash": item.get("code_hash"),
         "submitted_by": item.get("first_submitted_by"),
+        "submitted_by_label": labels.get(item.get("first_submitted_by")),
         "last_submitted_by": item.get("last_submitted_by"),
+        "last_submitted_by_label": labels.get(item.get("last_submitted_by")),
         "user_id": item.get("user_id"),
+        "user_id_label": labels.get(item.get("user_id")),
         "submission_count": int(item.get("submission_count", 0)),
         "device_count": int(item.get("device_count", 0)),
         "first_submitted_at": item.get("first_submitted_at"),
@@ -81,8 +85,21 @@ def _summary(item: dict, relation: str) -> dict:
     }
 
 
+def _item_labels(items) -> dict:
+    subs = []
+    for item in items:
+        if not item:
+            continue
+        for key in ("first_submitted_by", "last_submitted_by", "user_id"):
+            value = item.get(key)
+            if value:
+                subs.append(value)
+    return directory.labels(subs)
+
+
 def _detail(item: dict, master: dict | None) -> dict:
-    data = _summary(item, submissions.compare(item, master))
+    data = _summary(item, submissions.compare(item, master),
+                    _item_labels([item]))
     data.update({
         "button_code": item["button_code"],
         "code_hash": item.get("code_hash"),
@@ -128,7 +145,9 @@ def _list(request):
     items, key = submissions.list_by_status(status, limit, last_key,
                                             brand=brand, device_type=device_type)
     masters = submissions.masters_for(items) if items else {}
-    rows = [_summary(i, submissions.compare(i, masters.get((i["catalog_key"], i["sk"]))))
+    labels = _item_labels(items)
+    rows = [_summary(i, submissions.compare(i, masters.get((i["catalog_key"], i["sk"]))),
+                     labels)
             for i in items]
     return ({"status": status, "submissions": rows, "count": len(rows),
              "next_token": pagination.encode(LIST_ROUTE, query, key) if key else None},
@@ -174,7 +193,10 @@ def _approve_one(request, sid, fields):
                                      fields["replace_master"], fields.get("namespace"),
                                      button_id=fields.get("button_id"),
                                      new_button=fields.get("new_button"),
-                                     add_device_type=fields.get("add_device_type", False))
+                                     add_device_type=fields.get("add_device_type", False),
+                                     manufacturer=fields.get("manufacturer"),
+                                     device_type=fields.get("device_type"),
+                                     model_number=fields.get("model_number"))
     except errors.AppError as exc:
         if exc.code in _STATE_REFUSALS:
             _refused(request, sid, "APPROVE", exc,
@@ -187,7 +209,16 @@ def _approve_one(request, sid, fields):
                "namespace": submissions.namespace_of(item),
                "button_name": item["button_id"], "operation_id": int(item["operation_id"]),
                "learned_button_name": item.get("learned_button_id") or item["button_id"],
-               "button_decision": result["button_decision"]}
+               "button_decision": result["button_decision"],
+               # Decision-attribution fields for dashboard metrics (the
+               # submission row is deleted by this approval).
+               "submitted_by": item.get("first_submitted_by"),
+               "queued_at": item.get("queued_at"),
+               "first_submitted_at": item.get("first_submitted_at"),
+               "last_submitted_at": item.get("last_submitted_at"),
+               "manufacturer": item.get("manufacturer"),
+               "device_type": item.get("device_type"),
+               "model_number": item.get("model_number")}
     if fields.get("new_button"):
         details["new_button"] = fields["new_button"]
     if previous:
@@ -197,6 +228,8 @@ def _approve_one(request, sid, fields):
                         "previous_button_code": previous.get("button_code"),
                         "previous_approved_by": previous.get("approved_by"),
                         "previous_submission_id": previous.get("approved_submission_id")})
+    if result.get("corrections"):
+        details["corrections"] = result["corrections"]
     audit.record("BUSINESS", "codes:review", "APPROVED", actor=request.actor,
                  target=_target(item), request_id=request.request_id, details=details)
     metrics.emit("SubmissionApproved", 1, Route="review")
@@ -227,7 +260,15 @@ def _reject_one(request, sid, fields):
     audit.record("BUSINESS", "codes:review", "REJECTED", actor=request.actor,
                  target=_target(item), request_id=request.request_id,
                  details={"submission_id": sid, "reason": fields["reason"],
-                          "code_hash": item.get("code_hash")})
+                          "code_hash": item.get("code_hash"),
+                          "submitted_by": item.get("first_submitted_by"),
+                          "queued_at": item.get("queued_at"),
+                          "first_submitted_at": item.get("first_submitted_at"),
+                          "last_submitted_at": item.get("last_submitted_at"),
+                          "manufacturer": item.get("manufacturer"),
+                          "device_type": item.get("device_type"),
+                          "model_number": item.get("model_number"),
+                          "button_name": item.get("button_id")})
     metrics.emit("SubmissionRejected", 1, Route="review")
     applog.info("submission rejected", request_id=request.request_id,
                 submission_id=sid, target=_target(item), reviewer=request.actor)
@@ -277,6 +318,19 @@ def _dispatch(request):
         validators.require(request.identity, "review")
     params = request.event.get("pathParameters") or {}
     resource = (request.event.get("resource") or request.event.get("path") or "").rstrip("/")
+    if resource.endswith("/stats"):
+        if request.method != "GET":
+            raise errors.AppError("INVALID_REQUEST", "Unsupported method")
+        query = request.query or {}
+        view = str(query.get("view") or "overview").strip().lower()
+        if view == "overview":
+            roles = request.identity.get("roles") or set()
+            return stats.overview(query.get("range"), include_people=("review" in roles))
+        if view == "pending":
+            return stats.pending_breakdown(query.get("manufacturer"),
+                                           query.get("device_type"))
+        raise errors.AppError("INVALID_REQUEST", "view must be overview or pending",
+                              details={"field": "view", "allowed": ["overview", "pending"]})
     if resource.endswith("/submissions/bulk"):
         if request.method != "POST":
             raise errors.AppError("INVALID_REQUEST", "Unsupported method")

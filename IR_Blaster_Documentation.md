@@ -44,6 +44,8 @@ Out of scope / retired:
 **Deployed account (dev):** AWS account `986906626244`, region `ap-south-1`
 (Mumbai), stage `dev`:
 `https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev`.
+The API routes are also served on the platform custom domain:
+`https://iot.digilux.co.in/smarthome`.
 
 Five CDK stacks (`infra/stacks/`):
 
@@ -51,7 +53,7 @@ Five CDK stacks (`infra/stacks/`):
 |---|---|
 | `digilux-ir-storage` | DynamoDB tables + dedicated KMS key `alias/digilux-ir-data` |
 | `digilux-ir-lambda` | Lambda functions, IAM roles, IoT role alias (legacy), SNS alert topic |
-| `digilux-ir-api` | REST API `/dev` (12 API routes + `/review` + `/docs`), Cognito authorizer, OAuth callback resources |
+| `digilux-ir-api` | REST API `/dev` (12 API routes + `/review` + `/docs`), Cognito authorizer, OAuth callback resources; also mirrors the API routes onto the platform API for `/smarthome` |
 | `digilux-ir-alarms` | CloudWatch alarms for errors, throttles, p99 latency, stream iterator age |
 | `digilux-ir-review-ui` | Private S3 bucket holding the review page and Swagger UI assets |
 
@@ -101,11 +103,17 @@ Every Lambda has scoped `logs:CreateLogStream`/`PutLogEvents` (custom roles do
 not get the basic execution policy automatically), KMS encrypt/decrypt for the
 IR key, and publish-version + `live` alias for rollback by alias repoint.
 
-### 2.3 API routes (REST API `mv3dd0bnf7`, stage `dev`)
+### 2.3 API routes (REST API `mv3dd0bnf7`, stage `dev`; mirrored on platform API `ds6nxf8ac5`, stage `smarthome`)
 
-All API routes use the Cognito authorizer (pool `ap-south-1_h1o8s7257`,
-`digilux-ir-cognito-authorizer`) and declare a single OAuth scope per method
-(API Gateway scope matching is "any of"):
+The 12 `/api/v1/ir/*` routes below exist on both APIs with the same Lambda
+integrations, Cognito scopes and permissions. On the platform API they use
+`digilux-ir-platform-authorizer` (same pool) and are served at
+`https://iot.digilux.co.in/smarthome/api/v1/ir/...`; `/review`, `/docs` and
+the review dashboard's `GET /api/v1/ir/stats` exist only on the dedicated
+API. All API routes use the Cognito authorizer
+(pool `ap-south-1_h1o8s7257`; `digilux-ir-cognito-authorizer` on the
+dedicated API) and declare a single OAuth scope per method (API Gateway scope
+matching is "any of"):
 
 | Method | Path | Scope | Permission in Lambda |
 |---|---|---|---|
@@ -425,11 +433,21 @@ Success codes include `IR_CODE_SUBMITTED` (202), `IR_CODE_ALREADY_APPROVED`
   the access token; refreshes via the token endpoint. Login + callback
   `…/dev/review` are registered on the shared client.
 - Columns: manufacturer, device type, model number, button name (with New
-  button / duplicate badges / learned-as), submitted by (user id), submitted
-  on, compared with master; history columns Reviewed by/on; text search per
-  column, sorting, drawer with code/master detail, duplicate detection by
-  `code_hash` and a "Reject duplicates" batch action. Approve flow includes
-  button decision (keep/correct/add new), replace-master checkbox on
+  button / learned-as), **Duplicates** (other pending rows with the same exact
+  code), **Submissions** (pending rows for the same model+button incl. self,
+  with `(N diff)` when a variant code exists), submitted by (friendly label
+  resolved via Cognito `AdminGetUser`; raw sub in tooltip and searchable),
+  submitted on, compared with master; history columns Reviewed by/on; text
+  search per column, sorting, drawer with code/master detail. The drawer shows all
+  related submissions (exact duplicates by `code_hash` and same model+button
+  codes) as side-by-side cards, defaulting the approve candidate to the latest
+  submission; the reviewer picks the candidate by radio, ticks others to
+  reject, and sees code lines/metadata that differ from the candidate
+  highlighted. Duplicates are never rejected blindly: per-card selection
+  + "Reject selected (n)" with a shared reason. Approve flow includes button
+  decision (keep/correct/add new), optional approval-time corrections of
+  manufacturer, device type, model number and namespace/tag (audited; master
+  written at the corrected target), replace-master checkbox on
   `DIFFERS_FROM_MASTER`, note; bulk approve skips differing-from-master and
   `NEW_BUTTON` rows; bulk reject uses one reason. Viewers are read-only.
 - **`/docs`**: Swagger UI with the OpenAPI 3.1 spec embedded at synth time,

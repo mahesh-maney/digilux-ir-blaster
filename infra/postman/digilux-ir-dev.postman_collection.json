@@ -552,7 +552,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/submissions?status=PENDING",
+              "raw": "{{baseUrl}}/api/v1/ir/submissions?status=PENDING&limit=100",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -560,7 +560,7 @@
                 "api",
                 "v1",
                 "ir",
-                "submissions?status=PENDING"
+                "submissions?status=PENDING&limit=100"
               ]
             },
             "description": ""
@@ -572,9 +572,34 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('the different code is waiting', () => {",
-                  "    const ids = pm.response.json().data.submissions.map(s => s.submission_id);",
-                  "    pm.expect(ids).to.include(pm.collectionVariables.get('otherSubmissionId'));",
+                  "const first = pm.response.json().data;",
+                  "pm.test('list is PENDING submissions', () => {",
+                  "    pm.expect(first.status).to.eql('PENDING');",
+                  "    pm.expect(first.submissions.every(s => s.review_status === 'PENDING')).to.eql(true);",
+                  "});",
+                  "pm.test('the different code is waiting', (done) => {",
+                  "    const want = pm.collectionVariables.get('otherSubmissionId');",
+                  "    const seen = first.submissions.map(s => s.submission_id);",
+                  "    let token = first.next_token;",
+                  "    const step = () => {",
+                  "        if (seen.includes(want)) { done(); return; }",
+                  "        if (!token) {",
+                  "            pm.test('other submission found in PENDING list', () => pm.expect(seen).to.include(want));",
+                  "            done();",
+                  "            return;",
+                  "        }",
+                  "        pm.sendRequest({",
+                  "            url: pm.variables.get('baseUrl') + '/api/v1/ir/submissions?status=PENDING&limit=100&next_token=' + encodeURIComponent(token),",
+                  "            header: { Authorization: pm.variables.get('reviewerAccessToken') }",
+                  "        }, (err, res) => {",
+                  "            if (err || res.code !== 200) { pm.expect.fail('list page failed'); done(); return; }",
+                  "            const d = res.json().data;",
+                  "            d.submissions.forEach(s => seen.push(s.submission_id));",
+                  "            token = d.next_token;",
+                  "            step();",
+                  "        });",
+                  "    };",
+                  "    step();",
                   "});"
                 ]
               }
@@ -3693,7 +3718,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev",
+      "value": "https://iot.digilux.co.in/smarthome",
       "type": "string"
     },
     {

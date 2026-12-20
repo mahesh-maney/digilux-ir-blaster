@@ -541,6 +541,72 @@
         }
       }
     },
+    "/api/v1/ir/stats": {
+      "get": {
+        "summary": "Review dashboard aggregates",
+        "operationId": "getIrStats",
+        "x-scopes": [
+          "smarthome_server/read"
+        ],
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "overview",
+                "pending"
+              ],
+              "default": "overview"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d",
+                "90d"
+              ],
+              "default": "30d"
+            }
+          },
+          {
+            "name": "manufacturer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dashboard aggregates"
+          }
+        },
+        "security": [
+          {
+            "cognito": [
+              "smarthome_server/read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/v1/ir/codes": {
       "get": {
         "summary": "Codes for a model (same selection rules as download)",
@@ -891,6 +957,18 @@
                   },
                   "new_button": {
                     "type": "object"
+                  },
+                  "manufacturer": {
+                    "type": "string",
+                    "description": "Optional approval-time correction of the manufacturer (original value is kept in the audit log)."
+                  },
+                  "device_type": {
+                    "type": "string",
+                    "description": "Optional approval-time correction of the device type (canonical name or endpoint code)."
+                  },
+                  "model_number": {
+                    "type": "string",
+                    "description": "Optional approval-time correction of the model number (original value is kept in the audit log)."
                   }
                 }
               }

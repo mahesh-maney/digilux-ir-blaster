@@ -79,6 +79,21 @@ def validate_config(config: dict) -> None:
     viewers = config.get("reviewViewers")
     if viewers is not None and not isinstance(viewers, list):
         raise ValueError("reviewViewers must be a list")
+    platform = config.get("platformApi")
+    if platform is not None:
+        if not isinstance(platform, dict):
+            raise ValueError("platformApi must be an object")
+        for key in ("domainName", "basePath", "restApiId", "rootResourceId",
+                    "v1ResourceId", "stageName"):
+            if not isinstance(platform.get(key), str) or not platform[key].strip():
+                raise ValueError(f"platformApi.{key} must be a non-empty string")
+    review = config.get("reviewDomain")
+    if review is not None:
+        if not isinstance(review, dict):
+            raise ValueError("reviewDomain must be an object")
+        for key in ("domainName", "certificateArn"):
+            if not isinstance(review.get(key), str) or not review[key].strip():
+                raise ValueError(f"reviewDomain.{key} must be a non-empty string")
 
 
 def merge_config(client_config: dict, base_path=DEFAULT_BASE_CONFIG) -> dict:
@@ -93,6 +108,13 @@ def merge_config(client_config: dict, base_path=DEFAULT_BASE_CONFIG) -> dict:
     # them and the client gets none.
     merged["alertEmails"] = list(client_config.get("alertEmails", []))
     merged["reviewViewers"] = list(client_config.get("reviewViewers", []))
+    # The platform API ids in the dev defaults belong to the Digilux account;
+    # a client bundle mirrors routes onto a platform API only if it supplies
+    # its own platformApi block. The reviewDomain cert/domain are account
+    # specific for the same reason.
+    for key in ("platformApi", "reviewDomain"):
+        if key not in client_config:
+            merged.pop(key, None)
     validate_config(merged)
     return merged
 

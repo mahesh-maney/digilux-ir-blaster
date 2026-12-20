@@ -65,6 +65,24 @@ minimal = br.merge_config({k: v for k, v in CLIENT_CONFIG.items()
 check("omitted alertEmails/reviewViewers never inherit dev values",
       minimal["alertEmails"] == [] and minimal["reviewViewers"] == [],
       (minimal.get("alertEmails"), minimal.get("reviewViewers")))
+check("dev platformApi never leaks into a client bundle",
+      "platformApi" not in minimal, minimal.get("platformApi"))
+check("dev reviewDomain never leaks into a client bundle",
+      "reviewDomain" not in minimal, minimal.get("reviewDomain"))
+review_domain = {"domainName": "review.example.com",
+                 "certificateArn": "arn:aws:acm:ap-south-1:123456789012:certificate/x"}
+with_review_domain = br.merge_config(
+    {**CLIENT_CONFIG, "reviewDomain": review_domain}, BASE)
+check("a client reviewDomain is kept when supplied",
+      with_review_domain.get("reviewDomain") == review_domain,
+      with_review_domain.get("reviewDomain"))
+client_platform = {"domainName": "api.example.com", "basePath": "smarthome",
+                   "restApiId": "abc123", "rootResourceId": "r1",
+                   "v1ResourceId": "r2", "stageName": "prod"}
+with_platform = br.merge_config({**CLIENT_CONFIG, "platformApi": client_platform}, BASE)
+check("a client platformApi is kept when supplied",
+      with_platform.get("platformApi") == client_platform,
+      with_platform.get("platformApi"))
 check("assets bucket derives from prefix/account/region",
       br.assets_bucket_name(merged)
       == f"{PREFIX}-assets-{ACCOUNT}-{REGION}")
@@ -79,6 +97,8 @@ for label, bad in (
         ("bad region", {**CLIENT_CONFIG, "region": "not-a-region"}),
         ("bad prefix", {**CLIENT_CONFIG, "namePrefix": "Bad Prefix"}),
         ("bad emails", {**CLIENT_CONFIG, "alertEmails": ["nope"]}),
+        ("bad platformApi", {**CLIENT_CONFIG, "platformApi": {"restApiId": "x"}}),
+        ("bad reviewDomain", {**CLIENT_CONFIG, "reviewDomain": {"domainName": "x"}}),
         ("private key", {**CLIENT_CONFIG, "_secret": "x"})):
     try:
         br.merge_config(bad, BASE)

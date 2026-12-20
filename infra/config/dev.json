@@ -7,6 +7,18 @@
   "readScope": "smarthome_server/read",
   "writeScope": "smarthome_server/write",
   "apiStageName": "dev",
+  "platformApi": {
+    "domainName": "iot.digilux.co.in",
+    "basePath": "smarthome",
+    "restApiId": "ds6nxf8ac5",
+    "rootResourceId": "ws565z0snf",
+    "v1ResourceId": "ysnf49",
+    "stageName": "smarthome"
+  },
+  "reviewDomain": {
+    "domainName": "ir-codes.digilux.co.in",
+    "certificateArn": "arn:aws:acm:ap-south-1:986906626244:certificate/773964cb-6b49-44a3-b493-c7575964b4f3"
+  },
   "lambdaRuntime": "python3.12",
   "logRetentionDays": 30,
   "readRateLimit": 20,

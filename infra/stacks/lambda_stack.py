@@ -422,7 +422,21 @@ class LambdaStack(Stack):
         secret_arn_action(review_role)
         grant_logging(review_role)
         grant_kms(review_role)
-        self.review_fn = make_fn("Review", "review.handler.handler", review_role)
+        # The review page shows friendly submitter labels (email by default)
+        # instead of raw Cognito sub UUIDs. Read-only, scoped to the shared pool.
+        review_env = {}
+        if config.get("cognitoUserPoolId"):
+            review_env = {
+                "COGNITO_USER_POOL_ID": config["cognitoUserPoolId"],
+                "USER_LABEL_ATTRIBUTE": config.get("userLabelAttribute", "email"),
+            }
+            review_role.add_to_policy(iam.PolicyStatement(
+                actions=["cognito-idp:AdminGetUser"],
+                resources=[f"arn:aws:cognito-idp:{self.region}:{self.account}:"
+                           f"userpool/{config['cognitoUserPoolId']}"],
+            ))
+        self.review_fn = make_fn("Review", "review.handler.handler", review_role,
+                                 env=review_env)
 
         # ── dictionary bootstrap (custom resource) ─────────────────────────
         bootstrap_role = iam.Role(self, "BootstrapRole",

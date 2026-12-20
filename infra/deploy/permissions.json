@@ -203,7 +203,7 @@
     },
     {
       "id": "apigateway",
-      "title": "API Gateway - REST API, authorizer, resources, methods, stage",
+      "title": "API Gateway - REST API, authorizer, resources, methods, stage, custom domain",
       "stage": "deploy",
       "cfn_types": [
         "AWS::ApiGateway::RestApi",
@@ -211,7 +211,9 @@
         "AWS::ApiGateway::Resource",
         "AWS::ApiGateway::Method",
         "AWS::ApiGateway::Deployment",
-        "AWS::ApiGateway::Stage"
+        "AWS::ApiGateway::Stage",
+        "AWS::ApiGateway::DomainName",
+        "AWS::ApiGateway::BasePathMapping"
       ],
       "entries": [
         {
@@ -232,6 +234,24 @@
             "arn:aws:apigateway:{region}::/restapis/probe/*"
           ],
           "why": "Create/update the IR REST API (routes, Cognito authorizer, deployment, dev stage) including the /review and /docs S3 integrations."
+        },
+        {
+          "actions": [
+            "apigateway:GET",
+            "apigateway:POST",
+            "apigateway:PATCH",
+            "apigateway:DELETE"
+          ],
+          "resources": [
+            "arn:aws:apigateway:{region}::/domainnames",
+            "arn:aws:apigateway:{region}::/domainnames/*",
+            "arn:aws:apigateway:{region}::/domainnames/*/basepathmappings"
+          ],
+          "probes": [
+            "arn:aws:apigateway:{region}::/domainnames/probe",
+            "arn:aws:apigateway:{region}::/domainnames/probe/basepathmappings"
+          ],
+          "why": "Create the optional review custom domain and its root base path mapping to the IR API stage."
         }
       ]
     },

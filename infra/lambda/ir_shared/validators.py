@@ -382,10 +382,24 @@ def validate_approve(payload: dict) -> dict:
         raise errors.AppError("INVALID_REQUEST",
                               "Give button_id (an existing button) or new_button, not both",
                               details={"field": "new_button"})
+    manufacturer = _string(payload, "manufacturer", pattern=_IDENT, max_len=128,
+                           required=False)
+    device_type = _string(payload, "device_type", pattern=_IDENT, max_len=64,
+                          required=False)
+    if device_type is not None:
+        device_type = device_types.canonical(device_type)
+        if not device_types.is_supported(device_type):
+            raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
+                                  details={"field": "device_type",
+                                           "device_type": device_type})
+    model_number = _string(payload, "model_number", pattern=_MODEL, max_len=64,
+                           required=False)
     return {"note": _review_text(payload, "note", False), "replace_master": replace,
             "namespace": validate_namespace(payload), "button_id": button_id,
             "add_device_type": add_device_type,
-            "new_button": None if new_button is None else _new_button(new_button)}
+            "new_button": None if new_button is None else _new_button(new_button),
+            "manufacturer": manufacturer, "device_type": device_type,
+            "model_number": model_number}
 
 
 def _new_button(value) -> dict:

@@ -175,6 +175,26 @@ check("review role can write the manufacturer registry",
       {"dynamodb:PutItem", "dynamodb:UpdateItem"} <= review.get(MANUFACTURERS, set()),
       review)
 
+review_cognito = [p for p in of_type(lt, "AWS::IAM::Policy").values()
+                  if '"ReviewRole' in json.dumps(p["Properties"]["Roles"])
+                  and "cognito-idp:AdminGetUser" in json.dumps(p["Properties"]["PolicyDocument"])]
+cognito_stmt = (review_cognito[0]["Properties"]["PolicyDocument"]["Statement"]
+                if review_cognito else [])
+check("review role can read Cognito users for display labels (only AdminGetUser on the pool)",
+      len(review_cognito) == 1
+      and any(
+          (s.get("Action") == "cognito-idp:AdminGetUser" or
+           (isinstance(s.get("Action"), list) and s.get("Action") == ["cognito-idp:AdminGetUser"]))
+          and f"userpool/{config['cognitoUserPoolId']}" in json.dumps(s.get("Resource"))
+          for s in cognito_stmt), cognito_stmt)
+review_env = next((v["Properties"].get("Environment", {}).get("Variables", {})
+                   for v in of_type(lt, "AWS::Lambda::Function").values()
+                   if v["Properties"].get("FunctionName") == "digilux-ir-review"), {})
+check("review Lambda receives the pool id and label attribute",
+      review_env.get("COGNITO_USER_POOL_ID") == config["cognitoUserPoolId"]
+      and review_env.get("USER_LABEL_ATTRIBUTE") == config.get("userLabelAttribute", "email"),
+      review_env)
+
 check("review role can add to the button dictionary (put, update)",
       {"dynamodb:PutItem", "dynamodb:UpdateItem"} <= review.get(BUTTONS, set()), review)
 check("review role can never delete a button",
@@ -281,11 +301,17 @@ def path_of(logical):
 
 
 methods = {}
+platform_methods = {}
 for logical, method in of_type(at, "AWS::ApiGateway::Method").items():
     props = method["Properties"]
     ref = props["ResourceId"].get("Ref")
-    methods[(props["HttpMethod"], path_of(ref))] = (
-        props["AuthorizationType"], logical, props.get("AuthorizationScopes") or [])
+    entry = (props["AuthorizationType"], logical, props.get("AuthorizationScopes") or [])
+    if isinstance(props.get("RestApiId"), dict):
+        methods[(props["HttpMethod"], path_of(ref))] = entry
+    else:
+        # Routes mirrored onto the platform API (custom-domain base path);
+        # their full contract is checked in tests/test_platform_api.py.
+        platform_methods[(props["HttpMethod"], path_of(ref))] = entry
 
 base = "/api/v1/ir/submissions"
 expected = {("GET", base), ("GET", base + "/{submission_id}"),
@@ -381,8 +407,12 @@ check("page deployed as no-cache HTML",
       and dprops.get("SystemMetadata", {}).get("cache-control") == "no-cache",
       dprops.get("SystemMetadata"))
 
-methods = of_type(at, "AWS::ApiGateway::Method")
-resources = of_type(at, "AWS::ApiGateway::Resource")
+# IR API resources only (the platform-API mirror is covered separately in
+# tests/test_platform_api.py).
+methods = {k: v for k, v in of_type(at, "AWS::ApiGateway::Method").items()
+           if isinstance(v["Properties"].get("RestApiId"), dict)}
+resources = {k: v for k, v in of_type(at, "AWS::ApiGateway::Resource").items()
+             if isinstance(v["Properties"].get("RestApiId"), dict)}
 part = {k: v["Properties"]["PathPart"] for k, v in resources.items()}
 page = [m["Properties"] for m in methods.values()
         if part.get(m["Properties"]["ResourceId"].get("Ref")) == "review"]

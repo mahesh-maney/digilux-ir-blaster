@@ -116,6 +116,7 @@ tbody tr.failed td { background: var(--bad-bg); }
 /* drawer and dialogs */
 .scrim { position: fixed; inset: 0; background: rgba(16, 24, 40, .35); z-index: 10; }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100%); background: var(--panel); z-index: 11; display: flex; flex-direction: column; box-shadow: -8px 0 24px rgba(16,24,40,.12); }
+.drawer.wide { width: min(1080px, 100%); }
 .drawer header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
 .drawer header h2 { font-size: 16px; margin: 0; }
 .drawer header .close { margin-left: auto; }
@@ -128,6 +129,88 @@ tbody tr.failed td { background: var(--bad-bg); }
 .codes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
 .codes h3 { font-size: 13px; margin: 0 0 6px; }
 .codes pre { margin: 0; background: #f6f7f9; border: 1px solid var(--line); border-radius: 6px; padding: 10px; overflow: auto; max-height: 260px; font-size: 12px; }
+.compare { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+.compare h3 { font-size: 13px; margin: 0 0 8px; }
+.compare-head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+.compare-head select { max-width: 100%; }
+.compare-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+.compare-pane h4 { margin: 0 0 4px; font-size: 12px; color: var(--muted); }
+.code-box { background: #f6f7f9; border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; max-height: 240px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.code-box .line { white-space: pre; }
+.code-box .line.diff { background: #fde2e1; }
+.related { width: 100%; border-collapse: collapse; font-size: 12px; }
+.related th, .related td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.related tr.primary { background: #eef6ff; }
+.meta-diff { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+.meta-diff th, .meta-diff td { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+.meta-diff td.diff { background: #fff4e5; font-weight: 600; }
+.corr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.corr-grid label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.corr-grid input, .corr-grid select { font: inherit; padding: 5px 7px; }
+.corr-hint { margin: 0 0 6px; font-size: 12px; }
+.corrections { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.corrections summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.corrections .corr-grid { margin-top: 8px; }
+.dup-section { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+.dup-section h3 { font-size: 13px; margin: 0 0 4px; }
+.dup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin-top: 8px; }
+.dup-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--panel); }
+.dup-card.primary { border-color: #2563eb; box-shadow: 0 0 0 1px #2563eb; }
+.dup-card-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; }
+.dup-badges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.dup-card h4 { font-size: 12px; margin: 0 0 4px; color: var(--muted); }
+.dup-meta { display: grid; gap: 3px; margin-bottom: 8px; font-size: 12px; }
+.card-meta-row { display: flex; gap: 6px; justify-content: space-between; border-bottom: 1px dashed var(--line); padding-bottom: 2px; }
+.card-meta-row.diff { background: #fff4e5; font-weight: 600; }
+/* dashboard */
+.viewnav { display: flex; gap: 6px; margin-left: 10px; }
+.viewnav button { font: inherit; }
+.dash { display: grid; gap: 14px; padding: 14px 0 30px; }
+.dash-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.dash-toolbar .spacer { flex: 1; }
+.dash-toolbar label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 3px; }
+.kpi .k-label { font-size: 12px; color: var(--muted); }
+.kpi .k-value { font-size: 26px; font-weight: 650; line-height: 1.1; color: var(--ink); }
+.kpi .k-sub { font-size: 12px; color: var(--muted); }
+.dash-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.dash-card h3 { margin: 0 0 8px; font-size: 14px; }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+.crumb { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; margin-bottom: 8px; }
+.crumb button.link { font-size: 13px; }
+.donut-wrap { display: grid; grid-template-columns: minmax(190px, 240px) 1fr; gap: 14px; align-items: center; }
+@media (max-width: 720px) { .donut-wrap { grid-template-columns: 1fr; } .compare-panes { grid-template-columns: 1fr; } .codes { grid-template-columns: 1fr; } }
+.donut-svg { width: 100%; max-width: 240px; height: auto; display: block; margin: 0 auto; }
+.donut-total { font: 650 26px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--ink); }
+.donut-sub { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--muted); }
+.donut-slice { cursor: pointer; transition: opacity .15s; }
+.donut-slice:hover { opacity: .8; }
+.donut-slice.selected { stroke: var(--ink); stroke-width: 2.5; }
+.legend { display: grid; gap: 3px; font-size: 13px; }
+.legend-row { display: grid; grid-template-columns: 14px 1fr auto auto; gap: 8px; align-items: center; padding: 4px 6px; border: 0; background: transparent; text-align: left; font: inherit; color: var(--ink); border-radius: 6px; }
+button.legend-row { cursor: pointer; }
+button.legend-row:hover { background: #f6f7f9; }
+.legend-row.selected { background: #eef6ff; font-weight: 600; }
+.swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.legend-count { font-variant-numeric: tabular-nums; color: var(--muted); }
+.bar-list { display: grid; gap: 6px; }
+.bar-row { display: grid; grid-template-columns: minmax(120px, 1fr) 3fr auto; gap: 8px; align-items: center; border: 0; background: transparent; padding: 4px 6px; border-radius: 6px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.bar-row:hover { background: #f6f7f9; }
+.bar-track { height: 14px; background: #f1f3f5; border-radius: 4px; overflow: hidden; }
+.bar-fill { height: 100%; background: #257de0; border-radius: 0 4px 4px 0; }
+.bar-val { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+.chart-svg { width: 100%; height: auto; display: block; }
+.chart-grid { stroke: #e7e7e7; stroke-width: 1; }
+.chart-axis { stroke: #c2c2c2; stroke-width: 1; }
+.chart-label { font: 11px system-ui, -apple-system, "Segoe UI", sans-serif; fill: #666; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin: 4px 0 6px; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.rate-pill { font-variant-numeric: tabular-nums; }
+.dash-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dash-table th, .dash-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+.dash-table td.num, .dash-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.empty-state { padding: 18px; text-align: center; color: var(--muted); font-size: 13px; }
 .dialog { position: fixed; z-index: 21; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100% - 32px)); background: var(--panel); border-radius: 12px; padding: 20px; box-shadow: 0 16px 40px rgba(16,24,40,.2); }
 .dialog h2 { font-size: 17px; margin: 0 0 10px; }
 .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -357,9 +440,16 @@ const titleCase = (name) => name.toLowerCase().split("_").filter(Boolean).map(w 
 const COMPARISON = { NO_MASTER: ["New", "new"], SAME_AS_MASTER: ["Same as master", "same"], DIFFERS_FROM_MASTER: ["Differs from master", "differs"] };
 
 const state = {
+  view: "dashboard",
   status: "PENDING", rows: [], loading: false, loadError: "",
   search: "", filters: {}, openFilter: null, sort: { key: "first_submitted_at", dir: "asc" },
   selected: new Set(), rowErrors: {}, page: 1, pageSize: 50, loadedAt: null,
+  dashboard: {
+    range: "30d", loading: false, error: "", data: null,
+    path: { manufacturer: null, device_type: null },
+    breakdown: null, breakdownLoading: false, breakdownError: "",
+    seq: 0, bseq: 0,
+  },
 };
 
 const fmtDate = (iso) => {
@@ -379,10 +469,17 @@ const COLUMNS = [
   { key: "button_name", label: "Button name", search: true,
     render: r => [r.button_name,
       isNewButton(r) && r.review_status === "PENDING" ? el("span", { class: "badge newbtn", title: "Not in the button dictionary: open it to correct or add the button" }, "New button") : null,
-      r._same > 1 && r.review_status === "PENDING" ? el("span", { class: "badge", title: "Other pending submissions share this exact code" }, `${r._same} same`) : null,
       r.learned_button_name && r.learned_button_name !== r.button_name ? el("span", { class: "muted" }, ` (learned as ${r.learned_button_name})`) : null] },
+  { key: "_duplicates", label: "Duplicates", num: true,
+    render: r => r._duplicates > 0
+      ? el("span", { class: "badge same", title: `${r._duplicates} other pending submission${r._duplicates > 1 ? "s" : ""} share this exact code` }, `${r._duplicates}`)
+      : el("span", { class: "muted" }, "—") },
+  { key: "_submissions", label: "Submissions", num: true,
+    render: r => [String(r._submissions),
+      r._variants > 0 ? el("span", { class: "muted", title: `${r._variants} other pending submission${r._variants > 1 ? "s" : ""} for this model and button ${r._variants > 1 ? "have" : "has"} a different code` }, ` (${r._variants} diff)`) : null] },
   { key: "submitted_by", label: "Submitted by", search: true,
-    render: r => [r.submitted_by || ""] },
+    render: r => el("span", { title: r.submitted_by || "" },
+      r.submitted_by_label || shortId(r.submitted_by)) },
   { key: "first_submitted_at", label: "Submitted on",
     render: r => el("span", { title: r.last_submitted_at ? "Latest: " + fmtDate(r.last_submitted_at) : null }, fmtDate(r.first_submitted_at)) },
   { key: "master_comparison", label: "Compared with master",
@@ -402,14 +499,46 @@ function duplicateKey(r) {
 const minChars = (col) => col.minChars || MIN_CHARS;
 
 function filterActive(col, f) {
-  return !!(col.search && f && (f.text || "").trim().length >= minChars(col));
+  if (!col.search || !f) return false;
+  if (f.exact) return !!(f.text || "").trim();
+  return (f.text || "").trim().length >= minChars(col);
 }
 
 function matches(row, col, f) {
-  return String(row[col.key] ?? "").toLowerCase().includes(f.text.trim().toLowerCase());
+  const text = String(row[col.key] ?? "") + " " + String(row[col.key + "_label"] ?? "");
+  return text.toLowerCase().includes(f.text.trim().toLowerCase());
+}
+
+function searchable(row, col) {
+  return String(row[col.key] ?? "") + " " + String(row[col.key + "_label"] ?? "");
+}
+
+// Per-row counts for the queue columns, computed over all loaded rows of the
+// current status. Duplicates = other rows with the exact same code and
+// button; Submissions = pending rows for the same model+button (incl. self);
+// variants = same model+button with a different code.
+function computeDuplicateCounts(rows) {
+  const exact = new Map(), target = new Map(), targetExact = new Map();
+  for (const r of rows) {
+    const dk = duplicateKey(r), tk = sameTargetKey(r), tek = dk + "||" + tk;
+    exact.set(dk, (exact.get(dk) || 0) + 1);
+    target.set(tk, (target.get(tk) || 0) + 1);
+    targetExact.set(tek, (targetExact.get(tek) || 0) + 1);
+  }
+  for (const r of rows) {
+    const dk = duplicateKey(r), tk = sameTargetKey(r);
+    const exactTotal = exact.get(dk) || 1;
+    const targetTotal = target.get(tk) || 1;
+    const exactSameTarget = targetExact.get(dk + "||" + tk) || 1;
+    r._same = exactTotal;
+    r._duplicates = Math.max(0, exactTotal - 1);
+    r._submissions = targetTotal;
+    r._variants = Math.max(0, targetTotal - exactSameTarget);
+  }
 }
 
 function viewRows() {
+  computeDuplicateCounts(state.rows);
   const cols = visibleColumns();
   const q = state.search.trim().toLowerCase();
   let rows = state.rows.filter(r => {
@@ -421,7 +550,7 @@ function viewRows() {
       // The submission ID is not a column (it is the row tooltip), but a
       // pasted ID still finds its row.
       return r.submission_id.toLowerCase().includes(q)
-        || cols.some(c => c.search && String(r[c.key] ?? "").toLowerCase().includes(q));
+        || cols.some(c => c.search && searchable(r, c).toLowerCase().includes(q));
     }
     return true;
   });
@@ -436,12 +565,6 @@ function viewRows() {
       return x.localeCompare(y, undefined, { sensitivity: "base", numeric: true }) * mul;
     });
   }
-  const same = new Map();
-  for (const r of state.rows) {
-    const k = duplicateKey(r);
-    same.set(k, (same.get(k) || 0) + 1);
-  }
-  for (const r of rows) r._same = same.get(duplicateKey(r)) || 1;
   return rows;
 }
 
@@ -549,11 +672,68 @@ function showNoAccess() {
     el("button", { onclick: () => signOut() }, "Sign out"))));
 }
 
+const QUEUE_FILTER_KEYS = ["manufacturer", "device_type", "model_number"];
+
+function queueFiltersFromUrl(params) {
+  const filters = {};
+  for (const key of QUEUE_FILTER_KEYS) {
+    const value = params.get(key);
+    if (value) filters[key] = value;
+  }
+  return filters;
+}
+
+function applyUrlState() {
+  const params = new URLSearchParams(location.search);
+  const wantsQueue = params.get("view") === "queue"
+    || QUEUE_FILTER_KEYS.some(k => params.has(k));
+  if (wantsQueue) {
+    state.view = "queue";
+    state.filters = {};
+    for (const [key, value] of Object.entries(queueFiltersFromUrl(params))) {
+      state.filters[key] = { text: value, exact: true };
+    }
+    state.search = ""; state.status = "PENDING"; state.page = 1;
+    loadAll();
+  } else {
+    state.view = "dashboard";
+    loadDashboard();
+  }
+}
+
 function showApp() {
   state.canReview = canReview();
   state.selected.clear(); state.rowErrors = {};
+  applyUrlState();
+}
+
+function openDashboard() {
+  state.view = "dashboard";
+  history.pushState({}, "", location.pathname);
+  if (state.dashboard.data) { render(); loadDashboard(); }
+  else loadDashboard();
+}
+
+function openQueue(filters) {
+  state.view = "queue";
+  state.filters = {};
+  if (filters) {
+    for (const key of QUEUE_FILTER_KEYS) {
+      if (filters[key]) state.filters[key] = { text: String(filters[key]), exact: true };
+    }
+  }
+  state.search = ""; state.status = "PENDING"; state.page = 1;
+  state.selected.clear(); state.rowErrors = {};
+  const params = new URLSearchParams({ view: "queue" });
+  for (const key of QUEUE_FILTER_KEYS) {
+    const f = state.filters[key];
+    if (f && f.text) params.set(key, f.text);
+  }
+  history.pushState({}, "", location.pathname + "?" + params.toString());
   loadAll();
 }
+
+window.addEventListener("popstate", applyUrlState);
 
 let toastTimer;
 function toast(text) {
@@ -564,8 +744,422 @@ function toast(text) {
   toastTimer = setTimeout(() => t.remove(), 6000);
 }
 
+// ── dashboard ──────────────────────────────────────────────────────────────
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CHART_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac",
+                      "#008a17", "#6a4ce2", "#ec4647"];
+const OTHER_COLOR = "#9c9c9c";
+const TREND_COLORS = { learned: "#257de0", approved: "#00b894", rejected: "#f47230" };
+
+function svgNode(tag, attrs, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function formatPct(v) {
+  if (v === null || v === undefined) return "—";
+  return (Number(v) * 100).toFixed(1) + "%";
+}
+function fmtAge(hours) {
+  if (hours === null || hours === undefined) return "—";
+  return hours >= 24 ? (hours / 24).toFixed(1) + "d" : Number(hours).toFixed(1) + "h";
+}
+
+function appHeader(active) {
+  return el("header", { class: "top" },
+    brand("IR code review"),
+    el("nav", { class: "viewnav" },
+      el("button", { class: active === "dashboard" ? "primary" : "link", onclick: () => openDashboard() }, "Dashboard"),
+      el("button", { class: active === "queue" ? "primary" : "link", onclick: () => openQueue() }, "Review queue")),
+    el("span", { class: "who" }, displayName()),
+    state.canReview ? null : el("span", { class: "badge viewonly", title: "You can browse submissions but not approve or reject them." }, "View only"),
+    el("button", { onclick: () => signOut() }, "Sign out"));
+}
+
+async function loadDashboard() {
+  const d = state.dashboard;
+  const seq = ++d.seq;
+  d.loading = true; d.error = "";
+  if (!d.data) render();
+  try {
+    const data = await api("GET", "/stats?view=overview&range=" + encodeURIComponent(d.range));
+    if (seq !== d.seq) return;
+    d.data = data;
+  } catch (e) {
+    if (seq !== d.seq) return;
+    if (e.code === "REVIEWER_NOT_AUTHORIZED") return showNoAccess();
+    d.error = e.message;
+  }
+  if (seq !== d.seq) return;
+  d.loading = false;
+  await loadBreakdown();
+  render();
+}
+
+async function loadBreakdown() {
+  const d = state.dashboard;
+  const seq = ++d.bseq;
+  d.breakdownLoading = true; d.breakdownError = "";
+  const params = new URLSearchParams({ view: "pending" });
+  if (d.path.manufacturer) params.set("manufacturer", d.path.manufacturer);
+  if (d.path.device_type) params.set("device_type", d.path.device_type);
+  try {
+    const data = await api("GET", "/stats?" + params.toString());
+    if (seq !== d.bseq) return;
+    d.breakdown = data;
+  } catch (e) {
+    if (seq !== d.bseq) return;
+    d.breakdownError = e.message;
+  }
+  if (seq === d.bseq) d.breakdownLoading = false;
+}
+
+async function drillDashboard(patch) {
+  const d = state.dashboard;
+  d.path = { ...d.path, ...patch };
+  d.breakdown = null; d.breakdownLoading = true; d.breakdownError = "";
+  render();
+  await loadBreakdown();
+  render();
+}
+
+function setDashRange(value) {
+  state.dashboard.range = value;
+  loadDashboard();
+}
+
+function swatchSvg(color) {
+  return svgNode("svg", { width: 12, height: 12, viewBox: "0 0 12 12", "aria-hidden": "true" },
+    svgNode("rect", { width: 12, height: 12, rx: 3, fill: color }));
+}
+
+function donutChart(slices, opts) {
+  const total = slices.reduce((sum, s) => sum + s.count, 0);
+  if (!total) return el("div", { class: "empty-state" }, "No pending submissions.");
+  let shown = slices;
+  if (slices.length > 8) {
+    const top = slices.slice(0, 7);
+    const rest = slices.slice(7);
+    shown = top.concat([{ name: "Other", count: rest.reduce((s, x) => s + x.count, 0), other: true }]);
+  }
+  const colors = shown.map((s, i) => s.other ? OTHER_COLOR : CHART_COLORS[i % 7]);
+  const size = 240, cx = 120, cy = 120, r0 = 58, r1 = 96;
+  const chart = svgNode("svg", { class: "donut-svg", viewBox: `0 0 ${size} ${size}`, role: "img",
+    "aria-label": (opts && opts.ariaLabel) || "Part-to-whole breakdown" });
+  let angle = -Math.PI / 2;
+  shown.forEach((slice, idx) => {
+    const frac = slice.count / total;
+    const end = angle + frac * Math.PI * 2;
+    const color = colors[idx];
+    let node;
+    if (frac >= 0.999) {
+      node = svgNode("circle", { cx, cy, r: (r0 + r1) / 2, fill: "none", stroke: color,
+        "stroke-width": r1 - r0, class: "donut-slice" });
+    } else {
+      const large = frac > 0.5 ? 1 : 0;
+      const d = [
+        "M", cx + r1 * Math.cos(angle), cy + r1 * Math.sin(angle),
+        "A", r1, r1, 0, large, 1, cx + r1 * Math.cos(end), cy + r1 * Math.sin(end),
+        "L", cx + r0 * Math.cos(end), cy + r0 * Math.sin(end),
+        "A", r0, r0, 0, large, 0, cx + r0 * Math.cos(angle), cy + r0 * Math.sin(angle), "Z",
+      ].join(" ");
+      node = svgNode("path", { d, fill: color, stroke: "#ffffff", "stroke-width": 2,
+        class: "donut-slice" + (opts && opts.selected === slice.name ? " selected" : null) });
+    }
+    node.append(svgNode("title", {}, `${slice.name}: ${slice.count} (${(frac * 100).toFixed(1)}%)`));
+    if (opts && opts.onSelect && !slice.other) {
+      node.setAttribute("role", "button"); node.setAttribute("tabindex", "0");
+      node.addEventListener("click", () => opts.onSelect(slice.name));
+      node.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); opts.onSelect(slice.name); }
+      });
+    }
+    chart.append(node);
+    angle = end;
+  });
+  chart.append(svgNode("text", { x: cx, y: cy - 2, "text-anchor": "middle", class: "donut-total" }, String(total)));
+  chart.append(svgNode("text", { x: cx, y: cy + 16, "text-anchor": "middle", class: "donut-sub" },
+    (opts && opts.unit) || "pending"));
+  const legend = el("div", { class: "legend" }, slices.map(slice => {
+    const shownIdx = shown.findIndex(s => s.name === slice.name);
+    const color = shownIdx >= 0 ? colors[shownIdx] : OTHER_COLOR;
+    const pct = (slice.count / total * 100).toFixed(1) + "%";
+    return el("button", { class: "legend-row" + (opts && opts.selected === slice.name ? " selected" : ""),
+      type: "button", disabled: !opts || !opts.onSelect || slice.other || undefined,
+      onclick: () => opts && opts.onSelect && !slice.other && opts.onSelect(slice.name) },
+      swatchSvg(color), el("span", {}, slice.name),
+      el("span", { class: "legend-count" }, String(slice.count)),
+      el("span", { class: "legend-count" }, pct));
+  }));
+  return el("div", { class: "donut-wrap" }, chart, legend);
+}
+
+function barList(items, opts) {
+  const max = Math.max(1, ...items.map(x => x.count));
+  const total = items.reduce((s, x) => s + x.count, 0);
+  return el("div", { class: "bar-list" }, items.map(item => el("button", {
+    class: "bar-row", type: "button", disabled: !opts || !opts.onSelect || undefined,
+    title: `${item.name}: ${item.count}`,
+    onclick: () => opts && opts.onSelect && opts.onSelect(item.name) },
+    el("span", {}, item.name),
+    svgNode("svg", { class: "chart-svg", viewBox: "0 0 100 14",
+      preserveAspectRatio: "none", height: 14, "aria-hidden": "true" },
+      svgNode("rect", { x: 0, y: 0, width: 100, height: 14, rx: 3, fill: "#eef2f6" }),
+      svgNode("rect", { x: 0, y: 0, width: Math.max(2, item.count / max * 100),
+        height: 14, rx: 3, fill: "#257de0" })),
+    el("span", { class: "bar-val" },
+      `${item.count}${total ? ` · ${(item.count / total * 100).toFixed(1)}%` : ""}`))));
+}
+
+function chartLegend(series) {
+  return el("div", { class: "chart-legend" }, series.map(s =>
+    el("span", {}, swatchSvg(s.color), s.name)));
+}
+
+function lineChart(dates, series, opts) {
+  const options = opts || {};
+  const width = 620, height = 220, padL = 54, padR = 16, padT = 14, padB = 30;
+  const plotW = width - padL - padR, plotH = height - padT - padB;
+  const values = series.flatMap(s => s.values.filter(v => v !== null && v !== undefined));
+  const max = options.maxValue !== undefined
+    ? options.maxValue : Math.max(1, ...values);
+  const n = dates.length;
+  const x = i => padL + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+  const y = v => padT + plotH - (v / max) * plotH;
+  const yFormat = options.yFormat || (v => String(Math.round(v)));
+  const chart = svgNode("svg", { class: "chart-svg", viewBox: `0 0 ${width} ${height}`,
+    role: "img", "aria-label": options.ariaLabel || "Trend chart" });
+  for (let t = 0; t <= 4; t++) {
+    const val = max * t / 4, yy = y(val);
+    chart.append(svgNode("line", { x1: padL, x2: width - padR, y1: yy, y2: yy, class: "chart-grid" }));
+    chart.append(svgNode("text", { x: padL - 8, y: yy + 4, "text-anchor": "end", class: "chart-label" },
+      yFormat(val)));
+  }
+  const step = Math.max(1, Math.ceil(n / 6));
+  for (let i = 0; i < n; i += step) {
+    chart.append(svgNode("text", { x: x(i), y: height - 8, "text-anchor": "middle", class: "chart-label" },
+      String(dates[i]).slice(5)));
+  }
+  series.forEach(s => {
+    let d = "", pen = false;
+    s.values.forEach((v, i) => {
+      if (v === null || v === undefined) { pen = false; return; }
+      d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)} `;
+      pen = true;
+    });
+    if (d) chart.append(svgNode("path", { d, fill: "none", stroke: s.color,
+      "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    s.values.forEach((v, i) => {
+      if (v === null || v === undefined) return;
+      const point = svgNode("circle", { cx: x(i), cy: y(v), r: n <= 31 ? 3 : 2,
+        fill: s.color, stroke: "#ffffff", "stroke-width": 1 });
+      point.append(svgNode("title", {}, `${dates[i]} · ${s.name}: ${yFormat(v)}`));
+      chart.append(point);
+    });
+  });
+  return chart;
+}
+
+function trendTable(trends) {
+  const dates = trends.dates || [];
+  return el("details", { class: "corr-hint" }, el("summary", {}, "View trend data as table"),
+    el("div", { class: "table-wrap" }, el("table", { class: "dash-table" },
+      el("thead", {}, el("tr", {}, ["Date", "Learned", "Approved", "Rejected"].map(h => el("th", {}, h)))),
+      el("tbody", {}, dates.map((date, i) => el("tr", {},
+        el("td", {}, date),
+        el("td", { class: "num" }, String((trends.learned || [])[i] ?? 0)),
+        el("td", { class: "num" }, String((trends.approved || [])[i] ?? 0)),
+        el("td", { class: "num" }, String((trends.rejected || [])[i] ?? 0))))))));
+}
+
+function tableCard(title, columns, rows, emptyMessage) {
+  const card = el("div", { class: "dash-card" }, el("h3", {}, title));
+  if (!rows.length) {
+    card.append(el("div", { class: "empty-state" }, emptyMessage));
+    return card;
+  }
+  card.append(el("div", { class: "table-wrap" }, el("table", { class: "dash-table" },
+    el("thead", {}, el("tr", {}, columns.map(c => el("th", { class: c.num ? "num" : null }, c.label)))),
+    el("tbody", {}, rows.map(row => el("tr", {}, columns.map(c => el("td", { class: c.num ? "num" : null },
+      c.render ? c.render(row) : String(row[c.key] ?? "—")))))))));
+  return card;
+}
+
+function renderBreakdownCard() {
+  const d = state.dashboard;
+  const path = d.path;
+  const card = el("div", { class: "dash-card" }, el("h3", {}, "Pending review queue — drill down"));
+  const crumbs = [el("button", { class: "link", disabled: !path.manufacturer || undefined,
+    onclick: () => drillDashboard({ manufacturer: null, device_type: null }) }, "All manufacturers")];
+  if (path.manufacturer) {
+    crumbs.push(el("span", {}, "›"));
+    crumbs.push(el("button", { class: "link", disabled: !path.device_type || undefined,
+      onclick: () => drillDashboard({ device_type: null }) }, path.manufacturer));
+  }
+  if (path.device_type) {
+    crumbs.push(el("span", {}, "›"));
+    crumbs.push(el("span", {}, path.device_type));
+  }
+  card.append(el("div", { class: "crumb" }, crumbs));
+  if (d.breakdownError) { card.append(el("div", { class: "msg error" }, d.breakdownError)); return card; }
+  if (d.breakdownLoading && !d.breakdown) { card.append(el("div", { class: "empty-state" }, "Loading…")); return card; }
+  const b = d.breakdown;
+  if (!b) return card;
+  if (!b.slices || !b.slices.length) {
+    card.append(el("div", { class: "empty-state" }, "No pending submissions for this selection."));
+    return card;
+  }
+  if (!path.manufacturer) {
+    card.append(el("p", { class: "muted corr-hint" },
+      `Click a manufacturer to see its device types · ${b.total} pending submissions`));
+    card.append(donutChart(b.slices, { unit: "pending", ariaLabel: "Pending submissions by manufacturer",
+      onSelect: name => drillDashboard({ manufacturer: name, device_type: null }) }));
+  } else if (!path.device_type) {
+    card.append(el("p", { class: "muted corr-hint" },
+      `${path.manufacturer}: click a device type to see its models · ${b.total} pending submissions`));
+    card.append(el("button", { class: "link", onclick: () => openQueue({ manufacturer: path.manufacturer }) },
+      `Open queue filtered to ${path.manufacturer}`));
+    card.append(donutChart(b.slices, { unit: "pending", ariaLabel: `Pending submissions by device type for ${path.manufacturer}`,
+      onSelect: name => drillDashboard({ device_type: name }) }));
+  } else {
+    card.append(el("p", { class: "muted corr-hint" },
+      `${path.manufacturer} · ${path.device_type}: click a model to open the review queue filtered to it · ${b.total} pending submissions`));
+    card.append(el("button", { class: "link", onclick: () => openQueue({ manufacturer: path.manufacturer, device_type: path.device_type }) },
+      `Open queue filtered to ${path.manufacturer} · ${path.device_type}`));
+    card.append(barList(b.slices, {
+      onSelect: model => openQueue({ manufacturer: path.manufacturer, device_type: path.device_type, model_number: model }) }));
+  }
+  return card;
+}
+
+function renderDashboard() {
+  const d = state.dashboard;
+  const header = appHeader("dashboard");
+  const main = el("main", { class: "dash" });
+  const data = d.data;
+  const toolbar = el("div", { class: "dash-toolbar" },
+    el("button", { class: "primary", onclick: () => openQueue() },
+      data ? `Review pending (${data.kpis.pending_total})` : "Review queue"),
+    el("span", { class: "spacer" }),
+    el("label", {}, "Range ",
+      el("select", { "aria-label": "Date range", onchange: e => setDashRange(e.target.value) },
+        [["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"]].map(([value, label]) =>
+          el("option", { value, selected: d.range === value || undefined }, label)))),
+    el("button", { onclick: () => loadDashboard(), disabled: d.loading || undefined },
+      d.loading ? "Refreshing…" : "Refresh"),
+    data ? el("span", { class: "muted" },
+      `Updated ${data.generated_at ? fmtDate(data.generated_at) : ""}${data.cache_seconds ? ` · cached up to ${data.cache_seconds}s` : ""}`) : null);
+  main.append(toolbar);
+  if (d.loading && !data) {
+    main.append(el("div", { class: "empty-state" }, "Loading dashboard…"));
+    mount(header, main); return;
+  }
+  if (d.error) {
+    main.append(el("div", { class: "msg error" }, d.error));
+    mount(header, main); return;
+  }
+  if (!data) { mount(header, main); return; }
+  const k = data.kpis || {};
+  const tile = (label, value, sub) => el("div", { class: "kpi" },
+    el("div", { class: "k-label" }, label),
+    el("div", { class: "k-value" }, String(value ?? "—")),
+    sub ? el("div", { class: "k-sub" }, sub) : null);
+  main.append(el("div", { class: "kpi-grid" },
+    tile("Pending submissions", k.pending_total,
+      `Oldest: ${fmtAge(k.oldest_pending_hours)} · ${k.pending_over_24h || 0} over 24h`),
+    tile("Duplicate clusters", k.pending_duplicate_clusters,
+      `${k.pending_duplicate_rows || 0} rows · ${formatPct(k.pending_duplicate_share)} of queue`),
+    tile("New buttons pending", k.pending_new_buttons, "need a dictionary decision"),
+    tile("Decisions", k.decisions_in_range,
+      `${k.approved_in_range || 0} approved · ${k.rejected_in_range || 0} rejected`),
+    tile("Approval rate", formatPct(k.approval_rate),
+      `Rejection rate ${formatPct(k.rejection_rate)}`),
+    tile("Decisions today", k.decisions_today, `Last 7 days: ${k.decisions_7d}`),
+    tile("Catalog", k.catalog_codes,
+      `${k.catalog_models} models · ${k.catalog_manufacturers} manufacturers`)));
+
+  main.append(renderBreakdownCard());
+
+  const trends = data.trends || {};
+  const dates = trends.dates || [];
+  const volumeSeries = [
+    { name: "Learned", color: TREND_COLORS.learned, values: trends.learned || [] },
+    { name: "Approved", color: TREND_COLORS.approved, values: trends.approved || [] },
+    { name: "Rejected", color: TREND_COLORS.rejected, values: trends.rejected || [] },
+  ];
+  const hasVolume = volumeSeries.some(s => s.values.some(v => v > 0));
+  const volumeCard = el("div", { class: "dash-card" }, el("h3", {}, "Learns vs decisions over time"));
+  if (hasVolume) {
+    volumeCard.append(chartLegend(volumeSeries));
+    volumeCard.append(lineChart(dates, volumeSeries, { ariaLabel: "Learns, approvals and rejections per day" }));
+    volumeCard.append(trendTable(trends));
+  } else {
+    volumeCard.append(el("div", { class: "empty-state" }, "No learn or review events in this range."));
+  }
+
+  const rateSeries = [
+    { name: "Approval rate", color: TREND_COLORS.learned, values: trends.approval_rate || [] },
+    { name: "Rejection rate", color: TREND_COLORS.rejected, values: trends.rejection_rate || [] },
+  ];
+  const hasRates = rateSeries.some(s => s.values.some(v => v !== null && v !== undefined));
+  const rateCard = el("div", { class: "dash-card" }, el("h3", {}, "Approval and rejection rate"));
+  if (hasRates) {
+    rateCard.append(chartLegend(rateSeries));
+    rateCard.append(lineChart(dates, rateSeries, { maxValue: 1, yFormat: formatPct,
+      ariaLabel: "Approval and rejection rate per day" }));
+  } else {
+    rateCard.append(el("div", { class: "empty-state" }, "No decided submissions in this range."));
+  }
+  main.append(el("div", { class: "dash-grid" }, volumeCard, rateCard));
+
+  const byType = data.learns_by_device_type || [];
+  const typeCard = el("div", { class: "dash-card" }, el("h3", {}, "Learns by device type"));
+  typeCard.append(byType.length
+    ? barList(byType.map(x => ({ name: x.device_type, count: x.count })), {})
+    : el("div", { class: "empty-state" }, "No learns in this range."));
+
+  const reasons = data.rejection_reasons || [];
+  const reasonCard = el("div", { class: "dash-card" }, el("h3", {}, "Rejection reasons"));
+  reasonCard.append(reasons.length
+    ? barList(reasons.map(x => ({ name: x.reason, count: x.count })), {})
+    : el("div", { class: "empty-state" }, "No rejections in this range."));
+  main.append(el("div", { class: "dash-grid" }, typeCard, reasonCard));
+
+  if (state.canReview) {
+    const reviewerCard = tableCard("Reviewer activity", [
+      { key: "reviewer_label", label: "Reviewer", render: r => r.reviewer_label || shortId(r.reviewer) },
+      { key: "decisions", label: "Decisions", num: true },
+      { key: "approved", label: "Approved", num: true },
+      { key: "rejected", label: "Rejected", num: true },
+      { key: "rejection_rate", label: "Rejection rate", render: r => formatPct(r.rejection_rate) },
+      { key: "replaced", label: "Master replaced", num: true },
+    ], data.reviewers || [], "No reviewer decisions in this range.");
+    const learnerCard = tableCard(
+      `Learner quality signals (min ${data.learner_min_sample} decided)`, [
+        { key: "user_label", label: "Learner", render: r => r.user_label || shortId(r.user_id) },
+        { key: "approved", label: "Approved", num: true },
+        { key: "rejected", label: "Rejected", num: true },
+        { key: "pending", label: "Pending", num: true },
+        { key: "approval_rate", label: "Approval rate", render: r => formatPct(r.approval_rate) },
+        { key: "rejection_rate", label: "Rejection rate", render: r => formatPct(r.rejection_rate) },
+        { key: "duplicate_share", label: "Duplicate share", render: r => formatPct(r.duplicate_share) },
+      ], data.learners || [], `No learners with at least ${data.learner_min_sample} decided submissions yet.`);
+    main.append(el("div", { class: "dash-grid" }, reviewerCard, learnerCard));
+  }
+  mount(header, main);
+}
+
 let pendingFocus = null;
 function render() {
+  if (state.view === "dashboard") { renderDashboard(); return; }
   const rows = viewRows();
   const cols = visibleColumns();
   const pages = Math.max(1, Math.ceil(rows.length / state.pageSize));
@@ -575,11 +1169,7 @@ function render() {
   // Selection and bulk actions exist only for reviewers on the Pending tab.
   const pending = state.status === "PENDING" && state.canReview;
 
-  const header = el("header", { class: "top" },
-    brand("IR code review"),
-    el("span", { class: "who" }, displayName()),
-    state.canReview ? null : el("span", { class: "badge viewonly", title: "You can browse submissions but not approve or reject them." }, "View only"),
-    el("button", { onclick: () => signOut() }, "Sign out"));
+  const header = appHeader("queue");
 
   const tabs = el("div", { class: "tabs", role: "tablist" }, STATUSES.map(([key, label]) =>
     el("button", { role: "tab", "aria-selected": String(state.status === key), onclick: () => {
@@ -892,13 +1482,98 @@ function buttonDecision(d) {
   };
 }
 
+// ── related submissions + code comparison ──────────────────────────────────
+function sameTargetKey(r) {
+  return [r.manufacturer, r.device_type, r.model_number, r.button_name].join("|");
+}
+
+function shortId(id) { return String(id || "").slice(0, 8) + "…"; }
+
+function buildRelatedGroup(d) {
+  const exactKey = duplicateKey(d);
+  const targetKey = sameTargetKey(d);
+  const byId = new Map();
+  for (const r of state.rows) {
+    if (r.review_status && d.review_status && r.review_status !== d.review_status) continue;
+    if (duplicateKey(r) === exactKey || sameTargetKey(r) === targetKey) byId.set(r.submission_id, r);
+  }
+  byId.set(d.submission_id, { ...(byId.get(d.submission_id) || {}), ...d });
+  return [...byId.values()].sort((a, b) =>
+    String(b.last_submitted_at || b.first_submitted_at || "").localeCompare(
+      String(a.last_submitted_at || a.first_submitted_at || "")));
+}
+
+// Line-level diff marks for the two pretty-printed code panes.
+function lineDiffMarks(a, b) {
+  const n = a.length, m = b.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1
+        : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const aMark = new Array(n).fill(false), bMark = new Array(m).fill(false);
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { aMark[i] = true; i++; }
+    else { bMark[j] = true; j++; }
+  }
+  while (i < n) { aMark[i] = true; i++; }
+  while (j < m) { bMark[j] = true; j++; }
+  return { aMark, bMark,
+    equal: !aMark.some(Boolean) && !bMark.some(Boolean) };
+}
+
+function codeLines(code, marks) {
+  const lines = JSON.stringify(code ?? null, null, 2).split("\n");
+  const box = el("div", { class: "code-box" });
+  lines.forEach((line, index) => box.append(
+    el("div", { class: "line" + (marks && marks[index] ? " diff" : "") }, line || " ")));
+  return box;
+}
+
+function correctionNode(primary, draft, onDeviceTypeChange) {
+  const mfr = el("input", { type: "text", maxlength: "128", value: draft.manufacturer,
+    list: "mfr-options", "aria-label": "Manufacturer" });
+  const mfrList = el("datalist", { id: "mfr-options" });
+  api("GET", "/manufacturers?limit=200").then(data => mfrList.replaceChildren(
+    ...(data.manufacturers || []).map(m => el("option", { value: m.name })))).catch(() => {});
+  const supported = Object.keys(ENDPOINT_CODES);
+  const types = supported.includes(draft.device_type) ? supported : [draft.device_type, ...supported];
+  const dt = el("select", { "aria-label": "Device type" },
+    types.map(t => el("option", { value: t, selected: t === draft.device_type || undefined }, t)));
+  const model = el("input", { type: "text", maxlength: "64", value: draft.model_number,
+    "aria-label": "Model number" });
+  const ns = el("input", { type: "text", maxlength: "64", value: draft.namespace,
+    placeholder: "GENERAL", "aria-label": "Namespace or tag" });
+  mfr.addEventListener("input", () => { draft.manufacturer = mfr.value; });
+  dt.addEventListener("change", () => {
+    draft.device_type = dt.value;
+    if (onDeviceTypeChange) onDeviceTypeChange(dt.value);
+  });
+  model.addEventListener("input", () => { draft.model_number = model.value; });
+  ns.addEventListener("input", () => { draft.namespace = ns.value; });
+  return el("details", { class: "corrections" },
+    el("summary", {}, "Edit fields before approving (optional)"),
+    el("p", { class: "muted corr-hint" },
+      "Applied to the master when you approve; the original submission values stay in the audit log."),
+    el("div", { class: "corr-grid" },
+      el("label", {}, "Manufacturer", mfr, mfrList),
+      el("label", {}, "Device type", dt),
+      el("label", {}, "Model number", model),
+      el("label", {}, "Namespace / tag", ns)));
+}
+
 // ── detail drawer ──────────────────────────────────────────────────────────
 async function openDetail(sid) {
   const scrim = el("div", { class: "scrim", onclick: () => close() });
   const bodyNode = el("div", { class: "body" }, el("p", { class: "muted" }, "Loading…"));
   const footer = el("footer", { hidden: true });
+  const headerId = el("span", { class: "mono muted" }, sid);
   const drawer = el("aside", { class: "drawer", role: "dialog", "aria-modal": "true", "aria-label": "Submission details" },
-    el("header", {}, el("h2", {}, "Submission"), el("span", { class: "mono muted" }, sid),
+    el("header", {}, el("h2", {}, "Submission"), headerId,
       el("button", { class: "close", onclick: () => close() }, "Close")),
     bodyNode, footer);
   let changed = false;
@@ -907,125 +1582,258 @@ async function openDetail(sid) {
   document.addEventListener("keydown", esc);
   document.body.append(scrim, drawer);
 
+  const detailCache = new Map();
+  async function getDetail(id) {
+    if (!detailCache.has(id)) {
+      detailCache.set(id, await api("GET", "/submissions/" + encodeURIComponent(id)));
+    }
+    return detailCache.get(id);
+  }
+
   let d;
-  try { d = await api("GET", "/submissions/" + encodeURIComponent(sid)); }
+  try { d = await getDetail(sid); }
   catch (e) { bodyNode.replaceChildren(el("div", { class: "msg error" }, e.message)); return; }
 
-  const [cmpText, cmpClass] = COMPARISON[d.master_comparison] || [d.master_comparison || "—", "new"];
-  const others = state.rows.filter(r => r.submission_id !== sid
-    && duplicateKey(r) === duplicateKey(d));
-  const rows = [
-    ["Status", d.review_status], ["Manufacturer", d.manufacturer], ["Device type", d.device_type],
-    ["Model number", d.model_number], ["Button name", [`${d.button_name} `, d.operation_id != null ? el("span", { class: "muted" }, `(operation ${d.operation_id})`) : null,
-      isNewButton(d) && d.review_status === "PENDING" ? el("span", { class: "badge newbtn" }, "New button") : null]],
-    d.learned_button_name && d.learned_button_name !== d.button_name ? ["Learned as", d.learned_button_name] : null,
-    d.button_decision && d.button_decision !== "AS_LEARNED" ? ["Button decision", { CORRECTED: "Corrected to an existing button", DEVICE_TYPE_ADDED: `Existing button, extended to ${d.device_type}`, NEW_BUTTON_CREATED: "Added to the dictionary" }[d.button_decision] || d.button_decision] : null,
-    ["Compared with master", el("span", { class: "badge " + cmpClass }, cmpText)],
-    others.length ? ["Same code", `${others.length} other submission${others.length > 1 ? "s" : ""} share${others.length > 1 ? "" : "s"} this exact code`] : null,
-    ["Submitted by", d.submitted_by], ["Devices", `${d.device_count} (${(d.devices_sample || []).join(", ")})`],
-    ["Submission count", d.submission_count], ["First submitted", fmtDate(d.first_submitted_at)],
-    ["Last submitted", fmtDate(d.last_submitted_at)],
-    d.reviewed_by ? ["Reviewed by", `${d.reviewed_by} · ${fmtDate(d.reviewed_at)}`] : null,
-    d.review_note ? ["Review note", d.review_note] : null,
-    d.last_rejection ? ["Last rejection", typeof d.last_rejection === "object" ? (d.last_rejection.reason || JSON.stringify(d.last_rejection)) : d.last_rejection] : null,
-  ].filter(Boolean);
   const pretty = (v) => el("pre", {}, v ? JSON.stringify(v, null, 2) : "—");
-  bodyNode.replaceChildren(
-    el("dl", { class: "kv" }, rows.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v ?? "")])),
-    el("div", { class: "codes" },
-      el("div", {}, el("h3", {}, "Submitted code"), pretty(d.button_code)),
-      el("div", {}, el("h3", {}, d.master ? `Current master (approved by ${d.master.approved_by || "—"})` : "Current master"),
-        d.master ? pretty(d.master.button_code) : el("p", { class: "muted" }, "No master code yet for this button."))));
+  const related = buildRelatedGroup(d);
+  const readOnly = !(d.review_status === "PENDING" && state.canReview);
+  let primaryId = readOnly ? sid : (related[0] ? related[0].submission_id : sid);
+  const rejectSelected = new Set();
+  let lastPrimary = null;
+  let effectiveType = null;
+  let draft = null;
 
-  if (d.review_status !== "PENDING" || !state.canReview) return;
-  const differs = d.master_comparison === "DIFFERS_FROM_MASTER";
-  const err = el("div", { class: "msg error", hidden: true });
-  const replace = el("input", { type: "checkbox", id: "replace" });
-  const note = el("input", { type: "text", maxlength: "500", placeholder: "Optional note", "aria-label": "Approval note" });
-  const approve = el("button", { class: "ok", disabled: differs || undefined }, differs ? "Replace master and approve" : "Approve");
-  const reject = el("button", { class: "danger" }, "Reject…");
-  const rejectDupes = others.length
-    ? el("button", { class: "danger" }, `Reject ${others.length} duplicate${others.length > 1 ? "s" : ""}…`)
-    : null;
-  replace.addEventListener("change", () => { approve.disabled = !replace.checked; });
-  const decision = buttonDecision(d);
-  footer.replaceChildren(...[err, decision.node,
-    differs ? el("label", { class: "check" }, replace,
-      el("span", {}, "Replace the existing master code with this one. Controllers will receive the new code from now on.")) : null,
-    note,
-    el("div", { class: "actions" }, rejectDupes, reject, approve)].filter(Boolean));
-  footer.hidden = false;
-
-  approve.addEventListener("click", async () => {
-    approve.disabled = true; err.hidden = true;
+  async function renderDrawer() {
+    let primary, group;
     try {
-      const body = { replace_master: differs && replace.checked, ...decision.body() };
-      if (note.value.trim()) body.note = note.value.trim();
-      const r = await api("POST", `/submissions/${encodeURIComponent(sid)}/approve`, body);
-      changed = true; close();
-      const where = r.button_name !== d.button_name ? ` as ${r.button_name}` : "";
-      toast((r.master_action === "REPLACED" ? "Approved. The master code was replaced" : "Approved") + where +
-        (r.button_decision === "NEW_BUTTON_CREATED" ? ` (new button, operation ${r.operation_id}).` : "."));
-    } catch (e) {
-      err.textContent = e.code === "MASTER_CODE_EXISTS" ? "A different master code exists for that button. Tick the box to replace it."
-        : e.code === "BUTTON_DECISION_REQUIRED" ? "This button isn't in the dictionary. Choose an existing button or add it as a new one."
-        : e.code === "BUTTON_ALREADY_EXISTS" ? "A button with that name already exists. Choose it under \u201cUse an existing button\u201d."
-        : e.message;
-      if (e.code === "INVALID_BUTTON_ID" && e.details && e.details.applicable_device_types) {
-        err.textContent = `${e.details.button_id} isn't for ${d.device_type} yet. Tick \u201cAlso use it for ${d.device_type}\u201d to extend it.`;
-        decision.offerExtend();
-      }
-      if (e.code === "MASTER_CODE_EXISTS" && !differs && !replace.isConnected) {
-        // The master clash is at the corrected button: offer the replace box.
-        footer.insertBefore(el("label", { class: "check" }, replace,
-          el("span", {}, "Replace the existing master code with this one.")), note);
-      }
-      err.hidden = false; approve.disabled = (differs || e.code === "MASTER_CODE_EXISTS") && !replace.checked;
+      const details = await Promise.all(related.map(r => getDetail(r.submission_id)));
+      const byId = new Map(details.map(x => [x.submission_id, x]));
+      primary = byId.get(primaryId) || await getDetail(primaryId);
+      group = related.map(r => byId.get(r.submission_id) || r);
+    } catch (e) { bodyNode.replaceChildren(el("div", { class: "msg error" }, e.message)); return; }
+    if (primaryId !== lastPrimary) {
+      lastPrimary = primaryId;
+      effectiveType = primary.device_type;
+      draft = { manufacturer: primary.manufacturer, device_type: primary.device_type,
+                model_number: primary.model_number, namespace: primary.namespace || "GENERAL" };
     }
-  });
-  reject.addEventListener("click", () => {
-    const reason = reasonField("one");
-    const go = el("button", { class: "danger", disabled: true }, "Reject");
-    const derr = el("div", { class: "msg error", hidden: true });
-    reason.text.addEventListener("input", () => { go.disabled = reason.text.value.trim().length < 5; });
-    const dlg = overlay([el("h2", {}, "Reject this submission?"), derr, reason.node,
-      el("div", { class: "actions" }, el("button", { onclick: () => dlg.close() }, "Cancel"), go)]);
-    reason.text.focus();
-    go.addEventListener("click", async () => {
-      go.disabled = true;
+    headerId.textContent = primaryId;
+    drawer.classList.toggle("wide", group.length > 1);
+
+    const [cmpText, cmpClass] = COMPARISON[primary.master_comparison] || [primary.master_comparison || "—", "new"];
+    const others = group.filter(r => r.submission_id !== primaryId);
+    const exactOthers = others.filter(r => duplicateKey(r) === duplicateKey(primary)).length;
+    const rows = [
+      ["Status", primary.review_status], ["Manufacturer", primary.manufacturer], ["Device type", primary.device_type],
+      ["Model number", primary.model_number], ["Button name", [`${primary.button_name} `, primary.operation_id != null ? el("span", { class: "muted" }, `(operation ${primary.operation_id})`) : null,
+        isNewButton(primary) && primary.review_status === "PENDING" ? el("span", { class: "badge newbtn" }, "New button") : null]],
+      primary.learned_button_name && primary.learned_button_name !== primary.button_name ? ["Learned as", primary.learned_button_name] : null,
+      primary.button_decision && primary.button_decision !== "AS_LEARNED" ? ["Button decision", { CORRECTED: "Corrected to an existing button", DEVICE_TYPE_ADDED: `Existing button, extended to ${primary.device_type}`, NEW_BUTTON_CREATED: "Added to the dictionary" }[primary.button_decision] || primary.button_decision] : null,
+      ["Compared with master", el("span", { class: "badge " + cmpClass }, cmpText)],
+      others.length ? ["Related submissions", `${others.length} other pending submission${others.length > 1 ? "s" : ""} (${exactOthers} exact duplicate${exactOthers === 1 ? "" : "s"})`] : null,
+      ["Submitted by", primary.submitted_by_label
+        ? [primary.submitted_by_label, el("span", { class: "muted" }, ` (${shortId(primary.submitted_by)})`)]
+        : shortId(primary.submitted_by)],
+      ["Devices", `${primary.device_count} (${(primary.devices_sample || []).join(", ")})`],
+      ["Submission count", primary.submission_count], ["First submitted", fmtDate(primary.first_submitted_at)],
+      ["Last submitted", fmtDate(primary.last_submitted_at)],
+      primary.reviewed_by ? ["Reviewed by", `${primary.reviewed_by} · ${fmtDate(primary.reviewed_at)}`] : null,
+      primary.review_note ? ["Review note", primary.review_note] : null,
+      primary.last_rejection ? ["Last rejection", typeof primary.last_rejection === "object" ? (primary.last_rejection.reason || JSON.stringify(primary.last_rejection)) : primary.last_rejection] : null,
+    ].filter(Boolean);
+    const sections = [el("dl", { class: "kv" }, rows.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v ?? "")]))];
+
+    if (group.length > 1) {
+      const candLines = JSON.stringify(primary.button_code ?? null, null, 2).split("\n");
+      const cards = group.map(detail => {
+        const isPrimary = detail.submission_id === primaryId;
+        const lines = JSON.stringify(detail.button_code ?? null, null, 2).split("\n");
+        const marks = isPrimary ? null : lineDiffMarks(candLines, lines).bMark;
+        const sameCode = isPrimary || (detail.code_hash && primary.code_hash
+          ? detail.code_hash === primary.code_hash
+          : duplicateKey(detail) === duplicateKey(primary));
+        const meta = (label, field, formatter) => {
+          const differ = !isPrimary && String(detail[field] ?? "") !== String(primary[field] ?? "");
+          const value = formatter ? formatter(detail[field]) : detail[field];
+          return el("div", { class: "card-meta-row" + (differ ? " diff" : "") },
+            el("span", { class: "muted" }, label), el("span", {}, String(value ?? "—")));
+        };
+        const [ct, cc] = COMPARISON[detail.master_comparison] || [detail.master_comparison || "—", "new"];
+        const controls = readOnly ? null : el("div", { class: "dup-card-head" },
+          el("label", { class: "check" },
+            el("input", { type: "radio", name: "rel-primary", checked: isPrimary || undefined,
+              "aria-label": "Choose " + detail.submission_id + " for approval",
+              onchange: () => {
+                primaryId = detail.submission_id;
+                rejectSelected.delete(primaryId);
+                renderDrawer();
+              } }),
+            el("strong", {}, isPrimary ? "Chosen for approval" : "Choose for approval")),
+          el("label", { class: "check" },
+            el("input", { type: "checkbox", disabled: isPrimary || undefined,
+              checked: rejectSelected.has(detail.submission_id) || undefined,
+              "aria-label": "Select " + detail.submission_id + " for rejection",
+              onchange: (e) => {
+                if (e.target.checked) rejectSelected.add(detail.submission_id);
+                else rejectSelected.delete(detail.submission_id);
+                renderDrawer();
+              } }),
+            el("span", {}, "Reject")));
+        return el("div", { class: "dup-card" + (isPrimary ? " primary" : "") },
+          controls,
+          el("div", { class: "dup-badges" },
+            el("span", { class: "badge " + cc }, ct),
+            el("span", { class: "badge " + (sameCode ? "same" : "differs") },
+              isPrimary ? "Candidate" : sameCode ? "Same code as candidate" : "Code differs from candidate")),
+          el("div", { class: "dup-meta" },
+            meta("Submission", "submission_id", shortId),
+            meta("Submitted by", "submitted_by", v => detail.submitted_by_label || (v || "").slice(0, 8)),
+            meta("Model number", "model_number"),
+            meta("Device type", "device_type"),
+            meta("Button", "button_name"),
+            meta("Tag", "namespace", v => v || "GENERAL"),
+            meta("Devices", "device_count", v => `${v}${detail.devices_sample && detail.devices_sample.length ? " (" + detail.devices_sample.join(", ") + ")" : ""}`),
+            meta("Submission count", "submission_count"),
+            meta("First submitted", "first_submitted_at", fmtDate),
+            meta("Last submitted", "last_submitted_at", fmtDate)),
+          el("h4", {}, isPrimary ? "Candidate code" : "Code — differences from candidate highlighted"),
+          codeLines(detail.button_code, marks));
+      });
+      sections.push(el("div", { class: "dup-section" },
+        el("h3", {}, `Duplicate group — ${group.length} submissions`),
+        el("p", { class: "muted corr-hint" },
+          "All duplicate submissions are shown side by side. Choose one for approval and tick any others to reject; code differences from the chosen candidate are highlighted."),
+        el("div", { class: "dup-grid" }, cards)));
+      sections.push(el("div", { class: "compare" },
+        el("h3", {}, primary.master ? `Current master (approved by ${primary.master.approved_by || "—"})` : "Current master"),
+        primary.master ? pretty(primary.master.button_code) : el("p", { class: "muted" }, "No master code yet for this button.")));
+    } else {
+      sections.push(el("div", { class: "codes" },
+        el("div", {}, el("h3", {}, "Submitted code"), pretty(primary.button_code)),
+        el("div", {}, el("h3", {}, primary.master ? `Current master (approved by ${primary.master.approved_by || "—"})` : "Current master"),
+          primary.master ? pretty(primary.master.button_code) : el("p", { class: "muted" }, "No master code yet for this button."))));
+    }
+    bodyNode.replaceChildren(...sections);
+
+    if (primary.review_status !== "PENDING" || !state.canReview) { footer.hidden = true; return; }
+    const differs = primary.master_comparison === "DIFFERS_FROM_MASTER";
+    const err = el("div", { class: "msg error", hidden: true });
+    const replace = el("input", { type: "checkbox", id: "replace-" + shortId(primaryId) });
+    const replaceLabel = el("label", { class: "check" }, replace,
+      el("span", {}, "Replace the existing master code with this one. Controllers will receive the new code from now on."));
+    const note = el("input", { type: "text", maxlength: "500", placeholder: "Optional note", "aria-label": "Approval note" });
+    const approve = el("button", { class: "ok", disabled: differs || undefined }, differs ? "Replace master and approve" : "Approve");
+    const reject = el("button", { class: "danger" }, "Reject candidate…");
+    const rejectSelectedBtn = rejectSelected.size
+      ? el("button", { class: "danger" }, `Reject selected (${rejectSelected.size})…`) : null;
+    replace.addEventListener("change", () => { approve.disabled = !replace.checked; });
+
+    const decisionHost = el("div", {});
+    let decision;
+    const buildDecision = () => {
+      decision = buttonDecision({ ...primary, device_type: effectiveType });
+      decisionHost.replaceChildren(decision.node);
+    };
+    buildDecision();
+    const corrections = correctionNode(primary, draft, (newType) => {
+      effectiveType = newType; buildDecision();
+    });
+    footer.replaceChildren(...[err, corrections, decisionHost,
+      differs ? replaceLabel : null,
+      note,
+      el("div", { class: "actions" }, rejectSelectedBtn, reject, approve)].filter(Boolean));
+    footer.hidden = false;
+
+    approve.addEventListener("click", async () => {
+      approve.disabled = true; err.hidden = true;
       try {
-        await api("POST", `/submissions/${encodeURIComponent(sid)}/reject`, { reason: reason.text.value.trim() });
-        dlg.close(); changed = true; close(); toast("Rejected.");
-      } catch (e) { derr.textContent = e.message; derr.hidden = false; go.disabled = false; }
-    });
-  });
-  if (rejectDupes) rejectDupes.addEventListener("click", () => {
-    const reason = reasonField("dupes");
-    const go = el("button", { class: "danger", disabled: true }, "Reject duplicates");
-    const derr = el("div", { class: "msg error", hidden: true });
-    const progress = el("div", { class: "muted" });
-    reason.text.addEventListener("input", () => { go.disabled = reason.text.value.trim().length < 5; });
-    const dlg = overlay([
-      el("h2", {}, `Reject ${others.length} duplicate submission${others.length > 1 ? "s" : ""}?`),
-      derr,
-      el("p", {}, "This submission stays pending; the others are rejected with the reason below."),
-      reason.node, progress,
-      el("div", { class: "actions" }, el("button", { onclick: () => dlg.close() }, "Cancel"), go)]);
-    reason.text.focus();
-    go.addEventListener("click", async () => {
-      go.disabled = true;
-      const text = reason.text.value.trim();
-      if (text.length < 5) {
-        derr.textContent = "Please give a reason of at least 5 characters.";
-        derr.hidden = false; go.disabled = false; return;
+        const body = { replace_master: differs && replace.checked, ...decision.body() };
+        const mfr = draft.manufacturer.trim();
+        if (mfr !== primary.manufacturer) {
+          if (!mfr) throw new Error("Manufacturer cannot be empty.");
+          body.manufacturer = mfr;
+        }
+        if (effectiveType !== primary.device_type) body.device_type = effectiveType;
+        const model = draft.model_number.trim();
+        if (model !== primary.model_number) {
+          if (!model) throw new Error("Model number cannot be empty.");
+          body.model_number = model;
+        }
+        const origNs = (primary.namespace || "GENERAL").toUpperCase();
+        const ns = draft.namespace.trim().toUpperCase();
+        if (ns !== origNs) {
+          if (!ns) throw new Error("Namespace cannot be empty.");
+          body.namespace = ns;
+        }
+        if (note.value.trim()) body.note = note.value.trim();
+        const r = await api("POST", `/submissions/${encodeURIComponent(primaryId)}/approve`, body);
+        changed = true; close();
+        const where = r.button_name !== primary.button_name ? ` as ${r.button_name}` : "";
+        const corrected = ["manufacturer", "device_type", "model_number", "namespace"].filter(k => body[k] != null).length;
+        toast((r.master_action === "REPLACED" ? "Approved. The master code was replaced" : "Approved") + where +
+          (corrected ? ` with ${corrected} correction${corrected === 1 ? "" : "s"}` : "") +
+          (r.button_decision === "NEW_BUTTON_CREATED" ? ` (new button, operation ${r.operation_id}).` : "."));
+      } catch (e) {
+        err.textContent = e.code === "MASTER_CODE_EXISTS" ? "A different master code exists for that button or corrected target. Tick the box to replace it."
+          : e.code === "BUTTON_DECISION_REQUIRED" ? "This button isn't in the dictionary. Choose an existing button or add it as a new one."
+          : e.code === "BUTTON_ALREADY_EXISTS" ? "A button with that name already exists. Choose it under \u201cUse an existing button\u201d."
+          : e.message;
+        if (e.code === "INVALID_BUTTON_ID" && e.details && e.details.applicable_device_types) {
+          err.textContent = `${e.details.button_id} isn't for ${effectiveType} yet. Tick \u201cAlso use it for ${effectiveType}\u201d to extend it.`;
+          decision.offerExtend();
+        }
+        if (e.code === "MASTER_CODE_EXISTS" && !differs && !replace.isConnected) {
+          footer.insertBefore(replaceLabel, note);
+        }
+        err.hidden = false; approve.disabled = (differs || e.code === "MASTER_CODE_EXISTS") && !replace.checked;
       }
-      const results = await runBulk("reject", others.map(r => r.submission_id),
-                                    { reason: text }, progress);
-      const ok = results.filter(r => r.ok).length;
-      dlg.close(); changed = true; close();
-      toast(`Rejected ${ok} duplicate${ok === 1 ? "" : "s"}.`);
     });
-  });
+    reject.addEventListener("click", () => {
+      const reason = reasonField("one");
+      const go = el("button", { class: "danger", disabled: true }, "Reject");
+      const derr = el("div", { class: "msg error", hidden: true });
+      reason.text.addEventListener("input", () => { go.disabled = reason.text.value.trim().length < 5; });
+      const dlg = overlay([el("h2", {}, "Reject this submission?"), derr, reason.node,
+        el("div", { class: "actions" }, el("button", { onclick: () => dlg.close() }, "Cancel"), go)]);
+      reason.text.focus();
+      go.addEventListener("click", async () => {
+        go.disabled = true;
+        try {
+          await api("POST", `/submissions/${encodeURIComponent(primaryId)}/reject`, { reason: reason.text.value.trim() });
+          dlg.close(); changed = true; close(); toast("Rejected.");
+        } catch (e) { derr.textContent = e.message; derr.hidden = false; go.disabled = false; }
+      });
+    });
+    if (rejectSelectedBtn) rejectSelectedBtn.addEventListener("click", () => {
+      const ids = [...rejectSelected];
+      const reason = reasonField("selected");
+      const go = el("button", { class: "danger", disabled: true }, `Reject ${ids.length} selected`);
+      const derr = el("div", { class: "msg error", hidden: true });
+      const progress = el("div", { class: "muted" });
+      reason.text.addEventListener("input", () => { go.disabled = reason.text.value.trim().length < 5; });
+      const dlg = overlay([
+        el("h2", {}, `Reject ${ids.length} selected submission${ids.length > 1 ? "s" : ""}?`),
+        derr,
+        el("p", {}, "Only the selected submissions are rejected; the candidate stays pending. The same reason is saved on each selected submission."),
+        el("div", { class: "results" }, ids.map(id => el("div", {}, el("span", { class: "mono" }, shortId(id))))),
+        reason.node, progress,
+        el("div", { class: "actions" }, el("button", { onclick: () => dlg.close() }, "Cancel"), go)]);
+      reason.text.focus();
+      go.addEventListener("click", async () => {
+        go.disabled = true;
+        const text = reason.text.value.trim();
+        if (text.length < 5) {
+          derr.textContent = "Please give a reason of at least 5 characters.";
+          derr.hidden = false; go.disabled = false; return;
+        }
+        const results = await runBulk("reject", ids, { reason: text }, progress);
+        const ok = results.filter(r => r.ok).length;
+        dlg.close(); changed = true; close();
+        toast(`Rejected ${ok} selected submission${ok === 1 ? "" : "s"}.`);
+      });
+    });
+  }
+  await renderDrawer();
 }
 
 // ── start ──────────────────────────────────────────────────────────────────

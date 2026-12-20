@@ -1201,6 +1201,140 @@ with mock_aws():
           status == 200 and status2 == 200
           and body["data"]["operation_id"] != body2["data"]["operation_id"], (body, body2))
 
+    # ══ approval-time field corrections ═══════════════════════════════════
+    corr_sid = learn("corr-u1", "cc000001", model="RM-COR")["submission_id"]
+    status, body = approve(corr_sid, manufacturer="Corp", device_type="PROJECTOR",
+                           model_number="PROJ-100", namespace="beta")
+    check("approve applies manufacturer/device_type/model_number/namespace corrections",
+          status == 200 and body["data"]["manufacturer"] == "Corp"
+          and body["data"]["device_type"] == "PROJECTOR"
+          and body["data"]["model_number"] == "PROJ-100"
+          and body["data"]["namespace"] == "BETA", body)
+    corr_master = repo.get_code("Corp", "PROJECTOR", "PROJ-100", "TV_POWER")
+    check("corrections write the master at the corrected target, not the original",
+          corr_master is not None
+          and corr_master["manufacturer"] == "Corp"
+          and corr_master["device_type"] == "PROJECTOR"
+          and corr_master["model_number"] == "PROJ-100"
+          and corr_master["created_by_user_id"] == "corr-u1"
+          and corr_master["button_code"]["data"] == "cc000001"
+          and repo.get_code("Acme", "TV", "RM-COR", "TV_POWER") is None
+          and row(corr_sid) is None, corr_master)
+    corr_models, _ = repo.list_models("Corp", "PROJECTOR", 50)
+    check("corrected model appears in the catalog, original does not",
+          "PROJ-100" in corr_models and "RM-COR" not in corr_models, corr_models)
+    corr_audit = [a for a in audits("APPROVED")
+                  if a.get("details", {}).get("submission_id") == corr_sid]
+    check("audit keeps original values alongside the corrections",
+          corr_audit and corr_audit[-1]["details"].get("corrections") == {
+              "manufacturer": {"from": "Acme", "to": "Corp"},
+              "device_type": {"from": "TV", "to": "PROJECTOR"},
+              "model_number": {"from": "RM-COR", "to": "PROJ-100"},
+          }, corr_audit[-1] if corr_audit else None)
+
+    bad_sid = learn("corr-u2", "cc000002", model="RM-BAD")["submission_id"]
+    for field, value in (("manufacturer", "bad#name"), ("model_number", "bad#model"),
+                         ("manufacturer", ""), ("model_number", " ")):
+        status, body = approve(bad_sid, **{field: value})
+        check(f"approve refuses invalid {field} correction {value!r}",
+              status == 400 and body.get("details", {}).get("field") == field, body)
+    status, body = approve(bad_sid, device_type="TOASTER")
+    check("approve refuses an unsupported corrected device type",
+          status == 400 and body.get("code") == errors.ERRORS["DEVICE_TYPE_NOT_FOUND"].wire_code
+          and body.get("details", {}).get("field") == "device_type", body)
+    check("refused corrections leave the submission pending and no master",
+          row(bad_sid)["review_status"] == "PENDING"
+          and master("TV_POWER", "RM-BAD") is None)
+
+    target_sid = learn("corr-u3", "aa110001", model="RM-TARGET")["submission_id"]
+    status, _ = approve(target_sid)
+    check("baseline master at the target model", status == 200
+          and master("TV_POWER", "RM-TARGET")["button_code"]["data"] == "aa110001")
+    clash_sid = learn("corr-u4", "bb220002", model="RM-WRONG")["submission_id"]
+    status, body = approve(clash_sid, model_number="RM-TARGET")
+    check("correction that collides with an existing master -> 409, unchanged",
+          status == 409 and body["code"] == errors.ERRORS["MASTER_CODE_EXISTS"].wire_code
+          and row(clash_sid)["review_status"] == "PENDING"
+          and master("TV_POWER", "RM-TARGET")["button_code"]["data"] == "aa110001"
+          and master("TV_POWER", "RM-WRONG") is None, body)
+    status, body = approve(clash_sid, model_number="RM-TARGET", replace_master=True)
+    check("corrected target can replace the master with replace_master",
+          status == 200 and body["data"]["master_action"] == "REPLACED"
+          and master("TV_POWER", "RM-TARGET")["button_code"]["data"] == "bb220002"
+          and row(clash_sid) is None, body)
+
+    # ══ friendly submitter labels ══════════════════════════════════════════
+    label_sid = learn("label-u1", "dd000001", model="RM-LABEL")["submission_id"]
+    original_directory_labels = review_h.directory.labels
+    review_h.directory.labels = lambda subs: {
+        s: f"Label {s}" for s in subs if isinstance(s, str)}
+    status, body = call("GET", f"/api/v1/ir/submissions/{label_sid}", sid=label_sid)
+    check("detail includes submitter labels beside the raw sub ids",
+          status == 200
+          and body["data"]["submitted_by"] == "label-u1"
+          and body["data"]["submitted_by_label"] == "Label label-u1"
+          and body["data"]["last_submitted_by_label"] == "Label label-u1"
+          and body["data"]["user_id_label"] == "Label label-u1", body)
+    status, body = call("GET", "/api/v1/ir/submissions",
+                        query={"status": "PENDING", "limit": "100"})
+    check("list includes submitter labels on each row",
+          status == 200 and body["data"]["submissions"]
+          and all(r.get("submitted_by_label") == f"Label {r['submitted_by']}"
+                  for r in body["data"]["submissions"]), body)
+    review_h.directory.labels = original_directory_labels
+
+    # ══ dashboard stats ════════════════════════════════════════════════════
+    import ir_shared.stats as stats_mod
+    stats_mod.reset_cache()
+    status, body = call("GET", "/api/v1/ir/stats",
+                        query={"view": "overview", "range": "30d"})
+    stats_data = body.get("data") or {}
+    check("stats overview returns 200 with kpis/trends",
+          status == 200 and stats_data.get("range") == "30d"
+          and "kpis" in stats_data and "trends" in stats_data, body)
+    kpis_data = stats_data.get("kpis", {})
+    check("stats kpis include pending/catalog/decision metrics",
+          all(k in kpis_data for k in (
+              "pending_total", "pending_new_buttons", "pending_duplicate_clusters",
+              "catalog_codes", "approved_in_range", "rejected_in_range",
+              "approval_rate", "rejection_rate", "decisions_today",
+              "oldest_pending_hours")), kpis_data)
+    trends_data = stats_data.get("trends", {})
+    check("stats trends cover the selected 30-day window",
+          len(trends_data.get("dates", [])) == 30
+          and len(trends_data.get("learned", [])) == 30
+          and len(trends_data.get("approved", [])) == 30, trends_data.get("dates"))
+    check("stats rejection reasons include stored reasons",
+          any(r.get("reason") == "wrong code"
+              for r in stats_data.get("rejection_reasons", [])),
+          stats_data.get("rejection_reasons"))
+    check("stats reviewer activity has rows",
+          len(stats_data.get("reviewers", [])) >= 1, stats_data.get("reviewers"))
+    check("stats learners respect the minimum sample threshold",
+          all(r.get("decisions", 0) >= stats_data.get("learner_min_sample", 10)
+              for r in stats_data.get("learners", [])), stats_data.get("learners"))
+
+    status, body = call("GET", "/api/v1/ir/stats", query={"view": "pending"})
+    check("stats pending breakdown: manufacturers",
+          status == 200 and body["data"]["level"] == "manufacturers"
+          and any(s["name"] == "Acme" for s in body["data"]["slices"]), body)
+    status, body = call("GET", "/api/v1/ir/stats",
+                        query={"view": "pending", "manufacturer": "Acme"})
+    check("stats pending breakdown: manufacturer -> device types",
+          status == 200 and body["data"]["level"] == "device_types"
+          and any(s["name"] == "TV" for s in body["data"]["slices"]), body)
+    status, body = call("GET", "/api/v1/ir/stats",
+                        query={"view": "pending", "manufacturer": "Acme",
+                               "device_type": "TV"})
+    check("stats pending breakdown: device type -> models",
+          status == 200 and body["data"]["level"] == "models"
+          and body["data"]["slices"], body)
+    status, body = call("GET", "/api/v1/ir/stats",
+                        query={"view": "overview", "range": "1d"})
+    check("stats rejects an unsupported range", status == 400, body)
+    status, body = call("GET", "/api/v1/ir/stats", groups="sub-user", sub="u-1")
+    check("stats denied for a non-reviewer", status == 403, body)
+
     # ══ retention configuration ════════════════════════════════════════════
     check("PENDING never expires", subs.retention_days("PENDING") is None)
     check("REJECTED retention is configurable", subs.retention_days("REJECTED") == 90)

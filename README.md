@@ -41,19 +41,23 @@ Flutter app ──learn (opaque code)──▶ submissions table (PENDING)
 | `infra/openapi/openapi.json` | OpenAPI 3.1 contract (embedded into the `/docs` Swagger UI at synth time) |
 | `infra/tests/` | Contract, stack, handler and moto integration suites (`run_all.py`) |
 | `infra/postman/` | Dev Postman collection (`digilux-ir-dev`) |
-| `infra/tools/` | `oauth_login.py`, `reset_dev_data.py`, `backfill_manufacturer_ids.py`, local harness |
+| `infra/tools/` | `oauth_login.py`, `seed_test_data.py`, `reset_dev_data.py`, `backfill_manufacturer_ids.py`, local harness |
 | `infra/deploy/` | Client deployment: `build_release.py`, `deploy.py`, `check_permissions.py`, `permissions.json`, runbook, example config |
 | `IR_Blaster_Documentation.md` | Technical reference: requirements, implementation, data model, API, tests, operations |
 
 ## API
 
-Base URL (dev): `https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev`
+Base URL (dev), on the platform custom domain:
+`https://iot.digilux.co.in/smarthome`
+(append `/api/v1/ir/...`; the dedicated IR API also remains at
+`https://mv3dd0bnf7.execute-api.ap-south-1.amazonaws.com/dev`, which is the
+only host for `/review` and `/docs`).
 
 | Area | Routes |
 |---|---|
 | App catalog | `GET /api/v1/ir/manufacturers`, `/device-types`, `/models`, `/buttons` |
 | Codes | `GET /api/v1/ir/codes`, `POST /api/v1/ir/codes/learn`, `POST /api/v1/ir/codes/download` |
-| Review (reviewer group `admin`) | `GET /api/v1/ir/submissions`, `GET /api/v1/ir/submissions/{id}`, `POST .../approve`, `POST .../reject`, `POST /api/v1/ir/submissions/bulk` |
+| Review (reviewer group `admin`) | `GET /api/v1/ir/submissions`, `GET /api/v1/ir/submissions/{id}`, `POST .../approve`, `POST .../reject`, `POST /api/v1/ir/submissions/bulk`, `GET /api/v1/ir/stats` (dashboard overview + pending drill-down; dedicated IR API only) |
 | Static | `GET /review` (review web page), `GET /docs` (Swagger UI with PKCE sign-in) |
 
 All API responses use one envelope: `{success, code, message, data}` (plus
@@ -78,10 +82,11 @@ cd infra
 ./.venv/bin/python tests/run_all.py
 ```
 
-All 19 suites run in separate processes (836 checks): validation, handlers,
+All 21 suites run in separate processes (899 checks): validation, handlers,
 middleware, idempotency, moto integration for DynamoDB transactions and
-review, CDK/IAM guarantees, OpenAPI drift, deployment permission manifest,
-bundle/deployer tests and failure paths.
+review, submitter-label resolution, CDK/IAM guarantees, platform-API route
+mirror, OpenAPI drift, deployment permission manifest, bundle/deployer tests
+and failure paths.
 
 Dev end-to-end (Postman collection against the deployed dev API):
 
@@ -90,10 +95,19 @@ cd infra
 ./.venv/bin/python tools/oauth_login.py app        # sign in as an app user, not admin
 ./.venv/bin/python tools/oauth_login.py reviewer   # sign in as a user in group admin
 npx -y newman run postman/digilux-ir-dev.postman_collection.json \
-  -e .local/postman/digilux-ir-dev-ready.postman_environment.json
+  -e .local/postman/digilux-ir-dev-ready.postman_environment.json \
+  --env-var baseUrl=https://iot.digilux.co.in/smarthome
 ```
 
-Expected: 57 requests / 112 assertions / 0 failures.
+Expected: 57 base requests (plus review-list pagination pages when 100+
+pending submissions exist) / 113 assertions / 0 failures.
+
+Test catalog data (10 manufacturers x 5 device types x 5 models, 3 users):
+
+```bash
+./.venv/bin/python tools/seed_test_data.py          # plan only
+./.venv/bin/python tools/seed_test_data.py --yes    # idempotent write
+```
 
 ## Deploying (dev)
 

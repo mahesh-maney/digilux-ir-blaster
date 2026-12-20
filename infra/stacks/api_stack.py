@@ -1,11 +1,19 @@
 """IR REST API — dedicated REST API sharing the platform's Cognito user pool.
 
 Why a dedicated API rather than new routes on ds6nxf8ac5:
-    That API and its stage are owned by a CloudFormation stack whose source is
-    not in this repo. Importing it into CDK and adding routes would create a
-    new Deployment, silently dropping every live route CDK does not know about.
-    A dedicated API gives identical authentication at zero risk to the platform
-    API, and is a single-file change if the team later decides to merge it.
+    That API and its stage are live, shared, and not managed by CloudFormation
+    or this repo. A dedicated API gives identical authentication at zero risk
+    to the platform API.
+
+Platform custom domain:
+    `iot.digilux.co.in` is a Regional custom domain whose `smarthome` base
+    path maps to the platform API ds6nxf8ac5 (stage `smarthome`). When the
+    optional `platformApi` config block is present, this stack also adds the
+    same `/api/v1/ir/*` routes to that API (new resources/methods/authorizer
+    only — no existing platform route is modified) and creates a new
+    deployment on the platform stage, so the routes are reachable at
+    `https://iot.digilux.co.in/smarthome/api/v1/ir/...`. The dedicated API
+    remains the primary API for /review and /docs and the execute-api URL.
 
 Two kinds of caller, one authorizer per route:
 
@@ -29,11 +37,16 @@ Two kinds of caller, one authorizer per route:
 
 Throttling: stage-level baseline plus a tighter per-method limit on learn.
 """
+import hashlib
+import json
+
 from aws_cdk import (
     CfnOutput,
     Duration,
+    RemovalPolicy,
     Stack,
     aws_apigateway as apigw,
+    aws_certificatemanager as acm,
     aws_cognito as cognito,
     aws_iam as iam,
     aws_iot as iot,
@@ -108,62 +121,31 @@ class ApiStack(Stack):
             identity_source="method.request.header.Authorization",
         )
 
-        # Token type is chosen by API Gateway per method: with OAuth scopes
-        # declared it validates an access token and its `scope` claim; with no
-        # scopes it would validate an ID token. These are the platform's
-        # existing resource-server scopes, so the shared pool and the app's
-        # sign-in need no change. Matching is "any of", so each method lists
-        # exactly the one scope it needs.
-        auth_kwargs = dict(
+        v1 = self.rest_api.root.add_resource("api").add_resource("v1")
+        routes = self._ir_route_tree(
+            v1,
+            authorizer=authorizer,
+            catalog_fn=catalog_fn,
+            codes_fn=codes_fn,
+            learn_fn=learn_fn,
+            review_fn=review_fn,
+            read_scope=config.get("readScope", "smarthome_server/read"),
+            write_scope=config.get("writeScope", "smarthome_server/write"),
+        )
+        download, learn = routes["download"], routes["learn"]
+        # Review dashboard aggregates live on the dedicated IR API only (the
+        # review page is served by it); the shared platform mirror is unchanged.
+        routes["ir"].add_resource("stats").add_method(
+            "GET", routes["review_integration"],
             authorization_type=apigw.AuthorizationType.COGNITO,
             authorizer=authorizer,
             authorization_scopes=[config.get("readScope", "smarthome_server/read")],
         )
-        write_kwargs = dict(
-            authorization_type=apigw.AuthorizationType.COGNITO,
-            authorizer=authorizer,
-            authorization_scopes=[config.get("writeScope", "smarthome_server/write")],
-        )
-
-        v1 = self.rest_api.root.add_resource("api").add_resource("v1")
-        ir = v1.add_resource("ir")
-
-        # ── catalog reads ──────────────────────────────────────────────────
-        catalog_integration = apigw.LambdaIntegration(catalog_fn, proxy=True)
-        for name in ("manufacturers", "device-types", "models", "buttons"):
-            ir.add_resource(name).add_method(
-                "GET", catalog_integration, **auth_kwargs
-            )
-
-        # ── codes: retrieval for the app (GET) ────────────────────────────
-        codes = ir.add_resource("codes")
-        codes_integration = apigw.LambdaIntegration(codes_fn, proxy=True)
-        codes.add_method("GET", codes_integration, **auth_kwargs)
-
-        # ── review of learned codes (reviewer group, checked in the Lambda) ─
-        review_integration = apigw.LambdaIntegration(review_fn, proxy=True)
-        submissions = ir.add_resource("submissions")
-        submissions.add_method("GET", review_integration, **auth_kwargs)
-        submission = submissions.add_resource("{submission_id}")
-        submission.add_method("GET", review_integration, **auth_kwargs)
-        submission.add_resource("approve").add_method("POST", review_integration, **write_kwargs)
-        submission.add_resource("reject").add_method("POST", review_integration, **write_kwargs)
-        # A static segment outranks {submission_id}, so /submissions/bulk
-        # never reaches the per-submission routes.
-        submissions.add_resource("bulk").add_method("POST", review_integration, **write_kwargs)
 
         # ── the review web page (private S3, same origin as the API) ───────
         if review_ui_bucket is not None:
             self._review_page(review_ui_bucket, review_ui_key)
             self._docs_page(review_ui_bucket, docs_key, docs_redirect_key)
-
-        # ── app learn/download (Cognito access token) ─────────────────────
-        # The Flutter app invokes both; the controller role below is retained
-        # for device credentials but no longer authorizes these routes.
-        download = codes.add_resource("download").add_method(
-            "POST", codes_integration, **write_kwargs)
-        learn = codes.add_resource("learn").add_method(
-            "POST", apigw.LambdaIntegration(learn_fn, proxy=True), **write_kwargs)
 
         # The role the IoT credentials provider assumes for a controller. It
         # can invoke the two controller routes and nothing else; the Lambda
@@ -187,12 +169,191 @@ class ApiStack(Stack):
             credential_duration_seconds=duration,
         )
 
+        platform = config.get("platformApi")
+        if platform:
+            self._platform_routes(
+                platform, config,
+                catalog_fn=catalog_fn, codes_fn=codes_fn,
+                learn_fn=learn_fn, review_fn=review_fn,
+            )
+            CfnOutput(
+                self, "PlatformApiBaseUrl",
+                value=f"https://{platform['domainName']}/{platform['basePath']}/api/v1/ir",
+                description="IR API on the platform custom domain (same routes)",
+            )
+
+        review_domain = config.get("reviewDomain")
+        if review_domain:
+            certificate = acm.Certificate.from_certificate_arn(
+                self, "ReviewDomainCertificate",
+                review_domain["certificateArn"],
+            )
+            domain = apigw.DomainName(
+                self, "ReviewDomain",
+                domain_name=review_domain["domainName"],
+                certificate=certificate,
+                endpoint_type=apigw.EndpointType.REGIONAL,
+                security_policy=apigw.SecurityPolicy.TLS_1_2,
+            )
+            # Root mapping to this stage: /review, /docs and /api/v1/ir/* all
+            # resolve on the custom domain (the review page derives its API
+            # base from its own path, so /review calls /api/v1/ir same-origin).
+            domain.add_base_path_mapping(self.rest_api, stage=self.rest_api.deployment_stage)
+            CfnOutput(
+                self, "ReviewDomainTarget",
+                value=domain.node.default_child.attr_regional_domain_name,
+                description="DNS target (CNAME) for the review custom domain",
+            )
+            CfnOutput(
+                self, "CustomReviewPageUrl",
+                value=f"https://{review_domain['domainName']}/review",
+                description="Review web page on the custom domain",
+            )
+            CfnOutput(
+                self, "CustomApiDocsUrl",
+                value=f"https://{review_domain['domainName']}/docs",
+                description="Swagger UI on the custom domain",
+            )
+
         CfnOutput(self, "ReviewPageUrl", value=f"{self.rest_api.url}review",
                   description="Review web page (HTTPS, served from the private S3 bucket)")
         CfnOutput(self, "ControllerRoleAliasName", value=config["controllerRoleAlias"],
                   description="Role alias controllers request credentials for")
         CfnOutput(self, "ControllerRoleAliasArn", value=role_alias.attr_role_alias_arn,
                   description="Grant iot:AssumeRoleWithCertificate on this in the device IoT policy")
+
+    def _ir_route_tree(self, v1, *, authorizer, catalog_fn, codes_fn,
+                       learn_fn, review_fn, read_scope, write_scope):
+        """Add the /api/v1/ir routes under `v1`; return the created constructs.
+
+        Used for both the dedicated IR API and the platform API mirror, so the
+        two route trees can never drift apart.
+
+        Token type is chosen by API Gateway per method: with OAuth scopes
+        declared it validates an access token and its `scope` claim; with no
+        scopes it would validate an ID token. These are the platform's
+        existing resource-server scopes, so the shared pool and the app's
+        sign-in need no change. Matching is "any of", so each method lists
+        exactly the one scope it needs.
+        """
+        auth_kwargs = dict(
+            authorization_type=apigw.AuthorizationType.COGNITO,
+            authorizer=authorizer,
+            authorization_scopes=[read_scope],
+        )
+        write_kwargs = dict(
+            authorization_type=apigw.AuthorizationType.COGNITO,
+            authorizer=authorizer,
+            authorization_scopes=[write_scope],
+        )
+        created = []
+
+        def resource(parent, name):
+            res = parent.add_resource(name)
+            created.append(res)
+            return res
+
+        def method(res, verb, integration, **kwargs):
+            m = res.add_method(verb, integration, **kwargs)
+            created.append(m)
+            return m
+
+        ir = resource(v1, "ir")
+
+        # ── catalog reads ──────────────────────────────────────────────────
+        catalog_integration = apigw.LambdaIntegration(catalog_fn, proxy=True)
+        for name in ("manufacturers", "device-types", "models", "buttons"):
+            method(resource(ir, name), "GET", catalog_integration, **auth_kwargs)
+
+        # ── codes: retrieval for the app (GET) ────────────────────────────
+        codes = resource(ir, "codes")
+        codes_integration = apigw.LambdaIntegration(codes_fn, proxy=True)
+        method(codes, "GET", codes_integration, **auth_kwargs)
+
+        # ── review of learned codes (reviewer group, checked in the Lambda) ─
+        review_integration = apigw.LambdaIntegration(review_fn, proxy=True)
+        submissions = resource(ir, "submissions")
+        method(submissions, "GET", review_integration, **auth_kwargs)
+        submission = resource(submissions, "{submission_id}")
+        method(submission, "GET", review_integration, **auth_kwargs)
+        method(resource(submission, "approve"), "POST", review_integration, **write_kwargs)
+        method(resource(submission, "reject"), "POST", review_integration, **write_kwargs)
+        # A static segment outranks {submission_id}, so /submissions/bulk
+        # never reaches the per-submission routes.
+        method(resource(submissions, "bulk"), "POST", review_integration, **write_kwargs)
+
+        # ── app learn/download (Cognito access token) ─────────────────────
+        # The Flutter app invokes both; the controller role below is retained
+        # for device credentials but no longer authorizes these routes.
+        download = method(resource(codes, "download"), "POST", codes_integration,
+                          **write_kwargs)
+        learn = method(resource(codes, "learn"), "POST",
+                       apigw.LambdaIntegration(learn_fn, proxy=True), **write_kwargs)
+        return {"download": download, "learn": learn, "constructs": created,
+                "ir": ir, "review_integration": review_integration}
+
+    def _platform_routes(self, platform, config, *, catalog_fn, codes_fn,
+                         learn_fn, review_fn) -> None:
+        """Mirror /api/v1/ir onto the live platform REST API (custom domain).
+
+        Only new resources, methods, an authorizer and Lambda permissions are
+        added under the existing /api/v1 resource; existing platform routes
+        are never touched. CloudFormation then creates a deployment on the
+        platform stage: CreateDeployment snapshots the whole API, so all
+        platform routes stay live alongside the IR ones. The deployment is
+        retained if this stack is deleted.
+        """
+        rest_api_id = platform["restApiId"]
+        platform_api = apigw.RestApi.from_rest_api_attributes(
+            self, "PlatformApi",
+            rest_api_id=rest_api_id,
+            root_resource_id=platform["rootResourceId"],
+        )
+        v1 = apigw.Resource.from_resource_attributes(
+            self, "PlatformApiV1",
+            path="/api/v1",
+            resource_id=platform["v1ResourceId"],
+            rest_api=platform_api,
+        )
+        authorizer = apigw.CognitoUserPoolsAuthorizer(
+            platform_api, "PlatformAuthorizer",
+            cognito_user_pools=[
+                cognito.UserPool.from_user_pool_id(
+                    self, "PlatformUserPool", config["cognitoUserPoolId"]
+                )
+            ],
+            authorizer_name=f"{config['namePrefix']}-platform-authorizer",
+            identity_source="method.request.header.Authorization",
+        )
+        routes = self._ir_route_tree(
+            v1,
+            authorizer=authorizer,
+            catalog_fn=catalog_fn,
+            codes_fn=codes_fn,
+            learn_fn=learn_fn,
+            review_fn=review_fn,
+            read_scope=config.get("readScope", "smarthome_server/read"),
+            write_scope=config.get("writeScope", "smarthome_server/write"),
+        )
+        # CloudFormation replaces a Deployment when any property changes, so
+        # the route-set digest in Description forces a fresh deployment when
+        # routes are added/removed. Bump the version token if a route's
+        # configuration changes without any construct being added or removed.
+        logical_ids = sorted(
+            c.node.default_child.logical_id for c in routes["constructs"]
+        )
+        digest = hashlib.sha256(
+            json.dumps(logical_ids).encode("utf-8")
+        ).hexdigest()[:16]
+        deployment = apigw.CfnDeployment(
+            self, "PlatformApiDeployment",
+            rest_api_id=rest_api_id,
+            stage_name=platform["stageName"],
+            description=f"digilux-ir routes v1 ({digest})",
+        )
+        for construct in routes["constructs"]:
+            deployment.add_resource_dependency(construct.node.default_child)
+        deployment.apply_removal_policy(RemovalPolicy.RETAIN)
 
     def _review_page(self, bucket: s3.IBucket, key: str) -> None:
         """GET /review -> the page object, read with a role that can read only it.

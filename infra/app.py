@@ -58,6 +58,39 @@ def validate_rate_limits(config: dict) -> None:
                     f"rateLimits.{name}.{key} must be a positive integer, got {value!r}")
 
 
+PLATFORM_API_KEYS = ("domainName", "basePath", "restApiId", "rootResourceId",
+                     "v1ResourceId", "stageName")
+
+
+def validate_platform_api(config: dict) -> None:
+    """`platformApi` (optional) mirrors the /api/v1/ir routes onto the live
+    platform REST API served under the custom domain. All keys are required
+    when the block is present, so a typo fails at synth, not mid-deploy."""
+    platform = config.get("platformApi")
+    if platform is None:
+        return
+    if not isinstance(platform, dict):
+        raise ValueError("platformApi must be an object")
+    for key in PLATFORM_API_KEYS:
+        value = platform.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"platformApi.{key} must be a non-empty string")
+
+
+def validate_review_domain(config: dict) -> None:
+    """`reviewDomain` (optional) attaches a custom domain to the dedicated IR
+    API at the root, e.g. https://ir-codes.digilux.co.in/review."""
+    review = config.get("reviewDomain")
+    if review is None:
+        return
+    if not isinstance(review, dict):
+        raise ValueError("reviewDomain must be an object")
+    for key in ("domainName", "certificateArn"):
+        value = review.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"reviewDomain.{key} must be a non-empty string")
+
+
 app = cdk.App(outdir=os.environ.get("IR_SYNTH_OUTDIR") or None)
 env_name = app.node.try_get_context("env") or "dev"
 config_path = os.environ.get("IR_CONFIG_PATH")
@@ -67,6 +100,8 @@ if config_path:
 else:
     config = load_config(env_name)
 validate_rate_limits(config)
+validate_platform_api(config)
+validate_review_domain(config)
 
 prefix = config["namePrefix"]
 cdk_env = cdk.Environment(account=config["account"], region=config["region"])

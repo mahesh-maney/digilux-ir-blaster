@@ -149,12 +149,20 @@ def path_of(logical):
 
 
 methods = {}
+platform_methods = {}
 for method in (v for v in at.values() if v["Type"] == "AWS::ApiGateway::Method"):
     props = method["Properties"]
-    methods[(props["HttpMethod"], path_of(props["ResourceId"].get("Ref")))] = {
+    entry = {
         "auth": props["AuthorizationType"],
         "scopes": props.get("AuthorizationScopes") or [],
     }
+    key = (props["HttpMethod"], path_of(props["ResourceId"].get("Ref")))
+    if isinstance(props.get("RestApiId"), dict):
+        methods[key] = entry
+    else:
+        # Mirrored routes on the platform API; exact contract in
+        # tests/test_platform_api.py.
+        platform_methods[key] = entry
 
 check("spec paths and API routes are the same set",
       set(operations) == set(methods),
