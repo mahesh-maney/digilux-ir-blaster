@@ -176,7 +176,10 @@ tbody tr.failed td { background: var(--bad-bg); }
 .kpi .k-sub { font-size: 12px; color: var(--muted); }
 .dash-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
 .dash-card h3 { margin: 0 0 8px; font-size: 14px; }
-.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: stretch; }
+.dash-card { display: flex; flex-direction: column; }
+.card-sub { margin: -4px 0 10px; font-size: 12px; color: var(--muted); }
+.dash-grid .donut-svg { max-width: 200px; }
 .crumb { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; margin-bottom: 8px; }
 .crumb button.link { font-size: 13px; }
 .donut-wrap { display: grid; grid-template-columns: minmax(190px, 240px) 1fr; gap: 14px; align-items: center; }
@@ -211,6 +214,40 @@ button.legend-row:hover { background: #f6f7f9; }
 .dash-table th, .dash-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); }
 .dash-table td.num, .dash-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .empty-state { padding: 18px; text-align: center; color: var(--muted); font-size: 13px; }
+.cascade-card { padding-bottom: 10px; }
+.cascade-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
+.cascade-head h3 { margin: 0 0 4px; }
+.crumb-part { color: var(--muted); }
+.crumb-current { font-weight: 600; color: var(--ink); }
+.crump-sep { color: var(--muted); }
+.cascade { display: grid; grid-template-columns: minmax(280px, 340px) minmax(220px, 1fr) minmax(280px, 1.35fr); gap: 22px; align-items: stretch; }
+.cascade-col { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.cascade-col + .cascade-col { border-left: 1px solid var(--line); padding-left: 22px; }
+.col-head { display: grid; gap: 2px; margin-bottom: 2px; }
+.col-head h4 { margin: 0; font-size: 13px; }
+.col-context, .col-total { font-size: 12px; }
+.cascade .donut-wrap { grid-template-columns: 1fr; gap: 8px; align-items: start; }
+.cascade .donut-svg { max-width: 200px; }
+.cascade .legend { max-height: 320px; overflow: auto; }
+.cascade .bar-list { max-height: 360px; overflow: auto; }
+.cascade .bar-row.selected { background: #eef6ff; font-weight: 600; box-shadow: inset 2px 0 0 #257de0; }
+.cascade .bar-row:disabled { cursor: default; }
+.cascade-foot { margin-top: 10px; font-size: 12px; }
+.skel-wrap { display: grid; gap: 8px; padding: 10px 0; }
+.skel-row { height: 16px; border-radius: 4px; background: linear-gradient(90deg, #eef2f6 25%, #f7f9fb 50%, #eef2f6 75%); background-size: 200% 100%; animation: skel 1.4s ease-in-out infinite; }
+.skel-row:nth-child(2n) { width: 82%; }
+.skel-row:nth-child(3n) { width: 64%; }
+@keyframes skel { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel-row { animation: none; } }
+@media (max-width: 1100px) {
+  .cascade { grid-template-columns: minmax(260px, 320px) 1fr; }
+  .cascade-col:nth-child(3) { grid-column: 1 / -1; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; }
+}
+@media (max-width: 760px) {
+  .cascade { grid-template-columns: 1fr; }
+  .cascade-col + .cascade-col { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; }
+  .cascade-col:nth-child(3) { grid-column: auto; }
+}
 .dialog { position: fixed; z-index: 21; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100% - 32px)); background: var(--panel); border-radius: 12px; padding: 20px; box-shadow: 0 16px 40px rgba(16,24,40,.2); }
 .dialog h2 { font-size: 17px; margin: 0 0 10px; }
 .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -446,8 +483,9 @@ const state = {
   selected: new Set(), rowErrors: {}, page: 1, pageSize: 50, loadedAt: null,
   dashboard: {
     range: "30d", loading: false, error: "", data: null,
-    path: { manufacturer: null, device_type: null },
-    breakdown: null, breakdownLoading: false, breakdownError: "",
+    mfr: null, dt: null, models: null,
+    selected: { manufacturer: null, device_type: null },
+    drillLoading: false, drillError: "",
     seq: 0, bseq: 0,
   },
 };
@@ -800,34 +838,99 @@ async function loadDashboard() {
   }
   if (seq !== d.seq) return;
   d.loading = false;
-  await loadBreakdown();
+  render();
+  await loadCascade();
   render();
 }
 
-async function loadBreakdown() {
+async function loadCascade() {
   const d = state.dashboard;
   const seq = ++d.bseq;
-  d.breakdownLoading = true; d.breakdownError = "";
-  const params = new URLSearchParams({ view: "pending" });
-  if (d.path.manufacturer) params.set("manufacturer", d.path.manufacturer);
-  if (d.path.device_type) params.set("device_type", d.path.device_type);
+  const prevMfr = d.selected.manufacturer;
+  const prevDt = d.selected.device_type;
+  d.drillLoading = true; d.drillError = "";
   try {
-    const data = await api("GET", "/stats?" + params.toString());
+    let data = await api("GET", "/stats?view=pending");
     if (seq !== d.bseq) return;
-    d.breakdown = data;
+    d.mfr = data;
+    const mfrs = data.slices || [];
+    if (!mfrs.length) {
+      d.dt = null; d.models = null;
+      d.selected = { manufacturer: null, device_type: null };
+      return;
+    }
+    const chosenMfr = mfrs.find(s => s.name === prevMfr) || mfrs[0];
+    d.selected = { manufacturer: chosenMfr.name, device_type: null };
+    data = await api("GET", "/stats?" + new URLSearchParams({
+      view: "pending", manufacturer: chosenMfr.name }).toString());
+    if (seq !== d.bseq) return;
+    d.dt = data;
+    const dts = data.slices || [];
+    if (!dts.length) { d.models = null; return; }
+    const chosenDt = dts.find(s => s.name === prevDt) || dts[0];
+    d.selected.device_type = chosenDt.name;
+    data = await api("GET", "/stats?" + new URLSearchParams({
+      view: "pending", manufacturer: chosenMfr.name, device_type: chosenDt.name }).toString());
+    if (seq !== d.bseq) return;
+    d.models = data;
   } catch (e) {
     if (seq !== d.bseq) return;
-    d.breakdownError = e.message;
+    d.drillError = e.message;
+  } finally {
+    if (seq === d.bseq) d.drillLoading = false;
   }
-  if (seq === d.bseq) d.breakdownLoading = false;
 }
 
-async function drillDashboard(patch) {
+async function selectDashboardManufacturer(name) {
   const d = state.dashboard;
-  d.path = { ...d.path, ...patch };
-  d.breakdown = null; d.breakdownLoading = true; d.breakdownError = "";
+  if (d.selected.manufacturer === name && d.dt) return;
+  const seq = ++d.bseq;
+  d.selected = { manufacturer: name, device_type: null };
+  d.dt = null; d.models = null; d.drillLoading = true; d.drillError = "";
   render();
-  await loadBreakdown();
+  try {
+    let data = await api("GET", "/stats?" + new URLSearchParams({
+      view: "pending", manufacturer: name }).toString());
+    if (seq !== d.bseq) return;
+    d.dt = data;
+    const dts = data.slices || [];
+    if (dts.length) {
+      d.selected.device_type = dts[0].name;
+      render();
+      data = await api("GET", "/stats?" + new URLSearchParams({
+        view: "pending", manufacturer: name, device_type: dts[0].name }).toString());
+      if (seq !== d.bseq) return;
+      d.models = data;
+    }
+  } catch (e) {
+    if (seq !== d.bseq) return;
+    d.drillError = e.message;
+  } finally {
+    if (seq === d.bseq) d.drillLoading = false;
+  }
+  render();
+}
+
+async function selectDashboardDeviceType(name) {
+  const d = state.dashboard;
+  const mfr = d.selected.manufacturer;
+  if (!mfr) return;
+  if (d.selected.device_type === name && d.models) return;
+  const seq = ++d.bseq;
+  d.selected.device_type = name;
+  d.models = null; d.drillLoading = true; d.drillError = "";
+  render();
+  try {
+    const data = await api("GET", "/stats?" + new URLSearchParams({
+      view: "pending", manufacturer: mfr, device_type: name }).toString());
+    if (seq !== d.bseq) return;
+    d.models = data;
+  } catch (e) {
+    if (seq !== d.bseq) return;
+    d.drillError = e.message;
+  } finally {
+    if (seq === d.bseq) d.drillLoading = false;
+  }
   render();
 }
 
@@ -892,12 +995,14 @@ function donutChart(slices, opts) {
     const shownIdx = shown.findIndex(s => s.name === slice.name);
     const color = shownIdx >= 0 ? colors[shownIdx] : OTHER_COLOR;
     const pct = (slice.count / total * 100).toFixed(1) + "%";
-    return el("button", { class: "legend-row" + (opts && opts.selected === slice.name ? " selected" : ""),
-      type: "button", disabled: !opts || !opts.onSelect || slice.other || undefined,
-      onclick: () => opts && opts.onSelect && !slice.other && opts.onSelect(slice.name) },
-      swatchSvg(color), el("span", {}, slice.name),
+    const clickable = !!(opts && opts.onSelect && !slice.other);
+    const content = [swatchSvg(color), el("span", {}, slice.name),
       el("span", { class: "legend-count" }, String(slice.count)),
-      el("span", { class: "legend-count" }, pct));
+      el("span", { class: "legend-count" }, pct)];
+    return clickable
+      ? el("button", { class: "legend-row" + (opts && opts.selected === slice.name ? " selected" : ""),
+          type: "button", onclick: () => opts.onSelect(slice.name) }, content)
+      : el("div", { class: "legend-row" + (opts && opts.selected === slice.name ? " selected" : ""), title: `${slice.name}: ${slice.count}` }, content);
   }));
   return el("div", { class: "donut-wrap" }, chart, legend);
 }
@@ -906,7 +1011,8 @@ function barList(items, opts) {
   const max = Math.max(1, ...items.map(x => x.count));
   const total = items.reduce((s, x) => s + x.count, 0);
   return el("div", { class: "bar-list" }, items.map(item => el("button", {
-    class: "bar-row", type: "button", disabled: !opts || !opts.onSelect || undefined,
+    class: "bar-row" + (opts && opts.selected === item.name ? " selected" : ""),
+    type: "button", disabled: !opts || !opts.onSelect || undefined,
     title: `${item.name}: ${item.count}`,
     onclick: () => opts && opts.onSelect && opts.onSelect(item.name) },
     el("span", {}, item.name),
@@ -993,50 +1099,76 @@ function tableCard(title, columns, rows, emptyMessage) {
   return card;
 }
 
-function renderBreakdownCard() {
+function skeletonLines(n) {
+  return el("div", { class: "skel-wrap" }, Array.from({ length: n }, () => el("div", { class: "skel-row" })));
+}
+
+function columnHeader(title, context, total) {
+  return el("div", { class: "col-head" },
+    el("h4", {}, title),
+    context ? el("div", { class: "col-context muted" }, context) : null,
+    el("div", { class: "col-total muted" },
+      total === null || total === undefined ? "" : `${total} pending`));
+}
+
+function renderCascadeCard() {
   const d = state.dashboard;
-  const path = d.path;
-  const card = el("div", { class: "dash-card" }, el("h3", {}, "Pending review queue — drill down"));
-  const crumbs = [el("button", { class: "link", disabled: !path.manufacturer || undefined,
-    onclick: () => drillDashboard({ manufacturer: null, device_type: null }) }, "All manufacturers")];
-  if (path.manufacturer) {
-    crumbs.push(el("span", {}, "›"));
-    crumbs.push(el("button", { class: "link", disabled: !path.device_type || undefined,
-      onclick: () => drillDashboard({ device_type: null }) }, path.manufacturer));
-  }
-  if (path.device_type) {
-    crumbs.push(el("span", {}, "›"));
-    crumbs.push(el("span", {}, path.device_type));
-  }
-  card.append(el("div", { class: "crumb" }, crumbs));
-  if (d.breakdownError) { card.append(el("div", { class: "msg error" }, d.breakdownError)); return card; }
-  if (d.breakdownLoading && !d.breakdown) { card.append(el("div", { class: "empty-state" }, "Loading…")); return card; }
-  const b = d.breakdown;
-  if (!b) return card;
-  if (!b.slices || !b.slices.length) {
-    card.append(el("div", { class: "empty-state" }, "No pending submissions for this selection."));
-    return card;
-  }
-  if (!path.manufacturer) {
-    card.append(el("p", { class: "muted corr-hint" },
-      `Click a manufacturer to see its device types · ${b.total} pending submissions`));
-    card.append(donutChart(b.slices, { unit: "pending", ariaLabel: "Pending submissions by manufacturer",
-      onSelect: name => drillDashboard({ manufacturer: name, device_type: null }) }));
-  } else if (!path.device_type) {
-    card.append(el("p", { class: "muted corr-hint" },
-      `${path.manufacturer}: click a device type to see its models · ${b.total} pending submissions`));
-    card.append(el("button", { class: "link", onclick: () => openQueue({ manufacturer: path.manufacturer }) },
-      `Open queue filtered to ${path.manufacturer}`));
-    card.append(donutChart(b.slices, { unit: "pending", ariaLabel: `Pending submissions by device type for ${path.manufacturer}`,
-      onSelect: name => drillDashboard({ device_type: name }) }));
-  } else {
-    card.append(el("p", { class: "muted corr-hint" },
-      `${path.manufacturer} · ${path.device_type}: click a model to open the review queue filtered to it · ${b.total} pending submissions`));
-    card.append(el("button", { class: "link", onclick: () => openQueue({ manufacturer: path.manufacturer, device_type: path.device_type }) },
-      `Open queue filtered to ${path.manufacturer} · ${path.device_type}`));
-    card.append(barList(b.slices, {
-      onSelect: model => openQueue({ manufacturer: path.manufacturer, device_type: path.device_type, model_number: model }) }));
-  }
+  const sel = d.selected;
+  const card = el("div", { class: "dash-card cascade-card" });
+  const crumbs = ["All manufacturers", sel.manufacturer, sel.device_type].filter(Boolean);
+  const crumbNode = el("div", { class: "crumb" }, crumbs.flatMap((part, idx) => {
+    const node = el("span", { class: idx === crumbs.length - 1 ? "crumb-current" : "crumb-part" }, part);
+    return idx === 0 ? [node] : [el("span", { class: "crump-sep" }, "›"), node];
+  }));
+  card.append(el("div", { class: "cascade-head" },
+    el("div", {}, el("h3", {}, "Pending review queue — drill down"), crumbNode),
+    el("button", { class: "link", onclick: () => openQueue() }, "Open full queue →")));
+  if (d.drillError) card.append(el("div", { class: "msg error" }, d.drillError));
+
+  const cols = el("div", { class: "cascade" });
+  const left = el("section", { class: "cascade-col" });
+  left.append(columnHeader("Manufacturer", "Select to filter device types",
+    d.mfr ? d.mfr.total : null));
+  if (!d.mfr && d.drillLoading) left.append(skeletonLines(6));
+  else if (d.mfr && d.mfr.slices && d.mfr.slices.length) {
+    left.append(donutChart(d.mfr.slices, { unit: "pending", selected: sel.manufacturer,
+      ariaLabel: "Pending submissions by manufacturer",
+      onSelect: name => selectDashboardManufacturer(name) }));
+  } else left.append(el("div", { class: "empty-state" }, "No pending submissions."));
+
+  const mid = el("section", { class: "cascade-col" });
+  mid.append(columnHeader("Device type", sel.manufacturer || "Select a manufacturer",
+    d.dt ? d.dt.total : null));
+  if (sel.manufacturer && !d.dt && d.drillLoading) mid.append(skeletonLines(5));
+  else if (d.dt && d.dt.slices && d.dt.slices.length) {
+    mid.append(donutChart(d.dt.slices, { unit: "pending", selected: sel.device_type,
+      ariaLabel: `Pending submissions by device type for ${sel.manufacturer}`,
+      onSelect: name => selectDashboardDeviceType(name) }));
+    mid.append(el("button", { class: "link", onclick: () => openQueue({ manufacturer: sel.manufacturer }) },
+      `Open queue: ${sel.manufacturer}`));
+  } else mid.append(el("div", { class: "empty-state" },
+    sel.manufacturer ? "No device types in the pending queue." : "Choose a manufacturer."));
+
+  const right = el("section", { class: "cascade-col" });
+  right.append(columnHeader("Models",
+    sel.device_type ? `${sel.manufacturer} · ${sel.device_type}` : "Select a device type",
+    d.models ? d.models.total : null));
+  if (sel.device_type && !d.models && d.drillLoading) right.append(skeletonLines(5));
+  else if (d.models && d.models.slices && d.models.slices.length) {
+    right.append(donutChart(d.models.slices, { unit: "pending",
+      ariaLabel: `Pending submissions by model for ${sel.manufacturer} · ${sel.device_type}`,
+      onSelect: model => openQueue({ manufacturer: sel.manufacturer,
+        device_type: sel.device_type, model_number: model }) }));
+    right.append(el("button", { class: "link",
+      onclick: () => openQueue({ manufacturer: sel.manufacturer, device_type: sel.device_type }) },
+      `Open queue: ${sel.manufacturer} · ${sel.device_type}`));
+  } else right.append(el("div", { class: "empty-state" },
+    sel.device_type ? "No models in the pending queue." : "Choose a device type."));
+
+  cols.append(left, mid, right);
+  card.append(cols);
+  card.append(el("div", { class: "cascade-foot muted" },
+    "Click a manufacturer slice → a device type → a model to open the review queue filtered to that selection."));
   return card;
 }
 
@@ -1086,7 +1218,7 @@ function renderDashboard() {
     tile("Catalog", k.catalog_codes,
       `${k.catalog_models} models · ${k.catalog_manufacturers} manufacturers`)));
 
-  main.append(renderBreakdownCard());
+  main.append(renderCascadeCard());
 
   const trends = data.trends || {};
   const dates = trends.dates || [];
@@ -1121,15 +1253,21 @@ function renderDashboard() {
   main.append(el("div", { class: "dash-grid" }, volumeCard, rateCard));
 
   const byType = data.learns_by_device_type || [];
-  const typeCard = el("div", { class: "dash-card" }, el("h3", {}, "Learns by device type"));
+  const typeCard = el("div", { class: "dash-card" },
+    el("h3", {}, "Learns by device type"),
+    el("p", { class: "card-sub" }, "Learn events in this range"));
   typeCard.append(byType.length
-    ? barList(byType.map(x => ({ name: x.device_type, count: x.count })), {})
+    ? donutChart(byType.map(x => ({ name: x.device_type, count: x.count })),
+        { unit: "learns", ariaLabel: "Learns by device type" })
     : el("div", { class: "empty-state" }, "No learns in this range."));
 
   const reasons = data.rejection_reasons || [];
-  const reasonCard = el("div", { class: "dash-card" }, el("h3", {}, "Rejection reasons"));
+  const reasonCard = el("div", { class: "dash-card" },
+    el("h3", {}, "Rejection reasons"),
+    el("p", { class: "card-sub" }, "Rejected submissions in this range"));
   reasonCard.append(reasons.length
-    ? barList(reasons.map(x => ({ name: x.reason, count: x.count })), {})
+    ? donutChart(reasons.map(x => ({ name: x.reason, count: x.count })),
+        { unit: "rejections", ariaLabel: "Rejection reasons" })
     : el("div", { class: "empty-state" }, "No rejections in this range."));
   main.append(el("div", { class: "dash-grid" }, typeCard, reasonCard));
 
