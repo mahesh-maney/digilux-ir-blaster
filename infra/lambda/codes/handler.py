@@ -34,13 +34,13 @@ def _shape(items):
     codes = [
         {
             "button_name": item["button_id"],
+            # The SA's integer irCodeValue; null for review-added buttons.
+            "button_id": int(item["legacy_code"])
+            if item.get("legacy_code") is not None else None,
             "operation_id": int(item["operation_id"])
             if item.get("operation_id") is not None else None,
             "button_code": item["button_code"],
             "code_hash": item.get("code_hash"),
-            # The SA's irCodeValue; absent on codes learned before v2.
-            "legacy_code": int(item["legacy_code"])
-            if item.get("legacy_code") is not None else None,
             # GENERAL for codes stored before namespaces existed.
             "namespace": item.get("namespace") or "GENERAL",
         }

@@ -105,7 +105,7 @@ with mock_aws():
     check("create returns Data", isinstance(out.get("Data"), dict), out)
     check("Data values are all strings",
           all(isinstance(v, str) for v in out["Data"].values()), out["Data"])
-    check("Data reports 112 inserted", out["Data"].get("inserted") == "112", out["Data"])
+    check("Data reports 232 inserted", out["Data"].get("inserted") == "232", out["Data"])
     check("previous_version None is stringified to empty",
           out["Data"].get("previous_version") == "", out["Data"])
     check("no top-level Status/Reason leak into the response",
@@ -113,7 +113,7 @@ with mock_aws():
 
     items = buttons.scan()["Items"]
     control = [i for i in items if i["button_id"] == h.CONTROL_PK]
-    check("112 dictionary rows + 1 control row", len(items) == 113, len(items))
+    check("232 dictionary rows + 1 control row", len(items) == 233, len(items))
     check("control row records version 1",
           control and int(control[0]["applied_version"]) == 1, control)
     audits = audit.scan()["Items"]
@@ -123,7 +123,7 @@ with mock_aws():
     # ── update, same version: idempotent, stable physical id ─────────────
     out = h.handler(event("Update", 1, physical_id=h.PHYSICAL_ID), None)
     check("re-run inserts nothing", out["Data"]["inserted"] == "0", out["Data"])
-    check("re-run reports all unchanged", out["Data"]["unchanged"] == "112", out["Data"])
+    check("re-run reports all unchanged", out["Data"]["unchanged"] == "232", out["Data"])
     check("update keeps the physical id (no replacement)",
           out["PhysicalResourceId"] == h.PHYSICAL_ID, out)
 

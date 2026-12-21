@@ -363,6 +363,10 @@ class LambdaStack(Stack):
         codes_table.grant_read_data(write_role)
         submissions_table.grant_read_write_data(write_role)
         buttons_table.grant_read_data(write_role)
+        # Learn resolves the final mapping's integer manufacturer id to its
+        # canonical name via the registry, and repairs a missing reverse row.
+        manufacturers_table.grant_read_data(write_role)
+        manufacturers_table.grant(write_role, "dynamodb:PutItem")
         audit_table.grant_read_write_data(write_role)
         rate_limit_table.grant_read_write_data(write_role)
         idempotency_table.grant_read_write_data(write_role)

@@ -392,10 +392,10 @@ check("CAT-04 garbage token -> 400", r["statusCode"] == 400, r.get("statusCode")
 
 # CAT-06/09: device vocabulary and unsupported categories
 check("CAT-06 TELEVISION canonicalises", repo.canonical_device_type("Television") == "TV")
-check("CAT-06 AV_RECEIVER canonicalises", repo.canonical_device_type("AV_Receiver") == "AUDIO")
+check("CAT-06 AV_RECEIVER canonicalises", repo.canonical_device_type("AV_Receiver") == "AMPLIFIER")
 dict_.for_device_type = dict_orig
 r = invoke(catalog, event(resource="/api/v1/ir/buttons",
-                          query={"device_type": "105"}))
+                          query={"device_type": "106"}))
 check("CAT-09 unsupported category -> 400", r["statusCode"] == 400, r.get("statusCode"))
 dict_.supported = lambda dt: True
 dict_.for_device_type = lambda dt: [

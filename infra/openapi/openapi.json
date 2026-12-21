@@ -46,7 +46,7 @@
         "name": "device_type",
         "in": "query",
         "required": true,
-        "description": "The firmware endpoint code: 100=AC, 101=TV, 102=AUDIO, 103=PROJECTOR, 104=FAN (see /device-types).",
+        "description": "The firmware endpoint code: 100=AC, 101=TV, 102=AMPLIFIER, 103=PROJECTOR, 104=FAN, 105=DTH (see /device-types).",
         "schema": {
           "type": "integer",
           "example": 101
@@ -228,21 +228,23 @@
             "example": "0f0e1d2c-\u2026"
           },
           "manufacturer": {
-            "type": "string",
-            "example": "Samsung"
+            "type": "integer",
+            "description": "Manufacturer id returned by /manufacturers.",
+            "example": 1
           },
           "device_type": {
-            "type": "string",
-            "description": "Name or firmware endpoint code (see DeviceType).",
-            "example": "TV"
+            "type": "integer",
+            "description": "Firmware endpoint code: 100=AC, 101=TV, 102=AMPLIFIER, 103=PROJECTOR, 104=FAN, 105=DTH.",
+            "example": 101
           },
           "model_number": {
             "type": "string",
             "example": "UA43AU7700"
           },
           "button_id": {
-            "type": "string",
-            "example": "POWER_TOGGLE"
+            "type": "integer",
+            "description": "Button id (the firmware SA irCodeValue) for the device type, from the final button mapping; the same integer returned by /buttons.",
+            "example": 35
           },
           "namespace": {
             "type": "string",
@@ -260,6 +262,13 @@
           "button_name": {
             "type": "string"
           },
+          "button_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Integer SA irCodeValue from the final mapping; null for review-added buttons."
+          },
           "operation_id": {
             "type": [
               "integer",
@@ -275,12 +284,6 @@
           },
           "namespace": {
             "type": "string"
-          },
-          "legacy_code": {
-            "type": [
-              "integer",
-              "null"
-            ]
           }
         }
       },
@@ -307,6 +310,13 @@
           },
           "button_name": {
             "type": "string"
+          },
+          "button_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Integer SA irCodeValue from the final mapping; null for review-added buttons."
           },
           "operation_id": {
             "type": [
@@ -381,7 +391,7 @@
           {
             "name": "device_type",
             "in": "query",
-            "description": "The firmware endpoint code: 100=AC, 101=TV, 102=AUDIO, 103=PROJECTOR, 104=FAN (see /device-types).",
+            "description": "The firmware endpoint code: 100=AC, 101=TV, 102=AMPLIFIER, 103=PROJECTOR, 104=FAN, 105=DTH (see /device-types).",
             "schema": {
               "type": "integer",
               "example": 101
@@ -446,7 +456,7 @@
     "/api/v1/ir/device-types": {
       "get": {
         "summary": "List device types",
-        "description": "With a manufacturer: the device types that manufacturer has. Without: the five firmware endpoint types. Each item is {\"id\", \"name\"}, where id is the firmware endpoint code: AC=100, TV=101, AUDIO=102, PROJECTOR=103, FAN=104. STB and MEDIA have no endpoint code yet, so they are not listed without a manufacturer and appear with id null under one.",
+        "description": "With a manufacturer: the device types that manufacturer has. Without: the six firmware endpoint types. Each item is {\"id\", \"name\"}, where id is the firmware endpoint code: AC=100, TV=101, AMPLIFIER=102, PROJECTOR=103, FAN=104, DTH=105. A device type with no endpoint code appears with id null when listed under a manufacturer.",
         "operationId": "listDeviceTypes",
         "x-scopes": [
           "smarthome_server/read"
@@ -530,7 +540,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Buttons as {button_name, button_id}; button_id is the firmware button code (SA irCodeValue), null for buttons added through review."
+            "description": "Buttons as {button_name, button_id}; button_id is the integer firmware button code (SA irCodeValue) from the final button mapping for the requested device type, null for buttons added through review."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -690,10 +700,10 @@
               },
               "example": {
                 "device_id": "0f0e1d2c-\u2026",
-                "manufacturer": "Samsung",
-                "device_type": "TV",
+                "manufacturer": 1,
+                "device_type": 101,
                 "model_number": "UA43AU7700",
-                "button_id": "POWER_TOGGLE",
+                "button_id": 35,
                 "button_code": {
                   "format": "DECODED",
                   "protocol": "SAMSUNG32",
@@ -723,13 +733,15 @@
                   "data": {
                     "submission_id": "\u2026",
                     "review_status": "PENDING",
-                    "button_name": "POWER_TOGGLE",
+                    "button_name": "TV_POWER",
                     "operation_id": 1,
                     "button_status": "KNOWN",
                     "device_id": "0f0e1d2c-\u2026",
                     "device_verified": true,
                     "submitted_by_user_id": "\u2026",
-                    "action": "SUBMITTED"
+                    "action": "SUBMITTED",
+                    "button_id": 35,
+                    "learned_button_name": "TV_POWER"
                   }
                 }
               }
@@ -801,7 +813,7 @@
                   },
                   "device_type": {
                     "type": "integer",
-                    "description": "The firmware endpoint code: 100=AC, 101=TV, 102=AUDIO, 103=PROJECTOR, 104=FAN."
+                    "description": "The firmware endpoint code: 100=AC, 101=TV, 102=AMPLIFIER, 103=PROJECTOR, 104=FAN, 105=DTH."
                   },
                   "model_number": {
                     "type": "string"

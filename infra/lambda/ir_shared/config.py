@@ -69,9 +69,10 @@ def _load_json(name: str, default):
 ENDPOINT_TYPES = _load_json("ENDPOINT_TYPES", {
     "AC": 100,
     "TV": 101,
-    "AUDIO": 102,
+    "AMPLIFIER": 102,
     "PROJECTOR": 103,
     "FAN": 104,
+    "DTH": 105,
 })
 
 # Genuine-controller verification

@@ -130,7 +130,8 @@ def normalize_button(button_id: str) -> str:
 
 
 # CAT-06: a single device-type vocabulary. The platform uses both "TV" and
-# "Television"; the dictionary uses TV/AC/STB/FAN/AUDIO/PROJECTOR/MEDIA.
+# "Television"; the dictionary uses the final mapping's six types:
+# AC/TV/AMPLIFIER/PROJECTOR/FAN/DTH.
 def canonical_device_type(value: str) -> str:
     """Delegates to the single vocabulary (DIC-04)."""
     return device_types.canonical(value)

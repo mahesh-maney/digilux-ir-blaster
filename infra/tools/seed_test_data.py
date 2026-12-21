@@ -1,22 +1,25 @@
-"""Seed realistic test catalog data into dev (10 real brands x 5 device types x 5 models).
+"""Seed realistic test catalog data into dev (10 real brands x 6 device types x 5 models).
 
 Dry-run by default: prints the plan only. Pass --yes to write.
 
 Shape:
   - 10 manufacturers: Samsung, LG, Sony, Panasonic, Philips, TCL, Hisense,
     Xiaomi, Toshiba, Sharp
-  - 5 supported device types per manufacturer: TV, AC, AUDIO, PROJECTOR, FAN
+  - 6 supported device types from the final SA mapping:
+    TV, AC, AMPLIFIER, PROJECTOR, FAN, DTH
   - 5 realistic-looking model numbers per device type
-  - 250 models total
+  - 300 models total
   - 3 different users (existing dev Cognito users, cycled per button):
       app      81430daa-50f1-70a6-b50e-b479e4fa22a1 (ir-postman-test)
       reviewer 61138d8a-5091-7017-3d1a-759158c8b020 (ir-postman-reviewer, approves)
       sa       d1e3bd8a-0031-70c2-83ce-bcb1d0382869 (ir-sa)
-  - per model: 3 APPROVED master codes (TV_POWER, TV_VOLUME_UP, TV_VOLUME_DOWN),
-    one submitted by each of the 3 users, approved by the reviewer;
-  - per model: 3 PENDING submissions (TV_MUTE, TV_SOURCE, DTH_POWER), one per
-    user, left in the review queue (only visible in that user's pending
-    download fallback until approved).
+  - per model: 3 APPROVED master codes, one per type from the final mapping
+    (TV POWER / Volume + / Volume -, etc.), one submitted by each of the 3
+    users, approved by the reviewer;
+  - per model: 3 PENDING submissions, one per type from the final mapping
+    (TV Mute / Source / Channel +, etc.), one per user, left in the review
+    queue (only visible in that user's pending download fallback until
+    approved).
 
 Writes go through the service's own code (`ir_shared.submissions.record` and
 `ir_shared.submissions.approve`), the same path as the learn/approve API.
@@ -59,7 +62,7 @@ sys.path.insert(0, os.path.join(INFRA, "lambda"))
 
 from ir_shared import repository, submissions  # noqa: E402
 
-DEVICE_TYPES = ["TV", "AC", "AUDIO", "PROJECTOR", "FAN"]
+DEVICE_TYPES = ["TV", "AC", "AMPLIFIER", "PROJECTOR", "FAN", "DTH"]
 MODELS_PER_TYPE = 5
 
 LEGACY_MANUFACTURERS = [f"SeedBrand{i:02d}" for i in range(1, 11)]
@@ -91,7 +94,7 @@ AC_PATTERNS = {
     "Toshiba": ("RAS-", "G3KV"),
     "Sharp": ("AY-", "XP"),
 }
-AUDIO_MODELS = {
+AMPLIFIER_MODELS = {
     "Samsung": ["HW-B450", "HW-B550", "HW-B650", "HW-Q600C", "HW-Q800C"],
     "LG": ["SN5Y", "SN7Y", "S65Q", "S75Q", "S95QR"],
     "Sony": ["HT-S200", "HT-S400", "HT-A3000", "HT-A5000", "HT-A7000"],
@@ -126,6 +129,19 @@ FAN_PREFIX = {
     "Philips": "PHF-", "TCL": "TF-", "Hisense": "HF-", "Xiaomi": "XMF-",
     "Toshiba": "TBF-", "Sharp": "SHF-",
 }
+DTH_MODELS = {
+    "Samsung": ["DSB-B350", "DSB-B450", "DSB-B500", "DSB-S550", "DSB-H670"],
+    "LG": ["DS-100", "DS-200", "DS-300", "DS-500", "DS-700"],
+    "Sony": ["DTH-S200", "DTH-S300", "DTH-S500", "DTH-X700", "DTH-P900"],
+    "Panasonic": ["TZ-DTH100", "TZ-DTH200", "TZ-DTH300", "TZ-DTH500", "TZ-DTH700"],
+    "Philips": ["DCR-DTH100", "DCR-DTH200", "DCR-DTH300", "DCR-DTH500", "DCR-DTH800"],
+    "TCL": ["DTH-T100", "DTH-T200", "DTH-T300", "DTH-T500", "DTH-T700"],
+    "Hisense": ["DTH-H100", "DTH-H200", "DTH-H300", "DTH-H500", "DTH-H700"],
+    "Xiaomi": ["Mi DTH Box", "Mi DTH Box S", "Mi DTH Box 2",
+               "Mi DTH Box Pro", "Redmi DTH Box"],
+    "Toshiba": ["DTH-TB100", "DTH-TB200", "DTH-TB300", "DTH-TB500", "DTH-TB700"],
+    "Sharp": ["DTH-SH100", "DTH-SH200", "DTH-SH300", "DTH-SH500", "DTH-SH700"],
+}
 
 
 def models_for(manufacturer: str, device_type: str) -> list[str]:
@@ -135,12 +151,14 @@ def models_for(manufacturer: str, device_type: str) -> list[str]:
     if device_type == "AC":
         prefix, series = AC_PATTERNS[manufacturer]
         return [f"{prefix}{code}{series}" for code in AC_CODES]
-    if device_type == "AUDIO":
-        return list(AUDIO_MODELS[manufacturer])
+    if device_type == "AMPLIFIER":
+        return list(AMPLIFIER_MODELS[manufacturer])
     if device_type == "PROJECTOR":
         return list(PROJECTOR_MODELS[manufacturer])
     if device_type == "FAN":
         return [f"{FAN_PREFIX[manufacturer]}{size}MM" for size in FAN_SIZES]
+    if device_type == "DTH":
+        return list(DTH_MODELS[manufacturer])
     raise ValueError(device_type)
 
 
@@ -160,8 +178,34 @@ USERS = [
 REVIEWER = {"principal": "61138d8a-5091-7017-3d1a-759158c8b020",
             "username": "ir-postman-reviewer@digilux.co.in"}
 
-APPROVED_BUTTONS = ["TV_POWER", "TV_VOLUME_UP", "TV_VOLUME_DOWN"]
-PENDING_BUTTONS = ["TV_MUTE", "TV_SOURCE", "DTH_POWER"]
+BUTTONS_BY_TYPE = {
+    "TV": {
+        "approved": ["TV_POWER", "TV_VOLUME_UP", "TV_VOLUME_DOWN"],
+        "pending": ["TV_MUTE", "TV_SOURCE", "TV_CHANNEL_UP"],
+    },
+    "AC": {
+        "approved": ["AC_TURN_OFF", "AC_TEMP_24C", "AC_MODE_COOL"],
+        "pending": ["AC_FAN_SPEED_AUTO", "AC_SWING_ON", "AC_TEMP_22C"],
+    },
+    "AMPLIFIER": {
+        "approved": ["AMPLIFIER_POWER_ON", "AMPLIFIER_VOLUME_UP",
+                     "AMPLIFIER_VOLUME_DOWN"],
+        "pending": ["AMPLIFIER_MUTE", "AMPLIFIER_MOVIE", "AMPLIFIER_MUSIC"],
+    },
+    "PROJECTOR": {
+        "approved": ["PROJECTOR_POWER", "PROJECTOR_VOLUME_UP",
+                     "PROJECTOR_VOLUME_DOWN"],
+        "pending": ["PROJECTOR_HOME", "PROJECTOR_SOURCE", "PROJECTOR_MUTE"],
+    },
+    "FAN": {
+        "approved": ["FAN_POWER", "FAN_SPEED_UP", "FAN_SPEED_DOWN"],
+        "pending": ["FAN_SWING", "FAN_TIMER", "FAN_MODE"],
+    },
+    "DTH": {
+        "approved": ["DTH_POWER", "DTH_VOLUME_UP", "DTH_VOLUME_DOWN"],
+        "pending": ["DTH_MUTE", "DTH_CHANNEL_UP", "DTH_GUIDE"],
+    },
+}
 
 
 def make_code(manufacturer: str, device_type: str, model: str, button: str) -> dict:
@@ -187,17 +231,35 @@ def check_account() -> None:
 
 # ── seeding ───────────────────────────────────────────────────────────────────
 
+def _require_button(dictionary, device_type: str, button: str) -> dict:
+    entry = dictionary.lookup(button)
+    if entry is None:
+        raise SystemExit(f"button {button} not in dictionary")
+    applies = entry.get("applicable_device_types") or []
+    if device_type not in applies:
+        raise SystemExit(
+            f"button {button} does not apply to {device_type} (applies: {applies})"
+        )
+    return entry
+
+
 def seed_manufacturer(manufacturer: str) -> dict:
     from ir_shared import dictionary
 
     counts = {"approved_created": 0, "approved_skipped": 0,
               "pending_created": 0, "pending_skipped": 0}
     for device_type in DEVICE_TYPES:
+        type_buttons = BUTTONS_BY_TYPE[device_type]
+        approved = [
+            (button, user, _require_button(dictionary, device_type, button))
+            for button, user in zip(type_buttons["approved"], USERS)
+        ]
+        pending = [
+            (button, user, _require_button(dictionary, device_type, button))
+            for button, user in zip(type_buttons["pending"], USERS)
+        ]
         for model in models_for(manufacturer, device_type):
-            for button, user in zip(APPROVED_BUTTONS, USERS):
-                entry = dictionary.lookup(button)
-                if entry is None:
-                    raise SystemExit(f"button {button} not in dictionary")
+            for button, user, entry in approved:
                 if repository.get_code(manufacturer, device_type, model, button):
                     counts["approved_skipped"] += 1
                     continue
@@ -219,10 +281,7 @@ def seed_manufacturer(manufacturer: str) -> dict:
                 )
                 counts["approved_created"] += 1
 
-            for button, user in zip(PENDING_BUTTONS, USERS):
-                entry = dictionary.lookup(button)
-                if entry is None:
-                    raise SystemExit(f"button {button} not in dictionary")
+            for button, user, entry in pending:
                 ck = repository.catalog_key(manufacturer, device_type, model)
                 sk = repository.item_sk(button)
                 sid = submissions.submission_id(ck, sk, user["sub"])
@@ -348,6 +407,20 @@ def remove_legacy(yes: bool) -> int:
     return 0
 
 
+def validate_plan() -> None:
+    """Check every chosen button exists in the final mapping for its type."""
+    from ir_shared import button_dictionary
+
+    for device_type in DEVICE_TYPES:
+        for group in ("approved", "pending"):
+            for button in BUTTONS_BY_TYPE[device_type][group]:
+                meta = button_dictionary.BUTTON_META.get(button)
+                if meta is None or meta.get("device_type") != device_type:
+                    raise SystemExit(
+                        f"seed button {button} is not in the final mapping for {device_type}"
+                    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--yes", action="store_true", help="write to dev")
@@ -360,15 +433,25 @@ def main() -> int:
     if args.remove_legacy:
         return remove_legacy(args.yes)
 
+    validate_plan()
+
     n_models = len(MANUFACTURERS) * len(DEVICE_TYPES) * MODELS_PER_TYPE
     print(f"manufacturers: {len(MANUFACTURERS)} ({', '.join(MANUFACTURERS)})")
     print(f"device types:  {len(DEVICE_TYPES)} ({', '.join(DEVICE_TYPES)})")
     print(f"models:        {n_models} ({MODELS_PER_TYPE} per manufacturer+device type)")
     print(f"users:         {', '.join(u['label'] + ' ' + u['sub'][:8] for u in USERS)}")
-    print(f"approved codes: {n_models * len(APPROVED_BUTTONS)} "
-          f"({', '.join(APPROVED_BUTTONS)}) -- one per user per model")
-    print(f"pending queue:  {n_models * len(PENDING_BUTTONS)} "
-          f"({', '.join(PENDING_BUTTONS)}) -- one per user per model")
+    approved_total = 0
+    pending_total = 0
+    for device_type in DEVICE_TYPES:
+        approved = ", ".join(BUTTONS_BY_TYPE[device_type]["approved"])
+        pending = ", ".join(BUTTONS_BY_TYPE[device_type]["pending"])
+        per_type = len(MANUFACTURERS) * MODELS_PER_TYPE * len(USERS)
+        approved_total += per_type
+        pending_total += per_type
+        print(f"  {device_type:<9} approved: {approved}")
+        print(f"  {'':<9} pending:  {pending}")
+    print(f"approved codes: {approved_total} -- one per user per model per type")
+    print(f"pending queue:  {pending_total} -- one per user per model per type")
     if not args.yes:
         print("dry run only; re-run with --yes to write to dev")
         return 0

@@ -57,13 +57,13 @@ def _summary(item: dict, relation: str, labels: dict | None = None) -> dict:
         "device_type": item["device_type"],
         "model_number": item["model_number"],
         "button_name": item["button_id"],
+        "button_id": int(item["legacy_code"]) if item.get("legacy_code") is not None
+        else None,
         "operation_id": int(item["operation_id"]) if item.get("operation_id") is not None
         else None,
         "learned_button_name": item.get("learned_button_id") or item["button_id"],
         "button_status": item.get("button_status") or "KNOWN",
         "button_decision": item.get("button_decision"),
-        "legacy_code": int(item["legacy_code"]) if item.get("legacy_code") is not None
-        else None,
         "namespace": submissions.namespace_of(item),
         "master_comparison": relation,
         # Identity of the code, so the page can flag duplicate submissions
@@ -111,7 +111,7 @@ def _detail(item: dict, master: dict | None) -> dict:
         "master": None if not master else {
             "button_code": master.get("button_code"),
             "code_hash": master.get("code_hash"),
-            "legacy_code": int(master["legacy_code"])
+            "button_id": int(master["legacy_code"])
             if master.get("legacy_code") is not None else None,
             "approved_by": master.get("approved_by"),
             "approved_at": master.get("approved_at"),

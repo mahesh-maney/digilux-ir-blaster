@@ -24,10 +24,22 @@
   "readRateLimit": 20,
   "readBurstLimit": 40,
   "rateLimits": {
-    "catalog": {"limit": 20, "burst": 40},
-    "codes": {"limit": 20, "burst": 40},
-    "review": {"limit": 20, "burst": 40},
-    "learn": {"limit": 10, "burst": 20}
+    "catalog": {
+      "limit": 20,
+      "burst": 40
+    },
+    "codes": {
+      "limit": 20,
+      "burst": 40
+    },
+    "review": {
+      "limit": 20,
+      "burst": 40
+    },
+    "learn": {
+      "limit": 10,
+      "burst": 20
+    }
   },
   "subscriptionsTable": "digilux_controller_subscriptions",
   "deviceDataTable": "digilux_device_data",
@@ -41,14 +53,15 @@
   "idempotencyTtlSeconds": 86400,
   "paginationSecret": "digilux-ir-pagination",
   "paginationKeyId": "k1",
-  "dictionaryVersion": 2,
+  "dictionaryVersion": 3,
   "dictionaryCacheSeconds": 300,
   "endpointTypes": {
     "AC": 100,
     "TV": 101,
-    "AUDIO": 102,
+    "AMPLIFIER": 102,
     "PROJECTOR": 103,
-    "FAN": 104
+    "FAN": 104,
+    "DTH": 105
   },
   "alertEmails": [
     "mahesh.maney@digilux.co.in"
@@ -101,7 +114,10 @@
   "controllerCredentialSeconds": 3600,
   "reviewerGroup": "admin",
   "reviewViewers": [
-    {"email": "ir-postman-test@digilux.co.in", "sub": "81430daa-50f1-70a6-b50e-b479e4fa22a1"}
+    {
+      "email": "ir-postman-test@digilux.co.in",
+      "sub": "81430daa-50f1-70a6-b50e-b479e4fa22a1"
+    }
   ],
   "reviewUiCognitoClientId": "q7189jitfkk4ttesepkgls491",
   "reviewUiLogoFile": "review_ui/assets/digilux-logo.png",

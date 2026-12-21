@@ -153,6 +153,23 @@ def _legacy(item: dict | None):
     return int(item["legacy_code"])
 
 
+def lookup_value(device_type: str, ir_code_value):
+    """Resolve the final mapping's integer button_id (irCodeValue) within a
+    device type to the canonical button row. Returns None if unknown/excluded."""
+    from . import button_dictionary as bd
+
+    key = bd.find_by_value(device_types.canonical(device_type), ir_code_value)
+    if not key:
+        return None
+    item = lookup(key)
+    if item is None or not _applies(item, device_type):
+        return None
+    return {"button_id": item["button_id"],
+            "operation_id": int(item["operation_id"]),
+            "display_name": item.get("display_name", item["button_id"]),
+            "legacy_code": _legacy(item)}
+
+
 def classify(button_id: str, device_type: str) -> dict:
     """What a learned button name means. Never refuses: learn accepts any name.
 

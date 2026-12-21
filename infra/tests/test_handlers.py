@@ -136,11 +136,12 @@ with mock_aws():
     check("dictionary supported accepts TV", dictionary.supported("Television"))
     check("dictionary supported rejects toaster", not dictionary.supported("toaster"))
     check("a firmware endpoint code is the device type",
-          device_types.canonical("102") == "AUDIO"
-          and device_types.canonical(102) == "AUDIO"
+          device_types.canonical("102") == "AMPLIFIER"
+          and device_types.canonical(102) == "AMPLIFIER"
           and device_types.is_supported("102")
           and device_types.endpoint_type("102") == 102
-          and not device_types.is_supported("105"))
+          and device_types.is_supported("105")
+          and not device_types.is_supported("106"))
     check("unsupported category raises",
           code_of(lambda: dictionary.for_device_type("TOASTER")) == "DEVICE_TYPE_NOT_FOUND")
 
@@ -355,7 +356,8 @@ with mock_aws():
     # Firmware endpoint codes; STB and MEDIA have none and are not listed.
     endpoint_types = [
         {"id": 100, "name": "AC"},
-        {"id": 102, "name": "AUDIO"},
+        {"id": 102, "name": "AMPLIFIER"},
+        {"id": 105, "name": "DTH"},
         {"id": 104, "name": "FAN"},
         {"id": 103, "name": "PROJECTOR"},
         {"id": 101, "name": "TV"},
@@ -383,7 +385,7 @@ with mock_aws():
     r = catalog_h.handler(event(resource="/api/v1/ir/buttons", query={}), None)
     check("buttons without device_type is 400", r["statusCode"] == 400)
     r = catalog_h.handler(event(resource="/api/v1/ir/buttons",
-                                query={"device_type": "105"}), None)
+                                query={"device_type": "106"}), None)
     body = json.loads(r["body"])
     check("unknown device type says so and does not list the vocabulary",
           r["statusCode"] == 400
@@ -395,21 +397,21 @@ with mock_aws():
     body = json.loads(r["body"])
     check("buttons accept the endpoint code as the device type",
           r["statusCode"] == 200
-          and body["data"]["device_type"] == "AUDIO", body)
+          and body["data"]["device_type"] == "AMPLIFIER", body)
     r = catalog_h.handler(event(resource="/api/v1/ir/models",
                                 query={"manufacturer": sony_id,
                                        "device_type": "102"}), None)
     body = json.loads(r["body"])
     check("models accept the endpoint code and echo the name",
           r["statusCode"] == 200
-          and body["data"]["device_type"] == "AUDIO", body)
+          and body["data"]["device_type"] == "AMPLIFIER", body)
     r = catalog_h.handler(event(resource="/api/v1/ir/manufacturers",
                                 query={"device_type": "101"}), None)
     body = json.loads(r["body"])
     check("manufacturers filtered by an endpoint code",
           r["statusCode"] == 200 and body["data"]["device_type"] == "TV", body)
     r = catalog_h.handler(event(resource="/api/v1/ir/manufacturers",
-                                query={"device_type": "105"}), None)
+                                query={"device_type": "106"}), None)
     check("manufacturers with an unknown endpoint code is 400", r["statusCode"] == 400)
     r = catalog_h.handler(event(resource="/api/v1/ir/models",
                                 query={"manufacturer": "999999",
@@ -430,6 +432,13 @@ with mock_aws():
     check("codes returns an empty list when no codes exist",
           r["statusCode"] == 200
           and json.loads(r["body"])["data"]["codes"] == [], r["body"])
+    shaped = codes_h._shape([{"button_id": "TV_POWER", "operation_id": 1,
+                              "legacy_code": 35,
+                              "button_code": {"format": "DECODED", "data": "e0e040bf"},
+                              "code_hash": "h", "namespace": "GENERAL"}])[0]
+    check("code responses expose integer button_id and no legacy_code",
+          shaped.get("button_id") == 35 and "legacy_code" not in shaped
+          and shaped.get("button_name") == "TV_POWER", shaped)
     r = as_caller(codes_h)(event(method="POST", resource="/api/v1/ir/codes/download",
                               groups="ir:read",
                               body={"manufacturer": sony_id, "device_type": "101",
@@ -462,6 +471,9 @@ with mock_aws():
     _applog._MIN = 40
     lines = [json.loads(x) for x in buf.getvalue().splitlines() if x.startswith("{")]
     check("learn records a submission (202)", r["statusCode"] == 202, r["statusCode"])
+    learn_data = json.loads(r["body"])["data"]
+    check("learn response has integer button_id and no legacy_code",
+          "button_id" in learn_data and "legacy_code" not in learn_data, learn_data)
     submitted = [x for x in lines if x.get("message") == "code submitted for review"]
     check("learn logs the submission with ids and counts, no code",
           len(submitted) == 1 and submitted[0]["user_id"] == "ctrl-1"

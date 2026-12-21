@@ -169,8 +169,10 @@ check("catalog role can allocate a manufacturer id",
 check("codes role can read and repair the manufacturer registry",
       {"dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem",
        "dynamodb:UpdateItem"} <= codes.get(MANUFACTURERS, set()), codes)
-check("learn role cannot touch the manufacturer registry",
-      MANUFACTURERS not in learn, learn)
+check("learn role can read and repair the manufacturer registry, without delete",
+      {"dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem"}
+      <= learn.get(MANUFACTURERS, set())
+      and "dynamodb:DeleteItem" not in learn.get(MANUFACTURERS, set()), learn)
 check("review role can write the manufacturer registry",
       {"dynamodb:PutItem", "dynamodb:UpdateItem"} <= review.get(MANUFACTURERS, set()),
       review)

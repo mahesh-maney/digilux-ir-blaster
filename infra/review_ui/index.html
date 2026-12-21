@@ -468,10 +468,9 @@ async function api(method, path, body, retried) {
 
 // ── state ──────────────────────────────────────────────────────────────────
 const STATUSES = [["PENDING", "Pending"], ["REJECTED", "Rejected"]];
-const DEVICE_TYPES = ["TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA"];
-// Firmware endpoint codes, the ids the catalog reads take. STB and MEDIA have
-// none yet, so their button suggestions are unavailable until firmware adds them.
-const ENDPOINT_CODES = { AC: 100, TV: 101, AUDIO: 102, PROJECTOR: 103, FAN: 104 };
+const DEVICE_TYPES = ["TV", "AC", "AMPLIFIER", "PROJECTOR", "FAN", "DTH"];
+// Firmware endpoint codes, the ids the catalog reads take (final SA mapping).
+const ENDPOINT_CODES = { AC: 100, TV: 101, AMPLIFIER: 102, PROJECTOR: 103, FAN: 104, DTH: 105 };
 const isNewButton = (r) => r.button_status === "NEW_BUTTON";
 const titleCase = (name) => name.toLowerCase().split("_").filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
 const COMPARISON = { NO_MASTER: ["New", "new"], SAME_AS_MASTER: ["Same as master", "same"], DIFFERS_FROM_MASTER: ["Differs from master", "differs"] };
@@ -499,7 +498,7 @@ const fmtDate = (iso) => {
 // column sorts; `num` sorts numerically.
 const COLUMNS = [
   { key: "manufacturer", label: "Manufacturer", search: true },
-  // Device types are 2-3 letters (TV, AC, STB), so this one filters from 2.
+  // Device types are short names (TV, AC, DTH), so this one filters from 2.
   { key: "device_type", label: "Device type", search: true, minChars: 2 },
   { key: "model_number", label: "Model number", search: true },
   { key: "button_name", label: "Button name", search: true,

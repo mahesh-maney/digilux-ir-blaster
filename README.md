@@ -41,7 +41,7 @@ Flutter app ──learn (opaque code)──▶ submissions table (PENDING)
 | `infra/openapi/openapi.json` | OpenAPI 3.1 contract (embedded into the `/docs` Swagger UI at synth time) |
 | `infra/tests/` | Contract, stack, handler and moto integration suites (`run_all.py`) |
 | `infra/postman/` | Dev Postman collection (`digilux-ir-dev`) |
-| `infra/tools/` | `oauth_login.py`, `seed_test_data.py`, `reset_dev_data.py`, `backfill_manufacturer_ids.py`, local harness |
+| `infra/tools/` | `oauth_login.py`, `seed_test_data.py`, `reset_dev_data.py`, `backup_dev_data.py`, `backfill_manufacturer_ids.py`, local harness |
 | `infra/deploy/` | Client deployment: `build_release.py`, `deploy.py`, `check_permissions.py`, `permissions.json`, runbook, example config |
 | `IR_Blaster_Documentation.md` | Technical reference: requirements, implementation, data model, API, tests, operations |
 
@@ -82,11 +82,11 @@ cd infra
 ./.venv/bin/python tests/run_all.py
 ```
 
-All 21 suites run in separate processes (901 checks): validation, handlers,
-middleware, idempotency, moto integration for DynamoDB transactions and
-review, submitter-label resolution, CDK/IAM guarantees, platform-API route
-mirror, OpenAPI drift, deployment permission manifest, bundle/deployer tests
-and failure paths.
+All 21 suites run in separate processes (913 checks, covering the final
+232-button mapping): validation, handlers, middleware, idempotency, moto
+integration for DynamoDB transactions and review, submitter-label resolution,
+CDK/IAM guarantees, platform-API route mirror, OpenAPI drift, deployment
+permission manifest, bundle/deployer tests and failure paths.
 
 Dev end-to-end (Postman collection against the deployed dev API):
 
@@ -99,10 +99,14 @@ npx -y newman run postman/digilux-ir-dev.postman_collection.json \
   --env-var baseUrl=https://iot.digilux.co.in/smarthome
 ```
 
-Expected: 57 base requests (plus review-list pagination pages when 100+
-pending submissions exist) / 113 assertions / 0 failures.
+Expected: 58 base requests (68 with the seeded 900 pending rows due to
+review-list pagination) / 118 assertions / 0 failures. The collection learns
+with the final integer contract (`manufacturer` id, `device_type` endpoint
+code, integer `button_id` from `button_mapping.json`). Pass
+`--env-var manufacturer=Samsung` if the imported environment still has the old
+placeholder manufacturer.
 
-Test catalog data (10 manufacturers x 5 device types x 5 models, 3 users):
+Test catalog data (10 manufacturers x 6 device types x 5 models, 3 users):
 
 ```bash
 ./.venv/bin/python tools/seed_test_data.py          # plan only
@@ -151,9 +155,13 @@ python deploy.py --apply --output-dir ir-deploy-report     # deploy + post-check
 
 See `infra/deploy/RUNBOOK.md` (also copied into the bundle as `README.md`).
 
-Configuration lives in `infra/config/dev.json`. `tools/reset_dev_data.py`
-(dry-run by default, `--yes` deletes) clears stale rows from the submissions,
-codes and conflicts tables.
+Configuration lives in `infra/config/dev.json`. The final button mapping is
+`infra/lambda/ir_shared/button_mapping.json` (232 entries across AC, TV,
+Amplifier, Projector, Fan and DTH). `tools/reset_dev_data.py` (dry-run by
+default, `--yes` deletes) wipes every IR-Blaster table — buttons,
+manufacturers, codes, submissions, conflicts, audit, idempotency and
+rate-limit — so a deploy can reimport the mapping; it never touches platform
+tables.
 
 ## Documentation
 

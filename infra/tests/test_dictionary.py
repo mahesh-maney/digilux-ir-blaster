@@ -42,19 +42,28 @@ try:
 except ValueError:
     check("id 0 rejected", True)
 
-# ── DIC-03: v2 vocabulary (SA mapping, 2026-12-15) ──────────────────────────
-check("v2 vocabulary has 112 buttons", len(bd.BUTTONS) == 112)
-check("operation ids are 1-112", sorted(bd.OPERATION_IDS) == list(range(1, 113)))
-check("every button has a legacy_code", set(bd.LEGACY_CODES) == set(bd.BUTTONS))
+# ── DIC-03: final SA mapping (232 entries, 6 device types) ─────────────────
 from collections import Counter  # noqa: E402
-_legacy_counts = Counter(bd.LEGACY_CODES.values())
-check("shared legacy codes kept per button",
-      _legacy_counts[129] == 3 and _legacy_counts[130] == 3)
+check("final mapping has 232 buttons", len(bd.BUTTONS) == 232)
+check("operation ids are unique and below the review range",
+      len(bd.OPERATION_IDS) == 232
+      and all(1 <= op < bd.REVIEW_OPERATION_ID_BASE for op in bd.OPERATION_IDS))
+check("every button has a legacy_code", set(bd.LEGACY_CODES) == set(bd.BUTTONS))
+check("button_id (irCodeValue) is unique per device type",
+      len(bd.BUTTON_BY_DEVICE_VALUE) == 232)
+check("AC and FAN share values 1-6 across types, not within a type",
+      {v for (t, v), _ in bd.BUTTON_BY_DEVICE_VALUE.items() if t == "AC"} >= {1, 2, 3, 4, 5, 6}
+      and {v for (t, v), _ in bd.BUTTON_BY_DEVICE_VALUE.items() if t == "FAN"} >= {1, 2, 3, 4, 5, 6}
+      and Counter((t, v) for (t, v) in bd.BUTTON_BY_DEVICE_VALUE).most_common(1)[0][1] == 1)
 check("both Game controls exist",
       bd.is_valid("AMPLIFIER_GAME") and bd.is_valid("AMPLIFIER_SOURCE_GAME"))
 check("the two Game controls have different legacy codes",
       bd.legacy_code("AMPLIFIER_GAME") == 85
       and bd.legacy_code("AMPLIFIER_SOURCE_GAME") == 116)
+check("removed old media master/sub buttons are gone",
+      not any(bd.is_valid(x) for x in (
+          "MEDIA_MASTER_POWER1", "MEDIA_MASTER_POWER2",
+          "MEDIA_SUB_POWER1", "MEDIA_SUB_POWER2")))
 
 # ── DIC-04: single vocabulary ────────────────────────────────────────────────
 import ir_shared.validators as v  # noqa: E402
@@ -62,8 +71,8 @@ import ir_shared.repository as repo  # noqa: E402
 
 cases = {
     "Television": "TV", "TV": "TV", "TVs": "TV",
-    "AV_Receiver": "AUDIO", "Soundbar": "AUDIO",
-    "Air Conditioner": "AC", "Set-Top-Box": "STB",
+    "AV_Receiver": "AMPLIFIER", "Soundbar": "AMPLIFIER",
+    "Air Conditioner": "AC", "DTH": "DTH",
 }
 check("aliases resolve consistently",
       all(repo.canonical_device_type(k) == v.canonical_device_type(k) == dt.canonical(k)
@@ -72,17 +81,16 @@ check("alias targets are correct",
       all(dt.canonical(k) == expected for k, expected in cases.items()))
 
 # ── DIC-06: applicability ────────────────────────────────────────────────────
-common = bd.seed_records(1)[0]
-check("COMMON button applies to all categories",
-      set(common["applicable_device_types"]) == set(dt.CATEGORIES))
-
 records = bd.seed_records(2)
-check("every v2 button is COMMON",
-      all(r["category"] == "COMMON" for r in records))
-check("every v2 button applies to all categories",
-      all(set(r["applicable_device_types"]) == set(dt.CATEGORIES) for r in records))
-check("legacy_code is written to the table row",
-      bd.seed_records(2)[0]["legacy_code"] == bd.LEGACY_CODES[bd.seed_records(2)[0]["button_id"]])
+check("every mapping button is scoped to its device type",
+      all(r["category"] in dt.CATEGORIES
+          and set(r["applicable_device_types"]) == {r["category"]} for r in records))
+check("legacy_code and ir_code_value are written to the table row",
+      all(r["legacy_code"] == bd.LEGACY_CODES[r["button_id"]]
+          == r["ir_code_value"] for r in records))
+check("device vocabulary follows the mapping (6 endpoint types)",
+      set(dt.CATEGORIES) == {"AC", "TV", "AMPLIFIER", "PROJECTOR", "FAN", "DTH"}
+      and dt.endpoint_type("AMPLIFIER") == 102 and dt.endpoint_type("DTH") == 105)
 
 check("TV button not applicable to AC", not dt.applicable("TV", "AC"))
 check("COMMON button applicable to AC", dt.applicable("COMMON", "AC"))

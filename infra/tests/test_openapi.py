@@ -124,6 +124,20 @@ for path in READ_ID_ROUTES:
                 bad_types.append((path, par.get("name"), par.get("schema")))
 check("catalog/code id parameters are integers", not bad_types, bad_types)
 
+# Learn takes the final mapping's integer ids: manufacturer id, endpoint code,
+# and the SA irCodeValue as button_id.
+learn_props = spec["components"]["schemas"]["LearnedCode"]["properties"]
+check("learn payload manufacturer/device_type/button_id are integers",
+      all((learn_props.get(field) or {}).get("type") == "integer"
+          for field in ("manufacturer", "device_type", "button_id")),
+      {field: learn_props.get(field) for field in
+       ("manufacturer", "device_type", "button_id")})
+
+code_props = spec["components"]["schemas"]["Code"]["properties"]
+check("code responses expose integer button_id and no legacy_code",
+      code_props.get("button_id", {}).get("type") == ["integer", "null"]
+      and "legacy_code" not in code_props, code_props)
+
 # The reviewer's submission filters still take names; the shared
 # ManufacturerQuery ref is integer and must not leak into them.
 submission_params = {par.get("name"): par

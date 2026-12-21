@@ -203,45 +203,58 @@ matching is "any of"):
 
 ### 4.3 Button dictionary (`digilux-ir-buttons`)
 
-- 112 `COMMON` buttons imported from the SA product remote mapping (applies to
-  all device types), plus review-added buttons allocated from `operation_id`
-  10000 (seed ids stay below 10000).
-- `button_id` and uint16 `operation_id` are permanent, one-to-one, never
-  reused; `legacy_code` holds the SA `irCodeValue` (may repeat).
-- Learned names are normalised (upper-case, whitespace/`-./` → `_`, 1–64
-  `A-Z0-9_`). Unknown names become `NEW_BUTTON` submissions; the reviewer
-  corrects to an existing button (recording alias `~ALIAS~#<learned>` so the
-  next learn maps automatically) or adds a new button with chosen device
-  types.
+- **232 buttons** imported from the final SA mapping
+  (`infra/lambda/ir_shared/button_mapping.json`): AC=34, TV=50, Amplifier=83,
+  Projector=24, Fan=11, DTH=30. Every button is scoped to its device type
+  (there are no `COMMON` seed buttons); the mapping's `irCodeValue` is unique
+  within each device type (AC and Fan intentionally share values 1–6).
+- `button_id` is the cloud's canonical uppercase button key; the API-level
+  integer `button_id` (and stored `legacy_code`/`ir_code_value`) is the
+  mapping's SA `irCodeValue`. `operation_id` is the permanent uint16 internal
+  id: 1–112 preserved for carried-over buttons, 1000+ for new mapping entries,
+  10000+ for review-added buttons.
+- The mapping file is the single source of truth; the bootstrap loads it into
+  the table once per `dictionaryVersion` (currently 3).
+- Learn normally resolves the integer `button_id` (SA `irCodeValue`) within
+  the declared device type to its canonical key. Legacy string names are
+  still accepted for backward compatibility: unknown names become
+  `NEW_BUTTON` submissions, and the reviewer corrects to an existing button
+  (recording alias `~ALIAS~#<learned>` so the next learn maps automatically)
+  or adds a new button with chosen device types.
 - Bootstrap is a versioned migration (control row `~DICTIONARY~`,
   `dictionaryVersion` in config, downgrade refused, removed buttons
   deactivated). Never edit a live `operation_id`.
 
 ### 4.4 Device types & manufacturer ids
 
-- Canonical device vocabulary: `AC`, `TV`, `AUDIO`, `STB`, `FAN`,
-  `PROJECTOR`, `MEDIA`. Firmware endpoint codes (identical in every
-  environment, versioned with firmware; config `endpointTypes` → Lambda env
-  `ENDPOINT_TYPES`): **AC=100, TV=101, AUDIO=102, PROJECTOR=103, FAN=104**.
-  STB/MEDIA have no endpoint code yet.
-- `GET /device-types` (no manufacturer) returns exactly those five as
+- Canonical device vocabulary follows the final mapping: `AC`, `TV`,
+  `AMPLIFIER`, `PROJECTOR`, `FAN`, `DTH`. Firmware endpoint codes (identical
+  in every environment, versioned with firmware; config `endpointTypes` →
+  Lambda env `ENDPOINT_TYPES`): **AC=100, TV=101, AMPLIFIER=102,
+  PROJECTOR=103, FAN=104, DTH=105**.
+- `GET /device-types` (no manufacturer) returns exactly those six as
   `{id, name}`; with `?manufacturer=<id>` returns the types that manufacturer
-  has, with `id: null` for STB/MEDIA.
+  has, with `id: null` for any type without an endpoint code.
 - Manufacturer ids: allocated on first sight in `digilux-ir-manufacturers`,
   stable; `GET /manufacturers` returns `{name, id}`. Reverse rows `I#<id>`
   make id→name a GetItem; older rows are repaired by one registry scan.
 
 ## 5. Learn (`POST /api/v1/ir/codes/learn`)
 
-Request: `Idempotency-Key` header (8–128 `A-Za-z0-9._:-`), body with
-`manufacturer`, `device_type` (name), `model_number`, `button_id` (learned
-name), `device_id`, optional `namespace` (custom tag, stored upper-case;
-`GENERAL` when absent), and `button_code` (**any non-empty JSON object**).
+Request: `Idempotency-Key` header (8–128 `A-Za-z0-9._:-`), body with integer
+`manufacturer` (id from `/manufacturers`), integer `device_type` (endpoint
+code 100–105), `model_number`, integer `button_id` (SA `irCodeValue` for that
+device type, from `button_mapping.json`), `device_id`, optional `namespace`
+(custom tag, stored upper-case; `GENERAL` when absent), and `button_code`
+(**any non-empty JSON object**). Name forms remain accepted for older
+clients.
 
 Validation applied:
 
-- `manufacturer`/`model_number`/`button_id` formats; `device_type` must be in
-  the canonical vocabulary (else 400 `DGIR006`); `namespace` 1–64 of
+- `manufacturer` id must resolve to a registered manufacturer (else 400
+  `DGIR007`); `device_type` endpoint code must resolve to a supported type
+  (else 400 `DGIR006`); `button_id` integer must exist in that device type's
+  mapping (else 422 `DGIR003`); `model_number` format; `namespace` 1–64 of
   `A-Z0-9_-`; `device_id` safe identifier.
 - `button_code` has **no inner validation** (no hex/format/RAW/DECODED/frequency/
   bit-length/metadata checks); the whole object is stored as sent. `DGIR002`
@@ -283,9 +296,10 @@ Flow:
    - The idempotency completion is written in the same transaction as the
      submission.
 5. Response **202 `IR_CODE_SUBMITTED`**, `review_status: "PENDING"`, with
-   `submission_id`, canonical button fields (`button_name`, `operation_id`,
-   `button_status`, `learned_button_name`, `legacy_code`), `namespace`,
-   `device_id`, `submitted_by_user_id`, `device_verified`, `action`.
+   `submission_id`, canonical button fields (`button_name`, integer
+   `button_id` = SA `irCodeValue`, `operation_id`, `button_status`,
+   `learned_button_name`), `namespace`, `device_id`,
+   `submitted_by_user_id`, `device_verified`, `action`.
 
 Audit (`codes:learn` / `SUBMITTED`, `ALREADY_APPROVED` or `REPLAY`), metrics
 `CodeSubmitted` / `CodeAlreadyApproved`.
@@ -342,7 +356,7 @@ Audit (`codes:learn` / `SUBMITTED`, `ALREADY_APPROVED` or `REPLAY`), metrics
 (read scope) share one retrieval function:
 
 Request fields: integer `manufacturer` id (from `/manufacturers`), integer
-`device_type` endpoint code (100–104), `model_number`, optional `button_id`,
+`device_type` endpoint code (100–105), `model_number`, optional `button_id`,
 and for download optional `after_operation_id` cursor.
 
 Selection for caller user = `sub`:
@@ -365,8 +379,9 @@ Selection for caller user = `sub`:
 Response `data`: `manufacturer`, `device_type`, `model_number`,
 `code_set_version: 1`, `total_codes`, `returned_codes`, `after_operation_id`,
 `codes` sorted by `operation_id` (`null` last for pending NEW_BUTTON rows).
-Each code: `button_name`, `operation_id` (may be null), `button_code`,
-`code_hash`, `legacy_code`, `namespace`. `after_operation_id` keeps codes with
+Each code: `button_name`, integer `button_id` (SA `irCodeValue`, null for
+review-added buttons), `operation_id` (may be null), `button_code`,
+`code_hash`, `namespace`. `after_operation_id` keeps codes with
 `operation_id > cursor`. Responses over 5 MB are refused with 413
 `PAYLOAD_TOO_LARGE` (use `button_id` or the cursor).
 
@@ -381,7 +396,7 @@ learn/review payloads. All list routes are paginated (`limit`, HMAC-signed
   device_type, next_token}`; without filter lists all manufacturers with
   codes. Read path allocates/repairs ids for missing sighting.
 - `GET /device-types[?manufacturer=<id>]` → `{device_types: [{id, name}],
-  next_token}`; without manufacturer returns the five firmware endpoint codes;
+  next_token}`; without manufacturer returns the six firmware endpoint codes;
   with manufacturer returns the catalog-marker derived types (with `id: null`
   where no endpoint code).
 - `GET /models?manufacturer=<id>&device_type=<code>` → model list.
@@ -468,7 +483,7 @@ Key settings:
 | `cognitoUserPoolId`, `cognitoDomain`, `readScope`, `writeScope` | auth |
 | `apiStageName`, `lambdaRuntime`, `logRetentionDays` | API/Lambda base |
 | `rateLimits` | per-route token bucket `limit`/`burst`; `lambdaSettings.<fn>.rateLimitEnabled` enables per function (learn/catalog/codes/review true) |
-| `endpointTypes` | canonical device type → firmware endpoint code (100–104) |
+| `endpointTypes` | canonical device type → firmware endpoint code (100–105) |
 | `reviewerGroup`, `reviewViewers` | reviewer group (`admin`), read-only viewer subs |
 | `reviewUiCognitoClientId`, `reviewUiLogoFile/Alt` | review page + docs OAuth |
 | `submissionRetentionDays` | `{"REJECTED": 90}` (PENDING never expires; approved rows deleted) |
@@ -545,9 +560,13 @@ Tools:
   access + refresh tokens into the gitignored
   `.local/postman/digilux-ir-dev-ready.postman_environment.json` (the
   collection refreshes from the refresh token).
-- `infra/tools/reset_dev_data.py` — dry-run by default; `--yes` deletes rows
-  in `digilux-ir-submissions`, `digilux-ir-codes`, `digilux-ir-conflicts`
-  (keeps buttons, manufacturers registry, audit, idempotency, rate limit).
+- `infra/tools/backup_dev_data.py` — dry-run by default; `--yes` creates
+  native DynamoDB on-demand backups for all eight IR tables and writes their
+  ARNs to `infra/.local/backups/`; `--delete --yes` removes them later.
+- `infra/tools/reset_dev_data.py` — dry-run by default; `--yes` wipes every
+  IR-Blaster table (buttons, manufacturers, codes, submissions, conflicts,
+  audit, idempotency, rate limit). It never touches platform tables. Run it
+  before a deploy to reimport the final mapping cleanly.
 - `infra/tools/backfill_manufacturer_ids.py` — repairs registry id rows.
 - `infra/tools/local_api.py` — local moto-backed HTTP harness (no Postman
   collection remains).
@@ -565,7 +584,7 @@ Alarms watch errors, throttles, p99 latency, iterator age, master replacements.
 
 ```bash
 cd infra
-./.venv/bin/python tests/run_all.py          # 19 suites, 836 checks
+./.venv/bin/python tests/run_all.py          # 21 suites, 913 checks
 ./.venv/bin/python tests/test_review.py      # one suite
 ```
 
@@ -593,7 +612,12 @@ Dev Postman collection `infra/postman/digilux-ir-dev.postman_collection.json`
 | 6. Namespaces | tagged/untagged learns, approve keep/override, GET codes/download namespaces, invalid tag, key reuse |
 | 7. Learned buttons | NEW_BUTTON, decision required, correct/alias, alias learn, 422, new button `ZZ_POSTMAN_TEST` (operation_id ≥ 10000), final GET codes |
 
-Expected: **57 requests / 112 assertions / 0 failures**; run order folders 1→7.
+Expected: **58 base requests / 118 assertions / 0 failures** (68 requests with
+the seeded 900 pending rows because of review-list pagination); run order
+folders 1→7. The collection learns with the final integer contract
+(manufacturer id, endpoint code, integer `button_id`) and expects all six
+firmware endpoint types. Pass `--env-var manufacturer=Samsung` if the imported
+environment still has the old placeholder manufacturer.
 Login gotcha: `oauth_login.py app` must sign in `ir-postman-test@digilux.co.in`
 (sub `81430daa…`), not the reviewer (`61138d8a…`).
 
@@ -635,8 +659,6 @@ approval, and all download selection rules.
 - **Vendor payload contract:** `button_code` is opaque and the decode recipe
   lives in `metadata`; the exact metadata conventions, protocol naming
   vocabulary and size limits need agreeing with the SA/firmware.
-- **Endpoint codes:** STB and MEDIA have no firmware endpoint code yet, so
-  those catalog reads cannot address them.
 - **AC state model:** learned AC buttons replay the captured full state; a
   state-based design is pending.
 - **Reviewer notifications:** no push/email on new submissions; the review
@@ -667,7 +689,8 @@ approval, and all download selection rules.
 | `infra/lambda/{catalog,codes,learn,review,bootstrap_dictionary,conflict_notifier}/handler.py` | route/event handlers |
 | `infra/openapi/openapi.json` | OpenAPI 3.1 contract |
 | `infra/review_ui/index.html` | review web page (OAuth PKCE, columns, drawer, bulk) |
-| `infra/tests/` | 17 suites + `run_all.py` |
+| `infra/lambda/ir_shared/button_mapping.json` | final 232-button SA mapping (single source of truth) |
+| `infra/tests/` | 21 suites + `run_all.py` |
 | `infra/postman/digilux-ir-dev.postman_collection.json` | dev E2E collection |
 | `infra/tools/` | login, dev reset, backfill, local harness |
 | `infra/deploy/` | `build_release.py`, `deploy.py`, `check_permissions.py`, `permissions.json`, `RUNBOOK.md`, `client_config.example.json` (client zero-touch bundle + preflight) |

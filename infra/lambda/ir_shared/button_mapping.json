@@ -1,0 +1,1896 @@
+{
+  "deviceTypes": [
+    {
+      "deviceTypeId": 100,
+      "deviceType": "AC",
+      "buttons": [
+        {
+          "id": "off",
+          "buttonName": "TURN OFF",
+          "label": "OFF",
+          "irCodeValue": 1,
+          "icon": "power_off",
+          "group": "power"
+        },
+        {
+          "id": "temp_16",
+          "buttonName": "TEMP 16°C",
+          "label": "16°C",
+          "irCodeValue": 2,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_17",
+          "buttonName": "TEMP 17°C",
+          "label": "17°C",
+          "irCodeValue": 3,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_18",
+          "buttonName": "TEMP 18°C",
+          "label": "18°C",
+          "irCodeValue": 4,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_19",
+          "buttonName": "TEMP 19°C",
+          "label": "19°C",
+          "irCodeValue": 5,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_20",
+          "buttonName": "TEMP 20°C",
+          "label": "20°C",
+          "irCodeValue": 6,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_21",
+          "buttonName": "TEMP 21°C",
+          "label": "21°C",
+          "irCodeValue": 7,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_22",
+          "buttonName": "TEMP 22°C",
+          "label": "22°C",
+          "irCodeValue": 8,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_23",
+          "buttonName": "TEMP 23°C",
+          "label": "23°C",
+          "irCodeValue": 9,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_24",
+          "buttonName": "TEMP 24°C",
+          "label": "24°C",
+          "irCodeValue": 10,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_25",
+          "buttonName": "TEMP 25°C",
+          "label": "25°C",
+          "irCodeValue": 11,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_26",
+          "buttonName": "TEMP 26°C",
+          "label": "26°C",
+          "irCodeValue": 12,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_27",
+          "buttonName": "TEMP 27°C",
+          "label": "27°C",
+          "irCodeValue": 13,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "temp_28",
+          "buttonName": "TEMP 28°C",
+          "label": "28°C",
+          "irCodeValue": 14,
+          "icon": "thermostat",
+          "group": "temperature"
+        },
+        {
+          "id": "fan_1",
+          "buttonName": "FAN SPEED 1",
+          "label": "FAN 1",
+          "irCodeValue": 15,
+          "icon": "air",
+          "group": "fan"
+        },
+        {
+          "id": "fan_2",
+          "buttonName": "FAN SPEED 2",
+          "label": "FAN 2",
+          "irCodeValue": 16,
+          "icon": "air",
+          "group": "fan"
+        },
+        {
+          "id": "fan_3",
+          "buttonName": "FAN SPEED 3",
+          "label": "FAN 3",
+          "irCodeValue": 17,
+          "icon": "air",
+          "group": "fan"
+        },
+        {
+          "id": "fan_4",
+          "buttonName": "FAN SPEED 4",
+          "label": "FAN 4",
+          "irCodeValue": 18,
+          "icon": "air",
+          "group": "fan"
+        },
+        {
+          "id": "fan_auto",
+          "buttonName": "FAN SPEED AUTO",
+          "label": "FAN AUTO",
+          "irCodeValue": 19,
+          "icon": "air",
+          "group": "fan"
+        },
+        {
+          "id": "mode_auto",
+          "buttonName": "MODE AUTO",
+          "label": "AUTO",
+          "irCodeValue": 20,
+          "icon": "autorenew",
+          "group": "mode"
+        },
+        {
+          "id": "mode_cool",
+          "buttonName": "MODE COOL",
+          "label": "COOL",
+          "irCodeValue": 21,
+          "icon": "ac_unit",
+          "group": "mode"
+        },
+        {
+          "id": "quiet",
+          "buttonName": "MODE QUITE",
+          "label": "QUIET",
+          "irCodeValue": 22,
+          "icon": "volume_mute",
+          "group": "mode"
+        },
+        {
+          "id": "mode_clean",
+          "buttonName": "MODE CLEAN",
+          "label": "CLEAN",
+          "irCodeValue": 23,
+          "icon": "cleaning_services",
+          "group": "mode"
+        },
+        {
+          "id": "turbo",
+          "buttonName": "TURBO ON",
+          "label": "TURBO",
+          "irCodeValue": 24,
+          "icon": "bolt",
+          "group": "mode"
+        },
+        {
+          "id": "turbo_off",
+          "buttonName": "TURBO OFF",
+          "label": "TURBO OFF",
+          "irCodeValue": 25,
+          "icon": "bolt",
+          "group": "mode"
+        },
+        {
+          "id": "swing_on",
+          "buttonName": "SWING ON",
+          "label": "SWING ON",
+          "irCodeValue": 26,
+          "icon": "swap_vert",
+          "group": "swing"
+        },
+        {
+          "id": "swing_off",
+          "buttonName": "SWING OFF",
+          "label": "SWING OFF",
+          "irCodeValue": 27,
+          "icon": "swap_vert",
+          "group": "swing"
+        },
+        {
+          "id": "timer_on",
+          "buttonName": "TIMER ON",
+          "label": "TIMER ON",
+          "irCodeValue": 28,
+          "icon": "timer",
+          "group": "timer"
+        },
+        {
+          "id": "timer_off",
+          "buttonName": "TIMER OFF",
+          "label": "TIMER OFF",
+          "irCodeValue": 29,
+          "icon": "timer_off",
+          "group": "timer"
+        },
+        {
+          "id": "custom_1",
+          "buttonName": "Custom1",
+          "label": "Custom1",
+          "irCodeValue": 30,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_2",
+          "buttonName": "Custom2",
+          "label": "Custom2",
+          "irCodeValue": 31,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_3",
+          "buttonName": "Custom3",
+          "label": "Custom3",
+          "irCodeValue": 32,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_4",
+          "buttonName": "Custom4",
+          "label": "Custom4",
+          "irCodeValue": 33,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_5",
+          "buttonName": "Custom5",
+          "label": "Custom5",
+          "irCodeValue": 34,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        }
+      ]
+    },
+    {
+      "deviceTypeId": 101,
+      "deviceType": "TV",
+      "buttons": [
+        {
+          "id": "power",
+          "buttonName": "TV POWER",
+          "label": "Power",
+          "irCodeValue": 35,
+          "icon": "power_settings_new",
+          "group": "power"
+        },
+        {
+          "id": "vol_down",
+          "buttonName": "TV Volume -",
+          "label": "VOL -",
+          "irCodeValue": 36,
+          "icon": "volume_down",
+          "group": "volume"
+        },
+        {
+          "id": "vol_up",
+          "buttonName": "TV Volume +",
+          "label": "VOL +",
+          "irCodeValue": 37,
+          "icon": "volume_up",
+          "group": "volume"
+        },
+        {
+          "id": "mute",
+          "buttonName": "TV Mute",
+          "label": "Mute",
+          "irCodeValue": 38,
+          "icon": "volume_off",
+          "group": "volume"
+        },
+        {
+          "id": "input",
+          "buttonName": "TV Source",
+          "label": "Input",
+          "irCodeValue": 39,
+          "icon": "input",
+          "group": "nav"
+        },
+        {
+          "id": "ch_up",
+          "buttonName": "TV Channel +",
+          "label": "CH +",
+          "irCodeValue": 219,
+          "icon": "add",
+          "group": "channel"
+        },
+        {
+          "id": "ch_down",
+          "buttonName": "TV Channel -",
+          "label": "CH -",
+          "irCodeValue": 220,
+          "icon": "remove",
+          "group": "channel"
+        },
+        {
+          "id": "up",
+          "buttonName": "TV OK Up Arrow",
+          "label": "Up",
+          "irCodeValue": 221,
+          "icon": "keyboard_arrow_up",
+          "group": "dpad"
+        },
+        {
+          "id": "down",
+          "buttonName": "TV OK Down Arrow",
+          "label": "Down",
+          "irCodeValue": 222,
+          "icon": "keyboard_arrow_down",
+          "group": "dpad"
+        },
+        {
+          "id": "left",
+          "buttonName": "TV OK Left Arrow",
+          "label": "Left",
+          "irCodeValue": 223,
+          "icon": "keyboard_arrow_left",
+          "group": "dpad"
+        },
+        {
+          "id": "right",
+          "buttonName": "TV OK Right Arrow",
+          "label": "Right",
+          "irCodeValue": 224,
+          "icon": "keyboard_arrow_right",
+          "group": "dpad"
+        },
+        {
+          "id": "ok",
+          "buttonName": "TV OK button",
+          "label": "OK",
+          "irCodeValue": 225,
+          "icon": "radio_button_checked",
+          "group": "dpad"
+        },
+        {
+          "id": "menu",
+          "buttonName": "TV Menu",
+          "label": "Menu",
+          "irCodeValue": 226,
+          "icon": "menu",
+          "group": "nav"
+        },
+        {
+          "id": "home",
+          "buttonName": "TV Home",
+          "label": "Home",
+          "irCodeValue": 227,
+          "icon": "home",
+          "group": "nav"
+        },
+        {
+          "id": "back",
+          "buttonName": "TV Back",
+          "label": "Back",
+          "irCodeValue": 228,
+          "icon": "arrow_back",
+          "group": "nav"
+        },
+        {
+          "id": "exit",
+          "buttonName": "TV Exit",
+          "label": "Exit",
+          "irCodeValue": 229,
+          "icon": "close",
+          "group": "nav"
+        },
+        {
+          "id": "guide",
+          "buttonName": "TV Guide",
+          "label": "Guide",
+          "irCodeValue": 230,
+          "icon": "menu_book",
+          "group": "nav"
+        },
+        {
+          "id": "info",
+          "buttonName": "TV Info",
+          "label": "Info",
+          "irCodeValue": 231,
+          "icon": "info",
+          "group": "nav"
+        },
+        {
+          "id": "settings",
+          "buttonName": "TV Settings",
+          "label": "Settings",
+          "irCodeValue": 232,
+          "icon": "settings",
+          "group": "nav"
+        },
+        {
+          "id": "favourite",
+          "buttonName": "TV Favorite",
+          "label": "Fav",
+          "irCodeValue": 233,
+          "icon": "favorite",
+          "group": "nav"
+        },
+        {
+          "id": "last_channel",
+          "buttonName": "TV Last Channel",
+          "label": "Last CH",
+          "irCodeValue": 234,
+          "icon": "replay",
+          "group": "channel"
+        },
+        {
+          "id": "num_0",
+          "buttonName": "TV BUTTON 0",
+          "label": "0",
+          "irCodeValue": 235,
+          "icon": "filter_0",
+          "group": "numpad"
+        },
+        {
+          "id": "num_1",
+          "buttonName": "TV BUTTON 1",
+          "label": "1",
+          "irCodeValue": 236,
+          "icon": "looks_one",
+          "group": "numpad"
+        },
+        {
+          "id": "num_2",
+          "buttonName": "TV BUTTON 2",
+          "label": "2",
+          "irCodeValue": 237,
+          "icon": "looks_two",
+          "group": "numpad"
+        },
+        {
+          "id": "num_3",
+          "buttonName": "TV BUTTON 3",
+          "label": "3",
+          "irCodeValue": 238,
+          "icon": "looks_3",
+          "group": "numpad"
+        },
+        {
+          "id": "num_4",
+          "buttonName": "TV BUTTON 4",
+          "label": "4",
+          "irCodeValue": 239,
+          "icon": "looks_4",
+          "group": "numpad"
+        },
+        {
+          "id": "num_5",
+          "buttonName": "TV BUTTON 5",
+          "label": "5",
+          "irCodeValue": 240,
+          "icon": "looks_5",
+          "group": "numpad"
+        },
+        {
+          "id": "num_6",
+          "buttonName": "TV BUTTON 6",
+          "label": "6",
+          "irCodeValue": 241,
+          "icon": "looks_6",
+          "group": "numpad"
+        },
+        {
+          "id": "num_7",
+          "buttonName": "TV BUTTON 7",
+          "label": "7",
+          "irCodeValue": 242,
+          "icon": "filter_7",
+          "group": "numpad"
+        },
+        {
+          "id": "num_8",
+          "buttonName": "TV BUTTON 8",
+          "label": "8",
+          "irCodeValue": 243,
+          "icon": "filter_8",
+          "group": "numpad"
+        },
+        {
+          "id": "num_9",
+          "buttonName": "TV BUTTON 9",
+          "label": "9",
+          "irCodeValue": 244,
+          "icon": "filter_9",
+          "group": "numpad"
+        },
+        {
+          "id": "play",
+          "buttonName": "TV Play",
+          "label": "Play",
+          "irCodeValue": 245,
+          "icon": "play_arrow",
+          "group": "media"
+        },
+        {
+          "id": "pause",
+          "buttonName": "TV Pause",
+          "label": "Pause",
+          "irCodeValue": 246,
+          "icon": "pause",
+          "group": "media"
+        },
+        {
+          "id": "stop",
+          "buttonName": "TV Stop",
+          "label": "Stop",
+          "irCodeValue": 247,
+          "icon": "stop",
+          "group": "media"
+        },
+        {
+          "id": "rewind",
+          "buttonName": "TV Fast Rewind",
+          "label": "Rewind",
+          "irCodeValue": 248,
+          "icon": "fast_rewind",
+          "group": "media"
+        },
+        {
+          "id": "forward",
+          "buttonName": "TV Fast Forward",
+          "label": "Forward",
+          "irCodeValue": 249,
+          "icon": "fast_forward",
+          "group": "media"
+        },
+        {
+          "id": "record",
+          "buttonName": "TV Record",
+          "label": "Record",
+          "irCodeValue": 250,
+          "icon": "fiber_manual_record",
+          "group": "media"
+        },
+        {
+          "id": "subtitle",
+          "buttonName": "TV Subtitle",
+          "label": "Subtitle",
+          "irCodeValue": 251,
+          "icon": "subtitles",
+          "group": "media"
+        },
+        {
+          "id": "audio",
+          "buttonName": "TV Audio",
+          "label": "Audio",
+          "irCodeValue": 252,
+          "icon": "audiotrack",
+          "group": "media"
+        },
+        {
+          "id": "sleep",
+          "buttonName": "TV Sleep",
+          "label": "Sleep",
+          "irCodeValue": 253,
+          "icon": "bedtime",
+          "group": "nav"
+        },
+        {
+          "id": "aspect",
+          "buttonName": "TV Aspect",
+          "label": "Aspect",
+          "irCodeValue": 254,
+          "icon": "aspect_ratio",
+          "group": "nav"
+        },
+        {
+          "id": "red",
+          "buttonName": "TV Red",
+          "label": "Red",
+          "irCodeValue": 255,
+          "icon": "circle",
+          "group": "color"
+        },
+        {
+          "id": "green",
+          "buttonName": "TV Green",
+          "label": "Green",
+          "irCodeValue": 256,
+          "icon": "circle",
+          "group": "color"
+        },
+        {
+          "id": "yellow",
+          "buttonName": "TV Yellow",
+          "label": "Yellow",
+          "irCodeValue": 257,
+          "icon": "circle",
+          "group": "color"
+        },
+        {
+          "id": "blue",
+          "buttonName": "TV Blue",
+          "label": "Blue",
+          "irCodeValue": 258,
+          "icon": "circle",
+          "group": "color"
+        },
+        {
+          "id": "custom_1",
+          "buttonName": "Custom1",
+          "label": "Custom1",
+          "irCodeValue": 259,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_2",
+          "buttonName": "Custom2",
+          "label": "Custom2",
+          "irCodeValue": 260,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_3",
+          "buttonName": "Custom3",
+          "label": "Custom3",
+          "irCodeValue": 261,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_4",
+          "buttonName": "Custom4",
+          "label": "Custom4",
+          "irCodeValue": 262,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_5",
+          "buttonName": "Custom5",
+          "label": "Custom5",
+          "irCodeValue": 263,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        }
+      ]
+    },
+    {
+      "deviceTypeId": 102,
+      "deviceType": "Amplifier",
+      "buttons": [
+        {
+          "id": "power_on",
+          "buttonName": "Amplifier Power ON",
+          "label": "ON",
+          "irCodeValue": 77,
+          "icon": "power_settings_new",
+          "group": "power"
+        },
+        {
+          "id": "power_off",
+          "buttonName": "Amplifier Power OFF",
+          "label": "OFF",
+          "irCodeValue": 78,
+          "icon": "power_off",
+          "group": "power"
+        },
+        {
+          "id": "vol_up",
+          "buttonName": "Amplifier Volume +",
+          "label": "VOL +",
+          "irCodeValue": 79,
+          "icon": "volume_up",
+          "group": "volume"
+        },
+        {
+          "id": "vol_down",
+          "buttonName": "Amplifier Volume -",
+          "label": "VOL -",
+          "irCodeValue": 80,
+          "icon": "volume_down",
+          "group": "volume"
+        },
+        {
+          "id": "mute",
+          "buttonName": "Amplifier Mute",
+          "label": "Mute",
+          "irCodeValue": 81,
+          "icon": "volume_off",
+          "group": "volume"
+        },
+        {
+          "id": "echo",
+          "buttonName": "Amplifier Echo",
+          "label": "Echo",
+          "irCodeValue": 82,
+          "icon": "graphic_eq",
+          "group": "mode"
+        },
+        {
+          "id": "movie",
+          "buttonName": "Amplifier Movie",
+          "label": "Movie",
+          "irCodeValue": 83,
+          "icon": "movie",
+          "group": "mode"
+        },
+        {
+          "id": "music",
+          "buttonName": "Amplifier Music",
+          "label": "Music",
+          "irCodeValue": 84,
+          "icon": "music_note",
+          "group": "mode"
+        },
+        {
+          "id": "game",
+          "buttonName": "Amplifier Game",
+          "label": "Game",
+          "irCodeValue": 85,
+          "icon": "sports_esports",
+          "group": "mode"
+        },
+        {
+          "id": "pure",
+          "buttonName": "Amplifier Pure",
+          "label": "Pure",
+          "irCodeValue": 86,
+          "icon": "spa",
+          "group": "mode"
+        },
+        {
+          "id": "left",
+          "buttonName": "Amplifier OK Left Arrow",
+          "label": "Left",
+          "irCodeValue": 87,
+          "icon": "keyboard_arrow_left",
+          "group": "dpad"
+        },
+        {
+          "id": "right",
+          "buttonName": "Amplifier OK Right Arrow",
+          "label": "Right",
+          "irCodeValue": 88,
+          "icon": "keyboard_arrow_right",
+          "group": "dpad"
+        },
+        {
+          "id": "up",
+          "buttonName": "Amplifier OK Upward Arrow",
+          "label": "Up",
+          "irCodeValue": 89,
+          "icon": "keyboard_arrow_up",
+          "group": "dpad"
+        },
+        {
+          "id": "down",
+          "buttonName": "Amplifier OK Downward Arrow",
+          "label": "Down",
+          "irCodeValue": 90,
+          "icon": "keyboard_arrow_down",
+          "group": "dpad"
+        },
+        {
+          "id": "ok",
+          "buttonName": "Amplifier OK button",
+          "label": "OK",
+          "irCodeValue": 91,
+          "icon": "radio_button_checked",
+          "group": "dpad"
+        },
+        {
+          "id": "info",
+          "buttonName": "Amplifier Info",
+          "label": "Info",
+          "irCodeValue": 92,
+          "icon": "info",
+          "group": "nav"
+        },
+        {
+          "id": "option",
+          "buttonName": "Amplifier Option",
+          "label": "Option",
+          "irCodeValue": 93,
+          "icon": "tune",
+          "group": "nav"
+        },
+        {
+          "id": "back",
+          "buttonName": "Amplifier Back",
+          "label": "Back",
+          "irCodeValue": 94,
+          "icon": "arrow_back",
+          "group": "nav"
+        },
+        {
+          "id": "setup",
+          "buttonName": "Amplifier Setup",
+          "label": "Setup",
+          "irCodeValue": 95,
+          "icon": "settings",
+          "group": "nav"
+        },
+        {
+          "id": "ch_up",
+          "buttonName": "Amplifier Channel +",
+          "label": "CH +",
+          "irCodeValue": 96,
+          "icon": "add",
+          "group": "channel"
+        },
+        {
+          "id": "ch_down",
+          "buttonName": "Amplifier Channel -",
+          "label": "CH -",
+          "irCodeValue": 97,
+          "icon": "remove",
+          "group": "channel"
+        },
+        {
+          "id": "page_up",
+          "buttonName": "Amplifier Page Up",
+          "label": "Page +",
+          "irCodeValue": 98,
+          "icon": "expand_less",
+          "group": "nav"
+        },
+        {
+          "id": "page_down",
+          "buttonName": "Amplifier Page Down",
+          "label": "Page -",
+          "irCodeValue": 99,
+          "icon": "expand_more",
+          "group": "nav"
+        },
+        {
+          "id": "tune_up",
+          "buttonName": "Amplifier Tune +",
+          "label": "Tune +",
+          "irCodeValue": 100,
+          "icon": "add",
+          "group": "nav"
+        },
+        {
+          "id": "tune_down",
+          "buttonName": "Amplifier Tune -",
+          "label": "Tune -",
+          "irCodeValue": 101,
+          "icon": "remove",
+          "group": "nav"
+        },
+        {
+          "id": "menu",
+          "buttonName": "Amplifier Menu",
+          "label": "Menu",
+          "irCodeValue": 102,
+          "icon": "menu",
+          "group": "nav"
+        },
+        {
+          "id": "popup",
+          "buttonName": "Amplifier Sub Menu",
+          "label": "Sub Menu",
+          "irCodeValue": 103,
+          "icon": "open_in_new",
+          "group": "nav"
+        },
+        {
+          "id": "play",
+          "buttonName": "Amplifier Play",
+          "label": "Play",
+          "irCodeValue": 104,
+          "icon": "play_arrow",
+          "group": "media"
+        },
+        {
+          "id": "pause",
+          "buttonName": "Amplifier Pause",
+          "label": "Pause",
+          "irCodeValue": 105,
+          "icon": "pause",
+          "group": "media"
+        },
+        {
+          "id": "stop",
+          "buttonName": "Amplifier Stop",
+          "label": "Stop",
+          "irCodeValue": 106,
+          "icon": "stop",
+          "group": "media"
+        },
+        {
+          "id": "return",
+          "buttonName": "Amplifier Return",
+          "label": "Return",
+          "irCodeValue": 107,
+          "icon": "undo",
+          "group": "nav"
+        },
+        {
+          "id": "zone2_on",
+          "buttonName": "Amplifier Zone 2 Power ON",
+          "label": "Z2 ON",
+          "irCodeValue": 108,
+          "icon": "power_settings_new",
+          "group": "zone2"
+        },
+        {
+          "id": "zone2_off",
+          "buttonName": "Amplifier Zone 2 Power OFF",
+          "label": "Z2 OFF",
+          "irCodeValue": 109,
+          "icon": "power_off",
+          "group": "zone2"
+        },
+        {
+          "id": "zone2_vol_down",
+          "buttonName": "Amplifier Zone 2 Volume -",
+          "label": "Z2 VOL -",
+          "irCodeValue": 110,
+          "icon": "volume_down",
+          "group": "zone2"
+        },
+        {
+          "id": "zone2_vol_up",
+          "buttonName": "Amplifier Zone 2 Volume +",
+          "label": "Z2 VOL +",
+          "irCodeValue": 111,
+          "icon": "volume_up",
+          "group": "zone2"
+        },
+        {
+          "id": "zone2_source",
+          "buttonName": "Amplifier Zone 2 Source",
+          "label": "Z2 SRC",
+          "irCodeValue": 112,
+          "icon": "input",
+          "group": "zone2"
+        },
+        {
+          "id": "src_cbl",
+          "buttonName": "Amplifier CBL/SAT",
+          "label": "CBL/SAT",
+          "irCodeValue": 113,
+          "icon": "settings_input_hdmi",
+          "group": "source"
+        },
+        {
+          "id": "src_dvd",
+          "buttonName": "Amplifier DVD",
+          "label": "DVD",
+          "irCodeValue": 114,
+          "icon": "album",
+          "group": "source"
+        },
+        {
+          "id": "src_bluray",
+          "buttonName": "Amplifier Blu-ray",
+          "label": "Blu-ray",
+          "irCodeValue": 115,
+          "icon": "album",
+          "group": "source"
+        },
+        {
+          "id": "src_game",
+          "buttonName": "Amplifier Game",
+          "label": "Game",
+          "irCodeValue": 116,
+          "icon": "sports_esports",
+          "group": "source"
+        },
+        {
+          "id": "src_aux",
+          "buttonName": "Amplifier Aux",
+          "label": "AUX",
+          "irCodeValue": 117,
+          "icon": "settings_input_component",
+          "group": "source"
+        },
+        {
+          "id": "src_mp",
+          "buttonName": "Amplifier Media Player",
+          "label": "Media",
+          "irCodeValue": 118,
+          "icon": "perm_media",
+          "group": "source"
+        },
+        {
+          "id": "src_ipod",
+          "buttonName": "Amplifier iPod/USB",
+          "label": "USB",
+          "irCodeValue": 119,
+          "icon": "usb",
+          "group": "source"
+        },
+        {
+          "id": "src_tv",
+          "buttonName": "Amplifier Tv Audio",
+          "label": "TV Audio",
+          "irCodeValue": 120,
+          "icon": "tv",
+          "group": "source"
+        },
+        {
+          "id": "src_fm",
+          "buttonName": "Amplifier FM",
+          "label": "FM",
+          "irCodeValue": 121,
+          "icon": "radio",
+          "group": "source"
+        },
+        {
+          "id": "src_network",
+          "buttonName": "Amplifier Network",
+          "label": "Network",
+          "irCodeValue": 122,
+          "icon": "wifi",
+          "group": "source"
+        },
+        {
+          "id": "src_empty",
+          "buttonName": "Amplifier Blank Button",
+          "label": "Empty",
+          "irCodeValue": 123,
+          "icon": "crop_square",
+          "group": "source"
+        },
+        {
+          "id": "src_iradio",
+          "buttonName": "Amplifier Radio",
+          "label": "Radio",
+          "irCodeValue": 124,
+          "icon": "radio",
+          "group": "source"
+        },
+        {
+          "id": "projector_on",
+          "buttonName": "Projector ON",
+          "label": "Proj ON",
+          "irCodeValue": 125,
+          "icon": "power_settings_new",
+          "group": "projector"
+        },
+        {
+          "id": "projector_off",
+          "buttonName": "Projector OFF",
+          "label": "Proj OFF",
+          "irCodeValue": 126,
+          "icon": "power_off",
+          "group": "projector"
+        },
+        {
+          "id": "projector_hdmi1",
+          "buttonName": "Projector HDMI1",
+          "label": "HDMI1",
+          "irCodeValue": 127,
+          "icon": "settings_input_hdmi",
+          "group": "projector"
+        },
+        {
+          "id": "projector_hdmi2",
+          "buttonName": "Projector HDMI2",
+          "label": "HDMI2",
+          "irCodeValue": 128,
+          "icon": "settings_input_hdmi",
+          "group": "projector"
+        },
+        {
+          "id": "media_power_on",
+          "buttonName": "Media Power ON",
+          "label": "Media ON",
+          "irCodeValue": 129,
+          "icon": "power_settings_new",
+          "group": "media"
+        },
+        {
+          "id": "media_power_off",
+          "buttonName": "Media Power OFF",
+          "label": "Media OFF",
+          "irCodeValue": 130,
+          "icon": "power_off",
+          "group": "media"
+        },
+        {
+          "id": "media_vol_down",
+          "buttonName": "Media Volume -",
+          "label": "M VOL -",
+          "irCodeValue": 131,
+          "icon": "volume_down",
+          "group": "media"
+        },
+        {
+          "id": "media_vol_up",
+          "buttonName": "Media Volume +",
+          "label": "M VOL +",
+          "irCodeValue": 132,
+          "icon": "volume_up",
+          "group": "media"
+        },
+        {
+          "id": "media_mute",
+          "buttonName": "Media Mute",
+          "label": "M Mute",
+          "irCodeValue": 133,
+          "icon": "volume_off",
+          "group": "media"
+        },
+        {
+          "id": "media_left",
+          "buttonName": "Media OK Left Arrow",
+          "label": "M Left",
+          "irCodeValue": 134,
+          "icon": "keyboard_arrow_left",
+          "group": "media"
+        },
+        {
+          "id": "media_right",
+          "buttonName": "Media OK Right Arrow",
+          "label": "M Right",
+          "irCodeValue": 135,
+          "icon": "keyboard_arrow_right",
+          "group": "media"
+        },
+        {
+          "id": "media_up",
+          "buttonName": "Media OK Upward Arrow",
+          "label": "M Up",
+          "irCodeValue": 136,
+          "icon": "keyboard_arrow_up",
+          "group": "media"
+        },
+        {
+          "id": "media_down",
+          "buttonName": "Media OK Downward Arrow",
+          "label": "M Down",
+          "irCodeValue": 137,
+          "icon": "keyboard_arrow_down",
+          "group": "media"
+        },
+        {
+          "id": "media_ok",
+          "buttonName": "Media OK button",
+          "label": "M OK",
+          "irCodeValue": 138,
+          "icon": "radio_button_checked",
+          "group": "media"
+        },
+        {
+          "id": "media_info",
+          "buttonName": "Media Info",
+          "label": "M Info",
+          "irCodeValue": 139,
+          "icon": "info",
+          "group": "media"
+        },
+        {
+          "id": "media_option",
+          "buttonName": "Media Option",
+          "label": "M Option",
+          "irCodeValue": 140,
+          "icon": "tune",
+          "group": "media"
+        },
+        {
+          "id": "media_back",
+          "buttonName": "Media Back",
+          "label": "M Back",
+          "irCodeValue": 141,
+          "icon": "arrow_back",
+          "group": "media"
+        },
+        {
+          "id": "media_setup",
+          "buttonName": "Media Setup",
+          "label": "M Setup",
+          "irCodeValue": 142,
+          "icon": "settings",
+          "group": "media"
+        },
+        {
+          "id": "media_ch_down",
+          "buttonName": "Media Channel -",
+          "label": "M CH -",
+          "irCodeValue": 143,
+          "icon": "remove",
+          "group": "media"
+        },
+        {
+          "id": "media_ch_up",
+          "buttonName": "Media Channel +",
+          "label": "M CH +",
+          "irCodeValue": 144,
+          "icon": "add",
+          "group": "media"
+        },
+        {
+          "id": "media_page_up",
+          "buttonName": "Media Page Up",
+          "label": "M Page +",
+          "irCodeValue": 145,
+          "icon": "expand_less",
+          "group": "media"
+        },
+        {
+          "id": "media_page_down",
+          "buttonName": "Media Page Down",
+          "label": "M Page -",
+          "irCodeValue": 146,
+          "icon": "expand_more",
+          "group": "media"
+        },
+        {
+          "id": "media_tune_up",
+          "buttonName": "Media Tune +",
+          "label": "M Tune +",
+          "irCodeValue": 147,
+          "icon": "add",
+          "group": "media"
+        },
+        {
+          "id": "media_tune_down",
+          "buttonName": "Media Tune -",
+          "label": "M Tune -",
+          "irCodeValue": 148,
+          "icon": "remove",
+          "group": "media"
+        },
+        {
+          "id": "media_menu",
+          "buttonName": "Media Menu",
+          "label": "M Menu",
+          "irCodeValue": 149,
+          "icon": "menu",
+          "group": "media"
+        },
+        {
+          "id": "media_sub_menu",
+          "buttonName": "Media Sub Menu",
+          "label": "M Sub",
+          "irCodeValue": 150,
+          "icon": "open_in_new",
+          "group": "media"
+        },
+        {
+          "id": "media_play",
+          "buttonName": "Media Play",
+          "label": "M Play",
+          "irCodeValue": 151,
+          "icon": "play_arrow",
+          "group": "media"
+        },
+        {
+          "id": "media_pause",
+          "buttonName": "Media Pause",
+          "label": "M Pause",
+          "irCodeValue": 152,
+          "icon": "pause",
+          "group": "media"
+        },
+        {
+          "id": "media_stop",
+          "buttonName": "Media Stop",
+          "label": "M Stop",
+          "irCodeValue": 153,
+          "icon": "stop",
+          "group": "media"
+        },
+        {
+          "id": "media_return",
+          "buttonName": "Media Return",
+          "label": "M Return",
+          "irCodeValue": 154,
+          "icon": "undo",
+          "group": "media"
+        },
+        {
+          "id": "custom_1",
+          "buttonName": "Custom1",
+          "label": "Custom1",
+          "irCodeValue": 155,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_2",
+          "buttonName": "Custom2",
+          "label": "Custom2",
+          "irCodeValue": 156,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_3",
+          "buttonName": "Custom3",
+          "label": "Custom3",
+          "irCodeValue": 157,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_4",
+          "buttonName": "Custom4",
+          "label": "Custom4",
+          "irCodeValue": 158,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_5",
+          "buttonName": "Custom5",
+          "label": "Custom5",
+          "irCodeValue": 159,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        }
+      ]
+    },
+    {
+      "deviceTypeId": 103,
+      "deviceType": "Projector",
+      "buttons": [
+        {
+          "id": "power",
+          "buttonName": "Projector Power",
+          "label": "Power",
+          "irCodeValue": 200,
+          "icon": "power_settings_new",
+          "group": "power"
+        },
+        {
+          "id": "home",
+          "buttonName": "Projector Home",
+          "label": "Home",
+          "irCodeValue": 201,
+          "icon": "home",
+          "group": "nav"
+        },
+        {
+          "id": "input",
+          "buttonName": "Projector Source",
+          "label": "Source",
+          "irCodeValue": 202,
+          "icon": "input",
+          "group": "source"
+        },
+        {
+          "id": "settings",
+          "buttonName": "Projector Settings",
+          "label": "Settings",
+          "irCodeValue": 203,
+          "icon": "settings",
+          "group": "nav"
+        },
+        {
+          "id": "vol_up",
+          "buttonName": "Projector Volume +",
+          "label": "VOL +",
+          "irCodeValue": 204,
+          "icon": "volume_up",
+          "group": "volume"
+        },
+        {
+          "id": "mute",
+          "buttonName": "Projector Mute",
+          "label": "Mute",
+          "irCodeValue": 205,
+          "icon": "volume_off",
+          "group": "volume"
+        },
+        {
+          "id": "menu",
+          "buttonName": "Projector Menu",
+          "label": "Menu",
+          "irCodeValue": 206,
+          "icon": "menu",
+          "group": "nav"
+        },
+        {
+          "id": "vol_down",
+          "buttonName": "Projector Volume -",
+          "label": "VOL -",
+          "irCodeValue": 207,
+          "icon": "volume_down",
+          "group": "volume"
+        },
+        {
+          "id": "play",
+          "buttonName": "Projector Play",
+          "label": "Play",
+          "irCodeValue": 208,
+          "icon": "play_arrow",
+          "group": "media"
+        },
+        {
+          "id": "pause",
+          "buttonName": "Projector Pause",
+          "label": "Pause",
+          "irCodeValue": 209,
+          "icon": "pause",
+          "group": "media"
+        },
+        {
+          "id": "stop",
+          "buttonName": "Projector Stop",
+          "label": "Stop",
+          "irCodeValue": 210,
+          "icon": "stop",
+          "group": "media"
+        },
+        {
+          "id": "back",
+          "buttonName": "Projector Back",
+          "label": "Back",
+          "irCodeValue": 211,
+          "icon": "arrow_back",
+          "group": "nav"
+        },
+        {
+          "id": "rewind",
+          "buttonName": "Projector Fast Rewind",
+          "label": "Rewind",
+          "irCodeValue": 212,
+          "icon": "fast_rewind",
+          "group": "media"
+        },
+        {
+          "id": "forward",
+          "buttonName": "Projector Fast Forward",
+          "label": "Forward",
+          "irCodeValue": 213,
+          "icon": "fast_forward",
+          "group": "media"
+        },
+        {
+          "id": "up",
+          "buttonName": "Projector Tracker Up",
+          "label": "Up",
+          "irCodeValue": 214,
+          "icon": "keyboard_arrow_up",
+          "group": "dpad"
+        },
+        {
+          "id": "down",
+          "buttonName": "Projector Tracker Down",
+          "label": "Down",
+          "irCodeValue": 215,
+          "icon": "keyboard_arrow_down",
+          "group": "dpad"
+        },
+        {
+          "id": "left",
+          "buttonName": "Projector Tracker Left",
+          "label": "Left",
+          "irCodeValue": 216,
+          "icon": "keyboard_arrow_left",
+          "group": "dpad"
+        },
+        {
+          "id": "right",
+          "buttonName": "Projector Tracker Right",
+          "label": "Right",
+          "irCodeValue": 217,
+          "icon": "keyboard_arrow_right",
+          "group": "dpad"
+        },
+        {
+          "id": "ok",
+          "buttonName": "Projector Tracker OK",
+          "label": "OK",
+          "irCodeValue": 218,
+          "icon": "radio_button_checked",
+          "group": "dpad"
+        },
+        {
+          "id": "custom_1",
+          "buttonName": "Custom1",
+          "label": "Custom1",
+          "irCodeValue": 264,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_2",
+          "buttonName": "Custom2",
+          "label": "Custom2",
+          "irCodeValue": 265,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_3",
+          "buttonName": "Custom3",
+          "label": "Custom3",
+          "irCodeValue": 266,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_4",
+          "buttonName": "Custom4",
+          "label": "Custom4",
+          "irCodeValue": 267,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_5",
+          "buttonName": "Custom5",
+          "label": "Custom5",
+          "irCodeValue": 268,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        }
+      ]
+    },
+    {
+      "deviceTypeId": 104,
+      "deviceType": "Fan",
+      "buttons": [
+        {
+          "id": "power",
+          "buttonName": "FAN POWER",
+          "label": "Power",
+          "irCodeValue": 1,
+          "icon": "power_settings_new",
+          "group": "power"
+        },
+        {
+          "id": "speed_up",
+          "buttonName": "FAN SPEED UP",
+          "label": "Speed +",
+          "irCodeValue": 2,
+          "icon": "add",
+          "group": "speed"
+        },
+        {
+          "id": "speed_down",
+          "buttonName": "FAN SPEED DOWN",
+          "label": "Speed -",
+          "irCodeValue": 3,
+          "icon": "remove",
+          "group": "speed"
+        },
+        {
+          "id": "swing",
+          "buttonName": "FAN SWING",
+          "label": "Swing",
+          "irCodeValue": 4,
+          "icon": "swap_horiz",
+          "group": "swing"
+        },
+        {
+          "id": "timer",
+          "buttonName": "FAN TIMER",
+          "label": "Timer",
+          "irCodeValue": 5,
+          "icon": "timer",
+          "group": "timer"
+        },
+        {
+          "id": "mode",
+          "buttonName": "FAN MODE",
+          "label": "Mode",
+          "irCodeValue": 6,
+          "icon": "autorenew",
+          "group": "mode"
+        },
+        {
+          "id": "custom_1",
+          "buttonName": "Custom1",
+          "label": "Custom1",
+          "irCodeValue": 66,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_2",
+          "buttonName": "Custom2",
+          "label": "Custom2",
+          "irCodeValue": 67,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_3",
+          "buttonName": "Custom3",
+          "label": "Custom3",
+          "irCodeValue": 68,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_4",
+          "buttonName": "Custom4",
+          "label": "Custom4",
+          "irCodeValue": 69,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_5",
+          "buttonName": "Custom5",
+          "label": "Custom5",
+          "irCodeValue": 70,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        }
+      ]
+    },
+    {
+      "deviceTypeId": 105,
+      "deviceType": "DTH",
+      "buttons": [
+        {
+          "id": "power",
+          "buttonName": "DTH POWER",
+          "label": "Power",
+          "irCodeValue": 40,
+          "icon": "power_settings_new",
+          "group": "power"
+        },
+        {
+          "id": "vol_down",
+          "buttonName": "DTH Volume -",
+          "label": "VOL -",
+          "irCodeValue": 42,
+          "icon": "volume_down",
+          "group": "volume"
+        },
+        {
+          "id": "vol_up",
+          "buttonName": "DTH Volume +",
+          "label": "VOL +",
+          "irCodeValue": 43,
+          "icon": "volume_up",
+          "group": "volume"
+        },
+        {
+          "id": "ch_up",
+          "buttonName": "DTH Channel +",
+          "label": "CH +",
+          "irCodeValue": 50,
+          "icon": "add",
+          "group": "channel"
+        },
+        {
+          "id": "ch_down",
+          "buttonName": "DTH Channel -",
+          "label": "CH -",
+          "irCodeValue": 49,
+          "icon": "remove",
+          "group": "channel"
+        },
+        {
+          "id": "mute",
+          "buttonName": "DTH Mute",
+          "label": "Mute",
+          "irCodeValue": 44,
+          "icon": "volume_off",
+          "group": "volume"
+        },
+        {
+          "id": "ok",
+          "buttonName": "DTH OK button",
+          "label": "OK",
+          "irCodeValue": 55,
+          "icon": "radio_button_checked",
+          "group": "dpad"
+        },
+        {
+          "id": "right",
+          "buttonName": "DTH OK R Arrow",
+          "label": "Right",
+          "irCodeValue": 52,
+          "icon": "keyboard_arrow_right",
+          "group": "dpad"
+        },
+        {
+          "id": "left",
+          "buttonName": "DTH OK L Arrow",
+          "label": "Left",
+          "irCodeValue": 51,
+          "icon": "keyboard_arrow_left",
+          "group": "dpad"
+        },
+        {
+          "id": "up",
+          "buttonName": "DTH OK U Arrow",
+          "label": "Up",
+          "irCodeValue": 53,
+          "icon": "keyboard_arrow_up",
+          "group": "dpad"
+        },
+        {
+          "id": "down",
+          "buttonName": "DTH OK D Arrow",
+          "label": "Down",
+          "irCodeValue": 54,
+          "icon": "keyboard_arrow_down",
+          "group": "dpad"
+        },
+        {
+          "id": "guide",
+          "buttonName": "DTH Guide",
+          "label": "Guide",
+          "irCodeValue": 45,
+          "icon": "menu_book",
+          "group": "nav"
+        },
+        {
+          "id": "favourite",
+          "buttonName": "DTH Favorite",
+          "label": "Fav",
+          "irCodeValue": 46,
+          "icon": "favorite",
+          "group": "nav"
+        },
+        {
+          "id": "menu",
+          "buttonName": "DTH Menu",
+          "label": "Menu",
+          "irCodeValue": 47,
+          "icon": "menu",
+          "group": "nav"
+        },
+        {
+          "id": "exit",
+          "buttonName": "DTH exit",
+          "label": "Exit",
+          "irCodeValue": 48,
+          "icon": "close",
+          "group": "nav"
+        },
+        {
+          "id": "num_1",
+          "buttonName": "DTH BUTTON 1",
+          "label": "1",
+          "irCodeValue": 56,
+          "icon": "looks_one",
+          "group": "numpad"
+        },
+        {
+          "id": "num_2",
+          "buttonName": "DTH BUTTON 2",
+          "label": "2",
+          "irCodeValue": 57,
+          "icon": "looks_two",
+          "group": "numpad"
+        },
+        {
+          "id": "num_3",
+          "buttonName": "DTH BUTTON 3",
+          "label": "3",
+          "irCodeValue": 58,
+          "icon": "looks_3",
+          "group": "numpad"
+        },
+        {
+          "id": "num_4",
+          "buttonName": "DTH BUTTON 4",
+          "label": "4",
+          "irCodeValue": 59,
+          "icon": "looks_4",
+          "group": "numpad"
+        },
+        {
+          "id": "num_5",
+          "buttonName": "DTH BUTTON 5",
+          "label": "5",
+          "irCodeValue": 60,
+          "icon": "looks_5",
+          "group": "numpad"
+        },
+        {
+          "id": "num_6",
+          "buttonName": "DTH BUTTON 6",
+          "label": "6",
+          "irCodeValue": 61,
+          "icon": "looks_6",
+          "group": "numpad"
+        },
+        {
+          "id": "num_7",
+          "buttonName": "DTH BUTTON 7",
+          "label": "7",
+          "irCodeValue": 62,
+          "icon": "filter_7",
+          "group": "numpad"
+        },
+        {
+          "id": "num_8",
+          "buttonName": "DTH BUTTON 8",
+          "label": "8",
+          "irCodeValue": 63,
+          "icon": "filter_8",
+          "group": "numpad"
+        },
+        {
+          "id": "num_9",
+          "buttonName": "DTH BUTTON 9",
+          "label": "9",
+          "irCodeValue": 64,
+          "icon": "filter_9",
+          "group": "numpad"
+        },
+        {
+          "id": "num_0",
+          "buttonName": "DTH BUTTON 0",
+          "label": "0",
+          "irCodeValue": 65,
+          "icon": "filter_0",
+          "group": "numpad"
+        },
+        {
+          "id": "custom_1",
+          "buttonName": "Custom1",
+          "label": "Custom1",
+          "irCodeValue": 71,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_2",
+          "buttonName": "Custom2",
+          "label": "Custom2",
+          "irCodeValue": 72,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_3",
+          "buttonName": "Custom3",
+          "label": "Custom3",
+          "irCodeValue": 73,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_4",
+          "buttonName": "Custom4",
+          "label": "Custom4",
+          "irCodeValue": 74,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        },
+        {
+          "id": "custom_5",
+          "buttonName": "Custom5",
+          "label": "Custom5",
+          "irCodeValue": 75,
+          "icon": "radio_button_checked",
+          "group": "custom"
+        }
+      ]
+    }
+  ]
+}

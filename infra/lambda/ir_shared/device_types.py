@@ -14,8 +14,8 @@ import unicodedata
 
 from . import config
 
-# The canonical categories. Anything else is rejected, not guessed.
-CATEGORIES = ("TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA")
+# The canonical categories follow the final SA button mapping exactly.
+CATEGORIES = ("AC", "TV", "AMPLIFIER", "PROJECTOR", "FAN", "DTH")
 
 _ALIASES = {
     # TV
@@ -23,21 +23,14 @@ _ALIASES = {
     # AC
     "AIR_CONDITIONER": "AC", "AIRCONDITIONER": "AC", "ACS": "AC",
     "AIR_CONDITIONERS": "AC", "SPLIT_AC": "AC",
-    # STB
-    "SET_TOP_BOX": "STB", "SETTOPBOX": "STB", "STB_DEVICE": "STB",
-    "CABLE_BOX": "STB", "CABLE_BOXES": "STB", "DTH": "STB", "DVB-T": "STB",
+    # Amplifier (mapping name; AUDIO kept as an input alias only)
+    "AUDIO": "AMPLIFIER", "AUDIO_AND_VIDEO_RECEIVERS": "AMPLIFIER",
+    "AV_RECEIVER": "AMPLIFIER", "SPEAKERS": "AMPLIFIER",
+    "SOUNDBAR": "AMPLIFIER", "SOUND_BAR": "AMPLIFIER", "HOME_THEATRE": "AMPLIFIER",
     # FAN
     "FANS": "FAN", "CEILING_FAN": "FAN",
-    # AUDIO
-    "AUDIO_AND_VIDEO_RECEIVERS": "AUDIO", "AV_RECEIVER": "AUDIO",
-    "SPEAKERS": "AUDIO", "SOUNDBAR": "AUDIO", "SOUND_BAR": "AUDIO",
-    "AMPLIFIER": "AUDIO", "HOME_THEATRE": "AUDIO",
     # PROJECTOR
     "PROJECTORS": "PROJECTOR",
-    # MEDIA
-    "MEDIA_PLAYER": "MEDIA", "DVD_PLAYER": "MEDIA", "DVD_PLAYERS": "MEDIA",
-    "BLU-RAY": "MEDIA", "BLURAY": "MEDIA", "BLU_RAY": "MEDIA",
-    "CD_PLAYER": "MEDIA", "VCR": "MEDIA",
 }
 
 _WS = re.compile(r"\s+")
@@ -47,10 +40,10 @@ _SEP = re.compile(r"[\s\-_/]+")
 
 
 def _endpoint_name(value) -> str | None:
-    """The device-type name for a firmware endpoint code ("102" -> AUDIO).
+    """The device-type name for a firmware endpoint code ("102" -> AMPLIFIER).
 
     Callers on the wire may use the code instead of the name; the firmware's
-    codes are the same five numbers `/device-types` publishes. Only exact
+    codes are the same six numbers `/device-types` publishes. Only exact
     codes map — an unknown number stays an unknown device type.
     """
     text = str(value).strip()
@@ -76,7 +69,7 @@ def canonical(value: str) -> str:
 
     Spaces, hyphens, slashes and underscores are equivalent separators, so
     "Set-Top-Box", "set top box" and "SET_TOP_BOX" are one identity. A firmware
-    endpoint code is equivalent to its name: "102" and "Amplifier" are AUDIO.
+    endpoint code is equivalent to its name: "102" and "Amplifier" are AMPLIFIER.
     """
     by_code = _endpoint_name(value)
     if by_code is not None:
@@ -96,11 +89,10 @@ def supported() -> list[str]:
 
 # Firmware endpoint types. These numbers are device-type codes the firmware
 # already uses on the wire (see the controller's endpointTypeIr* constants),
-# NOT button ids or operation ids. Only types the firmware can drive have one;
-# STB and MEDIA will get numbers when the firmware gains those endpoints.
-# The values live in config/<env>.json (`endpointTypes`) and reach the Lambda
-# as the ENDPOINT_TYPES environment variable; they must be identical in every
-# environment and version with the firmware.
+# NOT button ids or operation ids. The values live in config/<env>.json
+# (`endpointTypes`) and reach the Lambda as the ENDPOINT_TYPES environment
+# variable; they must be identical in every environment and version with the
+# firmware.
 def endpoint_type(value: str):
     """The firmware endpoint number for a device type, or None if it has none."""
     return config.ENDPOINT_TYPES.get(canonical(value))

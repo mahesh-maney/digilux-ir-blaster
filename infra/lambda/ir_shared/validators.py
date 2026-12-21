@@ -225,18 +225,61 @@ def _cursor(value):
 
 
 def validate_learn(payload: dict) -> dict:
+    from . import repository
+
+    manufacturer_raw = payload.get("manufacturer")
+    if isinstance(manufacturer_raw, int) and not isinstance(manufacturer_raw, bool):
+        name = repository.manufacturer_name(manufacturer_raw)
+        if name is None:
+            raise errors.AppError("MANUFACTURER_NOT_FOUND",
+                                  details={"field": "manufacturer",
+                                           "manufacturer": manufacturer_raw})
+        manufacturer = name
+    else:
+        manufacturer = _string(payload, "manufacturer", pattern=_IDENT, max_len=128)
+
+    device_raw = payload.get("device_type")
+    if isinstance(device_raw, int) and not isinstance(device_raw, bool):
+        endpoint = device_raw
+    elif isinstance(device_raw, str) and device_raw.strip().isdigit():
+        endpoint = int(device_raw.strip())
+    else:
+        endpoint = None
+    if endpoint is not None:
+        device_type = device_types.from_endpoint_code(endpoint)
+        if device_type is None:
+            raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
+                                  details={"field": "device_type",
+                                           "device_type": device_raw})
+    else:
+        device_type = _string(payload, "device_type", pattern=_IDENT, max_len=64)
+        if not device_types.is_supported(device_type):
+            raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
+                                  details={"field": "device_type",
+                                           "device_type": device_type})
+
+    button_raw = payload.get("button_id")
+    if isinstance(button_raw, int) and not isinstance(button_raw, bool):
+        from . import dictionary
+        entry = dictionary.lookup_value(device_type, button_raw)
+        if entry is None:
+            raise errors.AppError("INVALID_BUTTON_ID", "Unknown button_id",
+                                  details={"field": "button_id",
+                                           "button_id": button_raw,
+                                           "device_type": device_type})
+        button_id = entry["button_id"]
+    else:
+        # Legacy name form kept for older clients/tests.
+        button_id = _button(payload, "button_id")
+
     validated = {
-        "manufacturer": _string(payload, "manufacturer", pattern=_IDENT, max_len=128),
-        "device_type": _string(payload, "device_type", pattern=_IDENT, max_len=64),
+        "manufacturer": manufacturer,
+        "device_type": device_types.canonical(device_type),
         "model_number": _string(payload, "model_number", pattern=_MODEL, max_len=64),
         # Any name the controller learned; the dictionary check is the
         # reviewer's (see dictionary.classify).
-        "button_id": _button(payload, "button_id"),
+        "button_id": button_id,
     }
-    if not device_types.is_supported(validated["device_type"]):
-        raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
-                              details={"field": "device_type",
-                                       "device_type": validated["device_type"]})
     # button_code is vendor-defined and opaque: no format, hex, RAW/DECODED,
     # frequency, bit length or metadata validation. Only a JSON object is
     # required (the decode recipe travels inside it under `metadata`).

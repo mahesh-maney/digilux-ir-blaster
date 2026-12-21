@@ -227,9 +227,9 @@ def seed_demo(handlers, certificates, count):
     rng = random.Random(7)
     catalog = [("Samsung", "TV"), ("LG", "TV"), ("Sony", "TV"), ("Panasonic", "TV"),
                ("Daikin", "AC"), ("Voltas", "AC"), ("Blue Star", "AC"),
-               ("Tata Play", "STB"), ("Airtel", "STB"), ("Philips", "TV")]
-    buttons = ["POWER_ON", "POWER_OFF", "POWER_TOGGLE", "VOLUME_UP", "VOLUME_DOWN",
-               "MUTE_TOGGLE", "OK", "BACK", "HOME", "MENU", "NAV_UP", "NAV_DOWN"]
+               ("Xiaomi", "DTH"), ("Tata Play", "DTH"), ("Philips", "TV")]
+    buttons = ["TV_POWER", "TV_VOLUME_UP", "TV_VOLUME_DOWN", "TV_MUTE", "TV_SOURCE",
+               "TV_CHANNEL_UP", "TV_OK_BUTTON", "TV_BACK", "TV_HOME", "TV_MENU"]
 
     def event(method, path, resource, params, body, context):
         return {"httpMethod": method, "path": path, "resource": resource,

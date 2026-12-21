@@ -1096,8 +1096,9 @@ with mock_aws():
     check("it approves without a decision (decision CORRECTED by alias)",
           status == 200 and body["data"]["button_decision"] == "CORRECTED"
           and master("TV_POWER", "BT-2") is not None, body)
-    check("the alias works on every type its button applies to (TV_POWER is COMMON)",
-          dictionary.classify("PWR", "AC")["status"] == "KNOWN")
+    check("the alias is scoped to the button's device type (TV_POWER is TV-only)",
+          dictionary.classify("PWR", "TV")["status"] == "KNOWN"
+          and dictionary.classify("PWR", "AC")["status"] == "NEW_BUTTON")
 
     # A conflicting master at the corrected button is still caught.
     clash = btn_learn("btn-u3", "bt0000ff", "BT-1", "POWER BUTTON")
@@ -1110,7 +1111,7 @@ with mock_aws():
     # Approve as a new button.
     sid3 = btn_learn("btn-u4", "bt000003", "BT-3", "Hotstar")
     status, body = approve(sid3, new_button={"display_name": "Hotstar",
-                                             "device_types": ["tv", "Set-Top-Box"]})
+                                             "device_types": ["tv", "DTH"]})
     check("approve as a new button -> HOTSTAR gets the first review operation_id",
           status == 200 and body["data"]["button_name"] == "HOTSTAR"
           and body["data"]["operation_id"] == REVIEW_OPERATION_ID_BASE
@@ -1118,17 +1119,17 @@ with mock_aws():
     nb = button_row("HOTSTAR")
     check("the dictionary row is active, marked REVIEW, for the chosen types",
           nb and nb["origin"] == "REVIEW" and nb["is_active"] is True
-          and nb["applicable_device_types"] == ["STB", "TV"] and nb["display_name"] == "Hotstar"
+          and nb["applicable_device_types"] == ["DTH", "TV"] and nb["display_name"] == "Hotstar"
           and nb["created_by"] == "reviewer-1" and nb["created_from_submission"] == sid3, nb)
     check("no alias when the name is unchanged",
           button_row(dictionary.ALIAS_PREFIX + "HOTSTAR") is None)
     check("the code downloads with the new operation_id",
           served_buttons("BT-3") == {"HOTSTAR": REVIEW_OPERATION_ID_BASE})
     dictionary.forget_cache()
-    stb_buttons = dictionary.for_device_type("STB")
-    check("the dictionary offers HOTSTAR for STB",
+    stb_buttons = dictionary.for_device_type("DTH")
+    check("the dictionary offers HOTSTAR for DTH",
           any(b["button_name"] == "HOTSTAR" for b in stb_buttons), stb_buttons)
-    check("the next HOTSTAR learn is KNOWN", dictionary.classify("hotstar".upper(), "STB")
+    check("the next HOTSTAR learn is KNOWN", dictionary.classify("hotstar".upper(), "DTH")
           ["status"] == "KNOWN")
 
     sid4 = btn_learn("btn-u5", "bt000004", "BT-4", "ZEE FIVE")
@@ -1152,7 +1153,7 @@ with mock_aws():
     status, body = approve(sid5, button_id="HOTSTAR", add_device_type=True)
     check("add_device_type extends HOTSTAR to AC and approves",
           status == 200 and body["data"]["button_decision"] == "DEVICE_TYPE_ADDED"
-          and button_row("HOTSTAR")["applicable_device_types"] == ["STB", "TV", "AC"]
+          and button_row("HOTSTAR")["applicable_device_types"] == ["DTH", "TV", "AC"]
           and button_row("HOTSTAR")["operation_id"] == REVIEW_OPERATION_ID_BASE, body)
 
     # Bulk skips submissions that need a button decision.
@@ -1204,13 +1205,14 @@ with mock_aws():
     # ══ approval-time field corrections ═══════════════════════════════════
     corr_sid = learn("corr-u1", "cc000001", model="RM-COR")["submission_id"]
     status, body = approve(corr_sid, manufacturer="Corp", device_type="PROJECTOR",
-                           model_number="PROJ-100", namespace="beta")
+                           model_number="PROJ-100", namespace="beta",
+                           button_id="PROJECTOR_POWER")
     check("approve applies manufacturer/device_type/model_number/namespace corrections",
           status == 200 and body["data"]["manufacturer"] == "Corp"
           and body["data"]["device_type"] == "PROJECTOR"
           and body["data"]["model_number"] == "PROJ-100"
           and body["data"]["namespace"] == "BETA", body)
-    corr_master = repo.get_code("Corp", "PROJECTOR", "PROJ-100", "TV_POWER")
+    corr_master = repo.get_code("Corp", "PROJECTOR", "PROJ-100", "PROJECTOR_POWER")
     check("corrections write the master at the corrected target, not the original",
           corr_master is not None
           and corr_master["manufacturer"] == "Corp"
@@ -1343,6 +1345,53 @@ with mock_aws():
     check("stats rejects an unsupported range", status == 400, body)
     status, body = call("GET", "/api/v1/ir/stats", groups="sub-user", sub="u-1")
     check("stats denied for a non-reviewer", status == 403, body)
+
+    # ══ final mapping: integer learn payload ═══════════════════════════════
+    def learn_payload(**overrides):
+        payload = {
+            "manufacturer": int(ACME),
+            "device_type": 101,
+            "model_number": "INT-1",
+            "button_id": 35,
+            "button_code": code("12345678"),
+        }
+        payload.update(overrides)
+        return payload
+
+    validated = validators.validate_learn(learn_payload())
+    check("integer learn payload resolves manufacturer id, endpoint and button id",
+          validated["manufacturer"] == "ACME"
+          and validated["device_type"] == "TV"
+          and validated["button_id"] == "TV_POWER", validated)
+    validated = validators.validate_learn(
+        learn_payload(device_type=102, button_id=77))
+    check("integer learn payload resolves Amplifier endpoint and irCodeValue",
+          validated["device_type"] == "AMPLIFIER"
+          and validated["button_id"] == "AMPLIFIER_POWER_ON", validated)
+    ac = validators.validate_learn(
+        learn_payload(device_type=100, button_id=1))
+    fan = validators.validate_learn(
+        learn_payload(device_type=104, button_id=1))
+    check("shared irCodeValue 1 resolves per device type (AC vs FAN)",
+          ac["button_id"] == "AC_TURN_OFF" and fan["button_id"] == "FAN_POWER",
+          (ac, fan))
+    check("integer learn payload resolves DTH endpoint and irCodeValue",
+          validators.validate_learn(
+              learn_payload(device_type=105, button_id=40))["button_id"] == "DTH_POWER")
+
+    def learn_error(**overrides):
+        try:
+            validators.validate_learn(learn_payload(**overrides))
+            return None
+        except errors.AppError as exc:
+            return exc.code
+
+    check("integer learn payload rejects unknown manufacturer id",
+          learn_error(manufacturer=999999) == "MANUFACTURER_NOT_FOUND")
+    check("integer learn payload rejects unknown endpoint code",
+          learn_error(device_type=106) == "DEVICE_TYPE_NOT_FOUND")
+    check("integer learn payload rejects irCodeValue outside its device type",
+          learn_error(device_type=101, button_id=1) == "INVALID_BUTTON_ID")
 
     # ══ retention configuration ════════════════════════════════════════════
     check("PENDING never expires", subs.retention_days("PENDING") is None)

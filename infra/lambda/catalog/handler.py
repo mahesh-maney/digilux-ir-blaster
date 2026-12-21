@@ -72,9 +72,8 @@ def _device_types(request):
     limit = _limit(request)
     has_manufacturer = bool((request.query.get("manufacturer") or "").strip())
 
-    # No manufacturer: the firmware endpoint types as {id, name}, paged with
-    # the same signed offset cursor as /buttons. STB and MEDIA have no endpoint
-    # number yet, so they are not listed here.
+    # No manufacturer: the six firmware endpoint types as {id, name}, paged
+    # with the same signed offset cursor as /buttons.
     if not has_manufacturer:
         all_types = device_types.endpoint_types()
         state = pagination.decode(request.query.get("next_token"), route, request.query)

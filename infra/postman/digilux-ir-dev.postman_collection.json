@@ -1,13 +1,67 @@
 {
   "info": {
     "name": "Digilux IR (dev)",
-    "description": "The deployed IR API in the dev account. **Import and run**: authentication is automatic.\n\n- **App requests** (folders 4, 5): run `infra/tools/oauth_login.py app` once and import the environment it updates (an app user who is NOT in the `admin` group). The collection refreshes its access token from the stored refresh token.\n- **Reviewer requests** (folders 2, 6, 7): run `infra/tools/oauth_login.py reviewer` once (a user in the Cognito group `admin`).\n- **Controller requests** (folders 1, 3): signed with AWS credentials issued for the controller certificate. Easiest: run `tools/dev_test_controller.py postman-env` and import the environment it writes (it also fills the app login). Or add the controller certificate in Postman Settings -> Certificates for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the collection fetches credentials itself.\n\nResponses are plain JSON over HTTPS.\n\nRun order: folders 1 -> 5. A learned code reaches download only after folder 2 approves it.",
+    "description": "The deployed IR API in the dev account. **Import and run**: authentication is automatic.\n\n- **App requests** (folders 4, 5): run `infra/tools/oauth_login.py app` once and import the environment it updates (an app user who is NOT in the `admin` group). The collection refreshes its access token from the stored refresh token.\n- **Reviewer requests** (folders 2, 6, 7): run `infra/tools/oauth_login.py reviewer` once (a user in the Cognito group `admin`).\n- **Controller requests** (folders 1, 3): signed with AWS credentials issued for the controller certificate. Easiest: run `tools/dev_test_controller.py postman-env` and import the environment it writes (it also fills the app login). Or add the controller certificate in Postman Settings -> Certificates for host `c27s7gu7mesr0.credentials.iot.ap-south-1.amazonaws.com` and the collection fetches credentials itself.\n\nResponses are plain JSON over HTTPS.\n\nRun order: folders 1 -> 7. A learned code reaches download only after folder 2 approves it.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
     {
       "name": "1. App: learn",
       "item": [
+        {
+          "name": "Resolve manufacturer id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?device_type=101",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "101"
+                }
+              ]
+            },
+            "description": "The catalog reads take integer ids; capture this manufacturer's id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const want = (pm.variables.get('manufacturer') || '').toUpperCase();",
+                  "const list = (pm.response.json().data || {}).manufacturers || [];",
+                  "const found = list.find(m => (m.name || '').toUpperCase() === want);",
+                  "if (found && found.id !== null && found.id !== undefined) {",
+                  "    pm.collectionVariables.set('manufacturerId', String(found.id));",
+                  "}",
+                  "pm.test('manufacturer id resolved', () => pm.expect(found && found.id != null).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
         {
           "name": "Learn a code  [new key]",
           "request": {
@@ -47,7 +101,7 @@
             "description": "POST /api/v1/ir/codes/learn, signed by the controller. The pre-request script mints a fresh Idempotency-Key.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -88,7 +142,8 @@
                   "    pm.expect(d.action).to.eql('SUBMITTED');",
                   "    pm.expect(d.review_status).to.eql('PENDING');",
                   "    pm.collectionVariables.set('submissionId', d.submission_id);",
-                  "});"
+                  "});",
+                  "pm.test('returns canonical name and integer SA button_id, no legacy_code', () => {\n    const d = pm.response.json().data;\n    pm.expect(d.button_name).to.eql('TV_POWER');\n    pm.expect(d.button_id).to.eql(35);\n    pm.expect(d).to.not.have.property('legacy_code');\n});"
                 ]
               }
             }
@@ -133,7 +188,7 @@
             "description": "A retry after a timeout must never write twice.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -205,7 +260,7 @@
             "description": "Nothing is rejected at learn time: the different code waits for a reviewer next to the first one.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -287,7 +342,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 39,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -356,10 +411,10 @@
                 "learn"
               ]
             },
-            "description": "TV1 is not a device type (TV, AC, STB, FAN, AUDIO, PROJECTOR, MEDIA). Button names are not refused any more: an unknown one goes to review (folder 7).",
+            "description": "TV1 is not a device type (AC, TV, AMPLIFIER, PROJECTOR, FAN, DTH; endpoint codes 100-105). Button names are not refused any more: an unknown one goes to review (folder 7).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"TV1\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 999,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -437,7 +492,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": \"E0E040BF\",\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": \"E0E040BF\",\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -507,7 +562,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1405,11 +1460,11 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
-                  "pm.test('the five firmware endpoint types, no next page', () => {",
+                  "pm.test('the six firmware endpoint types, no next page', () => {",
                   "    const d = pm.response.json().data;",
                   "    pm.expect(d.next_token).to.eql(null);",
                   "    pm.expect(d.device_types).to.eql([",
-                  "        {id: 100, name: 'AC'}, {id: 102, name: 'AUDIO'}, {id: 104, name: 'FAN'},",
+                  "        {id: 100, name: 'AC'}, {id: 102, name: 'AMPLIFIER'}, {id: 105, name: 'DTH'}, {id: 104, name: 'FAN'},",
                   "        {id: 103, name: 'PROJECTOR'}, {id: 101, name: 'TV'}]);",
                   "});"
                 ]
@@ -1465,8 +1520,8 @@
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const d = pm.response.json().data;",
                   "pm.test('first page of four', () => pm.expect(d.device_types).to.eql([",
-                  "    {id: 100, name: 'AC'}, {id: 102, name: 'AUDIO'}, {id: 104, name: 'FAN'},",
-                  "    {id: 103, name: 'PROJECTOR'}]));",
+                  "    {id: 100, name: 'AC'}, {id: 102, name: 'AMPLIFIER'}, {id: 105, name: 'DTH'}, {id: 104, name: 'FAN'}]));",
+                  "",
                   "pm.test('a next token is issued', () => pm.expect(d.next_token).to.be.a('string'));",
                   "pm.collectionVariables.set('dtNextToken', d.next_token);"
                 ]
@@ -1526,7 +1581,7 @@
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const d = pm.response.json().data;",
-                  "pm.test('second page completes the list', () => pm.expect(d.device_types).to.eql([{id: 101, name: 'TV'}]));",
+                  "pm.test('second page completes the list', () => pm.expect(d.device_types).to.eql([{id: 103, name: 'PROJECTOR'}, {id: 101, name: 'TV'}]));",
                   "pm.test('no more pages', () => pm.expect(d.next_token).to.eql(null));"
                 ]
               }
@@ -1652,7 +1707,8 @@
                   "pm.test('buttons carry only button_name and button_id', () => {",
                   "    const keys = pm.response.json().data.buttons.map(b => Object.keys(b).sort().join(','));",
                   "    pm.expect(keys.every(k => k === 'button_id,button_name')).to.eql(true);",
-                  "});"
+                  "});",
+                  "pm.test('button_id values are integers from the final mapping', () => {\n    const buttons = pm.response.json().data.buttons;\n    pm.expect(buttons.length).to.be.above(0);\n    buttons.forEach(b => pm.expect(b.button_id).to.be.a('number'));\n});"
                 ]
               }
             }
@@ -1917,7 +1973,7 @@
             "description": "Learn needs an AWS signature; a Cognito token is refused by API Gateway before any code runs.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2078,7 +2134,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=105",
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=106",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2091,7 +2147,7 @@
               "query": [
                 {
                   "key": "device_type",
-                  "value": "105",
+                  "value": "106",
                   "description": null
                 }
               ]
@@ -2268,7 +2324,7 @@
             "description": "Learn with \"namespace\": \"acme\". The tag is stored upper-case. The first request of this folder picks a new test model ({{nsModel}}) so the folder can be run again and again.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"acme\",\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"acme\",\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2346,7 +2402,7 @@
             "description": "No namespace in the body: the code is GENERAL.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E09966\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 39,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E09966\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2422,7 +2478,7 @@
             "description": "Another untagged code; it is approved without a tag and stays GENERAL.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_VOLUME_UP\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0E01F\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 37,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0E01F\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2806,7 +2862,8 @@
                   "    const got = {};",
                   "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.namespace; });",
                   "    pm.expect(got).to.eql({TV_POWER: 'ACME', TV_SOURCE: 'BETA', TV_VOLUME_UP: 'GENERAL'});",
-                  "});"
+                  "});",
+                  "pm.test('download codes expose integer button_id and no legacy_code', () => {\n    const codes = pm.response.json().data.codes;\n    codes.forEach(c => { pm.expect(c).to.have.property('button_id'); pm.expect(c).to.not.have.property('legacy_code'); });\n});"
                 ]
               }
             }
@@ -2917,7 +2974,7 @@
             "description": "Tags are 1-64 characters of A-Z, 0-9, '_' or '-'.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"has space\",\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"has space\",\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2990,7 +3047,7 @@
             "description": "Same key and body as 'Learn, tagged acme' but tagged OTHER: a different request, so it is refused instead of replayed.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": \"TV_POWER\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"other\",\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"other\",\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3065,7 +3122,7 @@
             "description": "Any button name is accepted and normalised (\"pwr btn\" -> PWR_BTN). The first run gets button_status NEW_BUTTON and no operation_id. After a reviewer has corrected PWR_BTN once (the next request does that), later learns map to TV_POWER by themselves (KNOWN). Each run uses a new test model ({{btnModel}}).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"pwr btn\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A15E\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"pwr btn\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A15E\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3279,7 +3336,7 @@
             "description": "Same learned name (another spelling) after the correction: KNOWN, stored under TV_POWER with operation_id 1. No reviewer decision needed.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}-2\",\n  \"button_id\": \"PWR-BTN\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0B24D\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}-2\",\n  \"button_id\": \"PWR-BTN\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0B24D\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3468,7 +3525,7 @@
             "description": "A name to add as a new button. The first run in dev gets NEW_BUTTON; once the next request has added it, it is a dictionary button for good (KNOWN on later runs).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": \"{{deviceType}}\",\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"ZZ_POSTMAN_TEST\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0C33C\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"ZZ_POSTMAN_TEST\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0C33C\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3638,7 +3695,8 @@
                   "    const got = {};",
                   "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.operation_id; });",
                   "    pm.expect(got).to.eql({TV_POWER: 1, ZZ_POSTMAN_TEST: Number(pm.collectionVariables.get('btnOp3'))});",
-                  "});"
+                  "});",
+                  "pm.test('codes expose integer button_id and no legacy_code', () => {\n    const codes = pm.response.json().data.codes;\n    codes.forEach(c => { pm.expect(c).to.have.property('button_id'); pm.expect(c).to.not.have.property('legacy_code'); });\n});"
                 ]
               }
             }
@@ -3758,7 +3816,7 @@
     },
     {
       "key": "manufacturer",
-      "value": "DigiluxTest",
+      "value": "Samsung",
       "type": "string"
     },
     {
