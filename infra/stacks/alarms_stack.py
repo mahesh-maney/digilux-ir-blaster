@@ -29,7 +29,6 @@ class AlarmsStack(Stack):
         codes_fn: lambda_.Function,
         catalog_fn: lambda_.Function,
         review_fn: lambda_.Function,
-        conflict_notifier_fn: lambda_.Function,
         alerts_topic=None,
         **kwargs,
     ) -> None:
@@ -62,8 +61,7 @@ class AlarmsStack(Stack):
               description="IR API returning 5xx responses")
 
         for label, fn in (("Learn", learn_fn), ("Codes", codes_fn),
-                          ("Catalog", catalog_fn), ("Review", review_fn),
-                          ("ConflictNotifier", conflict_notifier_fn)):
+                          ("Catalog", catalog_fn), ("Review", review_fn)):
             alarm(f"{label}ErrorsAlarm", f"{label.lower()}-errors",
                   fn.metric_errors(period=Duration.minutes(5), statistic="Sum"),
                   description=f"{label} Lambda errors")
@@ -88,17 +86,12 @@ class AlarmsStack(Stack):
         alarm("AuditWriteFailureAlarm", "audit-write-failure",
               emf("AuditWriteFailure"), threshold=1,
               description="Audit trail writes failing")
-        alarm("CodeConflictAlarm", "code-conflict", emf("CodeConflict"), threshold=1,
-              description="IR code conflicts detected (RED ALERT)")
         # Replacing a master changes the code every controller downloads for
         # that button: notify on each one so a wrong replacement is noticed.
         alarm("MasterReplacedAlarm", "master-replaced", emf("MasterReplaced"), threshold=1,
               description="A reviewer replaced an existing master IR code")
 
-        # INF-12: complete operational coverage — throttles, latency and the
-        # stream iterator age that reveals a stalled consumer. The platform has
-        # a history of consumers left disabled, so iterator age is the alarm
-        # that catches a silently dead notifier.
+        # INF-12: complete operational coverage — throttles and latency.
         for label, fn in (("Learn", learn_fn), ("Codes", codes_fn), ("Catalog", catalog_fn)):
             alarm(f"{label}ThrottlesAlarm", f"{label.lower()}-throttles",
                   fn.metric_throttles(period=Duration.minutes(5), statistic="Sum"),
@@ -107,25 +100,3 @@ class AlarmsStack(Stack):
                   fn.metric_duration(period=Duration.minutes(5), statistic="p99"),
                   threshold=config.get("latencyAlarmMs", 3000),
                   description=f"{label} Lambda p99 duration above target")
-
-        # Iterator age on the conflict stream: a stalled consumer shows up here
-        # before it shows up as missing alerts.
-        age = conflict_notifier_fn.metric(
-            "IteratorAge", period=Duration.minutes(5), statistic="Maximum")
-        alarm("ConflictIteratorAgeAlarm", "conflict-iterator-age", age,
-              threshold=config.get("iteratorAgeAlarmMs", 300_000),
-              description="Conflict notifier stream is falling behind")
-
-        # Iterator age on the idempotency/rate tables is not modelled: those are
-        # request-path writes, not consumed streams.
-
-        # CNF-06: the notifier's failure alarms. These are the ones that matter
-        # operationally — a conflict whose alert never went out is invisible
-        # without them.
-        alarm("AlertPublishFailureAlarm", "alert-publish-failure",
-              emf("AlertPublishFailure"), threshold=1,
-              description="A conflict alert could not be published to SNS")
-        alarm("AlertStormAlarm", "alert-storm", emf("AlertStorm"), threshold=1,
-              description="Conflict alerts exceeded the per-minute cap")
-        alarm("AlertSuppressedAlarm", "alert-suppressed", emf("AlertSuppressed"),
-              threshold=10, description="Conflict alerts suppressed by storm control")

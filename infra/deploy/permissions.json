@@ -183,7 +183,7 @@
           "probes": [
             "arn:aws:lambda:{region}:{account}:function:{prefix}-probe"
           ],
-          "why": "Publish versions behind live aliases, permissions, the conflicts-table stream mapping, and custom-resource provider Lambdas; custom resources invoke those Lambdas."
+          "why": "Publish versions behind live aliases, permissions, custom-resource provider Lambdas; custom resources invoke those Lambdas."
         },
         {
           "actions": [
@@ -285,7 +285,7 @@
             "arn:aws:dynamodb:{region}:{account}:table/{prefix}-codes",
             "arn:aws:dynamodb:{region}:{account}:table/{prefix}-submissions/index/user-index"
           ],
-          "why": "Create/update the eight IR tables (buttons, manufacturers, codes, submissions with both GSIs, conflicts, audit, idempotency, rate limit) with PITR and TTL."
+          "why": "Create/update the seven IR tables (buttons, manufacturers, codes, submissions with both GSIs, audit, idempotency, rate limit) with PITR and TTL."
         }
       ]
     },
@@ -353,7 +353,7 @@
           "probes": [
             "arn:aws:cloudwatch:{region}:{account}:alarm:{prefix}-probe"
           ],
-          "why": "Create/update the alarms stack (throttles, errors, p99 latency, stream iterator age)."
+          "why": "Create/update the alarms stack (throttles, errors, p99 latency)."
         }
       ]
     },
@@ -407,33 +407,6 @@
             "arn:aws:sns:{region}:{account}:{prefix}-alerts"
           ],
           "why": "Create the alerts topic and its email subscription (the address still has to confirm the email)."
-        }
-      ]
-    },
-    {
-      "id": "sqs",
-      "title": "SQS - alert-failures DLQ",
-      "stage": "deploy",
-      "cfn_types": [
-        "AWS::SQS::Queue",
-        "AWS::SQS::QueuePolicy"
-      ],
-      "entries": [
-        {
-          "actions": [
-            "sqs:CreateQueue",
-            "sqs:DeleteQueue",
-            "sqs:GetQueueAttributes",
-            "sqs:SetQueueAttributes",
-            "sqs:GetQueueUrl"
-          ],
-          "resources": [
-            "arn:aws:sqs:{region}:{account}:{prefix}-*"
-          ],
-          "probes": [
-            "arn:aws:sqs:{region}:{account}:{prefix}-probe"
-          ],
-          "why": "Create the conflict notifier dead-letter queue and its policy."
         }
       ]
     },

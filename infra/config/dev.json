@@ -66,7 +66,6 @@
   "alertEmails": [
     "mahesh.maney@digilux.co.in"
   ],
-  "alertCapPerMinute": 30,
   "logLevel": "INFO",
   "metricsEnvironment": "ir",
   "lambdaSettings": {
@@ -104,7 +103,6 @@
   "publishVersions": true,
   "lambdaAliasName": "live",
   "latencyAlarmMs": 3000,
-  "iteratorAgeAlarmMs": 300000,
   "idempotencyLeaseSeconds": 15,
   "rateLimitAggregate": 40,
   "rateLimitFailClosed": true,

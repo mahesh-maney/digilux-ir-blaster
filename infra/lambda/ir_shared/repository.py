@@ -42,7 +42,7 @@ from . import applog, device_types, ir_code
 REGION = os.environ.get("AWS_REGION", "ap-south-1")
 CODES_TABLE = os.environ["CODES_TABLE"]
 BUTTONS_TABLE = os.environ["BUTTONS_TABLE"]
-CONFLICTS_TABLE = os.environ["CONFLICTS_TABLE"]
+CONFLICTS_TABLE = os.environ.get("CONFLICTS_TABLE", "")
 MANUFACTURERS_TABLE = os.environ.get("MANUFACTURERS_TABLE", "")
 
 _ddb = boto3.resource("dynamodb", region_name=REGION)
@@ -80,6 +80,8 @@ def buttons_table():
 
 
 def conflicts_table():
+    if not CONFLICTS_TABLE:
+        raise RuntimeError("CONFLICTS_TABLE is not configured")
     return _ddb.Table(CONFLICTS_TABLE)
 
 

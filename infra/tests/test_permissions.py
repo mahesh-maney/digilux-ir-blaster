@@ -63,7 +63,6 @@ storage = StorageStack(app, "p-storage", **kw)
 lambdas = LambdaStack(app, "p-lambda",
                       codes_table=storage.codes, buttons_table=storage.buttons,
                       manufacturers_table=storage.manufacturers,
-                      conflicts_table=storage.conflicts,
                       submissions_table=storage.submissions, audit_table=storage.audit,
                       rate_limit_table=storage.rate_limit,
                       idempotency_table=storage.idempotency, data_key=storage.key, **kw)
@@ -76,7 +75,6 @@ api = ApiStack(app, "p-api",
 alarms = AlarmsStack(app, "p-alarms", rest_api=api.rest_api, learn_fn=lambdas.learn_fn,
                      codes_fn=lambdas.codes_fn, catalog_fn=lambdas.catalog_fn,
                      review_fn=lambdas.review_fn,
-                     conflict_notifier_fn=lambdas.conflict_notifier_fn,
                      alerts_topic=lambdas.alerts_topic, **kw)
 synth_types = set()
 for stack in (storage, lambdas, ui, api, alarms):

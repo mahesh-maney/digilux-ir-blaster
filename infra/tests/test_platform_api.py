@@ -50,7 +50,6 @@ def build(config):
     lambdas = LambdaStack(app, "l", codes_table=storage.codes,
                           buttons_table=storage.buttons,
                           manufacturers_table=storage.manufacturers,
-                          conflicts_table=storage.conflicts,
                           submissions_table=storage.submissions,
                           audit_table=storage.audit,
                           rate_limit_table=storage.rate_limit,
@@ -65,7 +64,6 @@ def build(config):
     AlarmsStack(app, "m", rest_api=api.rest_api, learn_fn=lambdas.learn_fn,
                 codes_fn=lambdas.codes_fn, catalog_fn=lambdas.catalog_fn,
                 review_fn=lambdas.review_fn,
-                conflict_notifier_fn=lambdas.conflict_notifier_fn,
                 alerts_topic=lambdas.alerts_topic, **kw)
     return Template.from_stack(api).to_json()
 

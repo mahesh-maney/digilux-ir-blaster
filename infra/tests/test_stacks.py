@@ -46,7 +46,6 @@ kw = dict(config=config, env=env)
 storage = StorageStack(app, "s", **kw)
 lambdas = LambdaStack(app, "l", codes_table=storage.codes, buttons_table=storage.buttons,
                       manufacturers_table=storage.manufacturers,
-                      conflicts_table=storage.conflicts,
                       submissions_table=storage.submissions, audit_table=storage.audit,
                       rate_limit_table=storage.rate_limit,
                       idempotency_table=storage.idempotency, data_key=storage.key, **kw)
@@ -59,7 +58,6 @@ api = ApiStack(app, "a", catalog_fn=lambdas.catalog_fn, codes_fn=lambdas.codes_f
 alarms = AlarmsStack(app, "m", rest_api=api.rest_api, learn_fn=lambdas.learn_fn,
                      codes_fn=lambdas.codes_fn, catalog_fn=lambdas.catalog_fn,
                      review_fn=lambdas.review_fn,
-                     conflict_notifier_fn=lambdas.conflict_notifier_fn,
                      alerts_topic=lambdas.alerts_topic, **kw)
 
 st = Template.from_stack(storage).to_json()["Resources"]
@@ -75,6 +73,8 @@ def of_type(resources, kind):
 
 # ── storage ────────────────────────────────────────────────────────────────────
 tables = {v["Properties"]["TableName"]: v for v in of_type(st, "AWS::DynamoDB::Table").values()}
+check("legacy conflicts table is not synthesized", "digilux-ir-conflicts" not in tables,
+      sorted(tables))
 sub = tables.get("digilux-ir-submissions", {}).get("Properties", {})
 check("submissions table exists", sub, sorted(tables))
 check("submissions key is submission_id",
@@ -216,6 +216,8 @@ check("review is the only API Lambda that writes the master", writers == {"revie
 fns = {v["Properties"]["FunctionName"]: v["Properties"]
        for v in of_type(lt, "AWS::Lambda::Function").values()
        if "FunctionName" in v["Properties"]}
+check("legacy conflict notifier Lambda is not synthesized",
+      "digilux-ir-conflictnotifier" not in fns, sorted(fns))
 check("catalog and review Lambdas know the manufacturer registry",
       all("MANUFACTURERS_TABLE" in fns[n]["Environment"]["Variables"]
           for n in ("digilux-ir-catalog", "digilux-ir-review")),
@@ -381,6 +383,11 @@ check("master-replaced alarm watches the MasterReplaced rollup",
 check("master-replaced alarm fires on one replacement and notifies",
       mr.get("Threshold") == 1 and mr.get("AlarmActions"), mr)
 check("review Lambda errors alarm exists", "digilux-ir-review-errors" in alarm_props,
+      sorted(alarm_props))
+check("conflict notifier/conflict alarms are removed",
+      not ({"digilux-ir-conflictnotifier-errors", "digilux-ir-code-conflict",
+            "digilux-ir-conflict-iterator-age", "digilux-ir-alert-publish-failure",
+            "digilux-ir-alert-storm", "digilux-ir-alert-suppressed"} & set(alarm_props)),
       sorted(alarm_props))
 
 # ── review page hosting ─────────────────────────────────────────────────────────

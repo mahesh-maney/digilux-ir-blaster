@@ -36,7 +36,7 @@ Flutter app ──learn (opaque code)──▶ submissions table (PENDING)
 | Path | What |
 |---|---|
 | `infra/` | Python AWS CDK project: stacks, Lambda handlers, tests, Postman collection, tools, OpenAPI spec |
-| `infra/lambda/` | Handlers: `catalog`, `codes`, `learn`, `review`, `bootstrap_dictionary`, `conflict_notifier`, shared `ir_shared` |
+| `infra/lambda/` | Handlers: `catalog`, `codes`, `learn`, `review`, `bootstrap_dictionary`, shared `ir_shared` |
 | `infra/stacks/` | CDK stacks: `storage`, `lambda`, `api`, `alarms`, `review_ui` |
 | `infra/openapi/openapi.json` | OpenAPI 3.1 contract (embedded into the `/docs` Swagger UI at synth time) |
 | `infra/tests/` | Contract, stack, handler and moto integration suites (`run_all.py`) |
@@ -82,7 +82,7 @@ cd infra
 ./.venv/bin/python tests/run_all.py
 ```
 
-All 21 suites run in separate processes (913 checks, covering the final
+All 21 suites run in separate processes (916 checks, covering the final
 232-button mapping): validation, handlers, middleware, idempotency, moto
 integration for DynamoDB transactions and review, submitter-label resolution,
 CDK/IAM guarantees, platform-API route mirror, OpenAPI drift, deployment
@@ -159,8 +159,7 @@ Configuration lives in `infra/config/dev.json`. The final button mapping is
 `infra/lambda/ir_shared/button_mapping.json` (232 entries across AC, TV,
 Amplifier, Projector, Fan and DTH). `tools/reset_dev_data.py` (dry-run by
 default, `--yes` deletes) wipes every IR-Blaster table — buttons,
-manufacturers, codes, submissions, conflicts, audit, idempotency and
-rate-limit — so a deploy can reimport the mapping; it never touches platform
+manufacturers, codes, submissions, audit, idempotency and rate-limit — so a deploy can reimport the mapping; it never touches platform
 tables.
 
 ## Documentation

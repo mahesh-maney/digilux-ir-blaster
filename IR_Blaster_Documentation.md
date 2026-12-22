@@ -54,7 +54,7 @@ Five CDK stacks (`infra/stacks/`):
 | `digilux-ir-storage` | DynamoDB tables + dedicated KMS key `alias/digilux-ir-data` |
 | `digilux-ir-lambda` | Lambda functions, IAM roles, IoT role alias (legacy), SNS alert topic |
 | `digilux-ir-api` | REST API `/dev` (12 API routes + `/review` + `/docs`), Cognito authorizer, OAuth callback resources; also mirrors the API routes onto the platform API for `/smarthome` |
-| `digilux-ir-alarms` | CloudWatch alarms for errors, throttles, p99 latency, stream iterator age |
+| `digilux-ir-alarms` | CloudWatch alarms for errors, throttles and p99 latency |
 | `digilux-ir-review-ui` | Private S3 bucket holding the review page and Swagger UI assets |
 
 **Call flow**
@@ -82,7 +82,6 @@ App ──GET catalog routes──▶ Catalog Lambda ──▶ master + manufact
 | `digilux-ir-audit` | `record_type`, `sk` | Business/security audit trail, 90-day TTL |
 | `digilux-ir-idempotency` | `pk`, `sk` | Idempotency-Key claim/outcome records, 24 h TTL |
 | `digilux-ir-ratelimit` | `pk`, `sk` | Per-identity token buckets, short TTL, self-cleaning |
-| `digilux-ir-conflicts` | `conflict_id` | Legacy conflict rows from the pre-review direct-write learn; notifier still wired |
 
 Imported platform tables (referenced, read-only or not created by these
 stacks): `digilux_controller_subscriptions`, `digilux_device_data`,
@@ -97,7 +96,6 @@ stacks): `digilux_controller_subscriptions`, `digilux_device_data`,
 | `digilux-ir-learn` | `learn.handler` | read/write submissions; **read-only** master codes (already-approved check + transaction guard); buttons read; idempotency; audit; rate limit; device ownership read |
 | `digilux-ir-review` | `review.handler` | read/write codes; read/write submissions; manufacturers; buttons read + put/update (not delete); audit; rate limit |
 | `digilux-ir-dictionarybootstrap` | custom resource | buttons, audit |
-| `digilux-ir-conflictnotifier` | DynamoDB stream on conflicts | conflicts, audit, alerts topic |
 
 Every Lambda has scoped `logs:CreateLogStream`/`PutLogEvents` (custom roles do
 not get the basic execution policy automatically), KMS encrypt/decrypt for the
@@ -491,7 +489,7 @@ Key settings:
 | `idempotencyTtlSeconds`, `idempotencyLeaseSeconds` | idempotency records |
 | `paginationSecret`, `paginationKeyId` | HMAC key for paging tokens (Secrets Manager) |
 | `dictionaryVersion`, `dictionaryCacheSeconds` | button dictionary |
-| `alertEmails`, `alertCapPerMinute` | conflict alerting (legacy conflict notifier); `alertEmails` may be empty (no email subscription, no confirmation click needed) |
+| `alertEmails` | alarm email subscriptions; may be empty (no email subscription, no confirmation click needed) |
 | `publishVersions`, `lambdaAliasName` | version + `live` alias |
 | `lambdaSettings` | memory/timeout/reserved concurrency per function |
 
@@ -561,10 +559,10 @@ Tools:
   `.local/postman/digilux-ir-dev-ready.postman_environment.json` (the
   collection refreshes from the refresh token).
 - `infra/tools/backup_dev_data.py` — dry-run by default; `--yes` creates
-  native DynamoDB on-demand backups for all eight IR tables and writes their
+  native DynamoDB on-demand backups for all seven IR tables and writes their
   ARNs to `infra/.local/backups/`; `--delete --yes` removes them later.
 - `infra/tools/reset_dev_data.py` — dry-run by default; `--yes` wipes every
-  IR-Blaster table (buttons, manufacturers, codes, submissions, conflicts,
+  IR-Blaster table (buttons, manufacturers, codes, submissions,
   audit, idempotency, rate limit). It never touches platform tables. Run it
   before a deploy to reimport the final mapping cleanly.
 - `infra/tools/backfill_manufacturer_ids.py` — repairs registry id rows.
@@ -584,7 +582,7 @@ Alarms watch errors, throttles, p99 latency, iterator age, master replacements.
 
 ```bash
 cd infra
-./.venv/bin/python tests/run_all.py          # 21 suites, 913 checks
+./.venv/bin/python tests/run_all.py          # 21 suites, 916 checks
 ./.venv/bin/python tests/test_review.py      # one suite
 ```
 
@@ -662,11 +660,12 @@ approval, and all download selection rules.
 - **AC state model:** learned AC buttons replay the captured full state; a
   state-based design is pending.
 - **Reviewer notifications:** no push/email on new submissions; the review
-  page is pull-only (alerts exist only for the legacy conflict notifier).
-- **Legacy pieces still deployed:** controller role/alias and IoT policy
-  draft, conflict notifier + conflicts table (no new rows from current
-  flows), `conflicts` alerts (SNS email subscription state to verify before
-  relying on it).
+  page is pull-only (ops alarms use the alerts topic; no new submission push).
+- **Legacy pieces:** controller role/alias and IoT policy draft remain
+  deployed. The legacy conflict notifier, conflicts table, stream mapping
+  and conflict alarms were removed from CDK on 2026-12-22; the old notifier
+  handler source/tests remain in the repo only as historical unit coverage
+  and are not deployed.
 - **Catalog Lambda logging:** log group historically showed no streams; not
   investigated.
 - **Approval race response:** if the submission changes/re-learns mid-approval
@@ -686,7 +685,8 @@ approval, and all download selection rules.
 | `infra/stacks/review_ui_stack.py` | private S3 bucket/assets for review page + docs |
 | `infra/stacks/alarms_stack.py` | CloudWatch alarms |
 | `infra/lambda/ir_shared/` | shared middleware, errors, validators, repository, submissions, dictionary, ir_code, idempotency, rate limit, audit, metrics, pagination, response, device ownership, device types, config |
-| `infra/lambda/{catalog,codes,learn,review,bootstrap_dictionary,conflict_notifier}/handler.py` | route/event handlers |
+| `infra/lambda/{catalog,codes,learn,review,bootstrap_dictionary}/handler.py` | deployed route/event handlers |
+| `infra/lambda/conflict_notifier/handler.py` | legacy notifier source, no longer deployed |
 | `infra/openapi/openapi.json` | OpenAPI 3.1 contract |
 | `infra/review_ui/index.html` | review web page (OAuth PKCE, columns, drawer, bulk) |
 | `infra/lambda/ir_shared/button_mapping.json` | final 232-button SA mapping (single source of truth) |

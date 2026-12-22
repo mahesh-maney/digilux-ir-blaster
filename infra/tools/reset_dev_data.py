@@ -9,7 +9,6 @@ cleanly by the next deploy's bootstrap:
   digilux-ir-manufacturers (manufacturer registry)
   digilux-ir-codes         (approved master rows + catalog markers)
   digilux-ir-submissions   (pending/rejected/approved submission rows)
-  digilux-ir-conflicts     (conflict rows)
   digilux-ir-audit         (audit rows)
   digilux-ir-idempotency   (idempotency rows)
   digilux-ir-ratelimit     (rate-limit counters)
@@ -37,7 +36,6 @@ TABLES = [
     f"{PREFIX}-manufacturers",
     f"{PREFIX}-codes",
     f"{PREFIX}-submissions",
-    f"{PREFIX}-conflicts",
     f"{PREFIX}-audit",
     f"{PREFIX}-idempotency",
     f"{PREFIX}-ratelimit",

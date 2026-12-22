@@ -24,7 +24,6 @@ TABLES = [
     f"{PREFIX}-manufacturers",
     f"{PREFIX}-codes",
     f"{PREFIX}-submissions",
-    f"{PREFIX}-conflicts",
     f"{PREFIX}-audit",
     f"{PREFIX}-idempotency",
     f"{PREFIX}-ratelimit",

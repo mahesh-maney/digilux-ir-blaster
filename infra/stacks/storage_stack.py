@@ -24,9 +24,6 @@ Tables
     approval copies the code into {dp}-codes and deletes the row. TTL per
     final status (REJECTED) from config `submissionRetentionDays`.
 
-{dp}-conflicts
-    Durable audit of rejected conflicting uploads; streams feed the RED ALERT.
-
 {dp}-audit
     Security and business audit trail, 90-day TTL, separate from app logs.
     PK record_type (SECURITY | BUSINESS).
@@ -137,20 +134,6 @@ class StorageStack(Stack):
             partition_key=dynamodb.Attribute(name="user_id", type=dynamodb.AttributeType.STRING),
             sort_key=dynamodb.Attribute(name="catalog_key", type=dynamodb.AttributeType.STRING),
             projection_type=dynamodb.ProjectionType.ALL,
-        )
-
-        self.conflicts = dynamodb.Table(
-            self,
-            "IrConflicts",
-            table_name=f"{prefix}-conflicts",
-            partition_key=dynamodb.Attribute(name="conflict_id", type=dynamodb.AttributeType.STRING),
-            # No sort key: conflict_id is the identity. A time-based sort key
-            # would let a retry of the same conflict create a second row.
-            stream=dynamodb.StreamViewType.NEW_IMAGE,
-            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
-            point_in_time_recovery_specification=_retained_pitr(),
-            **enc_kwargs,
-            removal_policy=RemovalPolicy.RETAIN,
         )
 
         # Audit trail. TTL bounds retention without a cleanup job.
