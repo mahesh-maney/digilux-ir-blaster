@@ -6,8 +6,8 @@ Asset layout — one shared root so `import ir_shared` resolves for every handle
       ir_shared/            config, errors, applog, metrics, audit, validators,
                             ratelimit, middleware, repository
       catalog/handler.py    GET  /manufacturers /device-types /models /buttons
-      codes/handler.py      GET /codes (app), POST /codes/download (controller)
-      learn/handler.py      POST /codes/learn (controller) -> submissions only
+      codes/handler.py      GET /codes, POST /codes/download (app)
+      learn/handler.py      POST /codes/learn (app) -> submissions only
       review/handler.py     GET/POST /submissions… (reviewer group)
       bootstrap_dictionary/handler.py   one-shot dictionary seed (custom resource)
 
@@ -53,15 +53,6 @@ def _review_viewer_subs(config) -> list:
             raise ValueError(f"reviewViewers entry needs a Cognito sub (UUID), got {entry!r}")
         subs.append(sub)
     return subs
-
-
-def _import_subscriptions(scope, config):
-    """Reference the platform's existing subscription table, if present."""
-    if not config.get("subscriptionsTable"):
-        return None
-    return dynamodb.Table.from_table_name(
-        scope, "ImportedSubscriptions", config["subscriptionsTable"]
-    )
 
 
 def _vpc_config(scope, config):
@@ -176,18 +167,9 @@ class LambdaStack(Stack):
             "AUDIT_TABLE": audit_table.table_name,
             "RATE_LIMIT_TABLE": rate_limit_table.table_name,
             "IDEMPOTENCY_TABLE": idempotency_table.table_name,
-            "SUBSCRIPTIONS_TABLE": config.get("subscriptionsTable", ""),
             "DEVICE_DATA_TABLE": config.get("deviceDataTable", "digilux_device_data"),
             "DEVICE_INVENTORY_TABLE": config.get("deviceInventoryTable",
                                                  "digilux_device_inventory"),
-            "VERIFY_CONTROLLER": str(config.get("verifyController", True)).lower(),
-            "CONTROLLER_THING_TYPES": ",".join(
-                config.get("controllerThingTypes", ["digilux-network-controller"])),
-            "CERT_CACHE_SECONDS": str(config.get("certCacheSeconds", 30)),
-            # Controllers sign requests with credentials for this role (issued
-            # by the IoT credentials provider); any other signer is refused.
-            "CONTROLLER_ROLE_NAME": config["controllerRoleName"],
-            "AWS_ACCOUNT_ID": self.account,
             "IDEMPOTENCY_TTL_SECONDS": str(config.get("idempotencyTtlSeconds", 86400)),
             "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
             "LOG_LEVEL": config.get("logLevel", "INFO"),
@@ -339,11 +321,6 @@ class LambdaStack(Stack):
         manufacturers_table.grant_read_data(codes_role)
         manufacturers_table.grant(codes_role,
                                   "dynamodb:PutItem", "dynamodb:UpdateItem")
-        # POST /codes/download maps the signing certificate to its controller.
-        codes_role.add_to_policy(iam.PolicyStatement(
-            actions=["iot:ListPrincipalThings"],
-            resources=["*"],  # does not support resource-level scoping
-        ))
         # Download's pending fallback reads the caller's PENDING rows from the
         # transactional table (read-only).
         submissions_table.grant_read_data(codes_role)
@@ -372,13 +349,6 @@ class LambdaStack(Stack):
         self.learn_fn = make_fn("Learn", "learn.handler.handler", write_role,
                                 timeout=10)
 
-        # Controller verification needs live reads from IoT Core and the
-        # subscription table; both are read-only and scoped as tightly as the
-        # APIs allow.
-        subscriptions_table = _import_subscriptions(self, config)
-        if subscriptions_table is not None:
-            subscriptions_table.grant_read_data(write_role)
-
         # App-invoked learns verify device ownership against the platform's
         # device tables (read-only; the tables are platform-owned).
         device_tables = [name for name in (
@@ -391,17 +361,6 @@ class LambdaStack(Stack):
                        for name in device_tables]
                       + [f"arn:aws:dynamodb:{self.region}:{self.account}:table/{name}/index/*"
                          for name in device_tables],
-        ))
-        write_role.add_to_policy(iam.PolicyStatement(
-            actions=["iot:DescribeThing", "iot:ListThingPrincipals",
-                     "iot:DescribeCertificate", "iot:ListAttachedPolicies"],
-            resources=["*"],  # IoT read APIs do not support resource scoping
-        ))
-
-        # The learn path maps the signing certificate to its controller.
-        write_role.add_to_policy(iam.PolicyStatement(
-            actions=["iot:ListPrincipalThings"],
-            resources=["*"],  # does not support resource-level scoping
         ))
 
         # ── review role: the only writer of the master table ──────────────

@@ -41,15 +41,8 @@
       "burst": 20
     }
   },
-  "subscriptionsTable": "digilux_controller_subscriptions",
   "deviceDataTable": "digilux_device_data",
   "deviceInventoryTable": "digilux_device_inventory",
-  "controllerThingTypes": [
-    "digilux-network-controller",
-    "digilux-honeywell-network-controller"
-  ],
-  "verifyController": true,
-  "certCacheSeconds": 30,
   "idempotencyTtlSeconds": 86400,
   "paginationSecret": "digilux-ir-pagination",
   "paginationKeyId": "k1",
@@ -107,9 +100,6 @@
   "rateLimitAggregate": 40,
   "rateLimitFailClosed": true,
   "rateLimitTtlSeconds": 3600,
-  "controllerRoleName": "digilux-ir-controller-role",
-  "controllerRoleAlias": "digilux-ir-controller",
-  "controllerCredentialSeconds": 3600,
   "reviewerGroup": "admin",
   "reviewViewers": [
     {

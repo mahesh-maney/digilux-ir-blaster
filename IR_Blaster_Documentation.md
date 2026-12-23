@@ -52,7 +52,7 @@ Five CDK stacks (`infra/stacks/`):
 | Stack | Contents |
 |---|---|
 | `digilux-ir-storage` | DynamoDB tables + dedicated KMS key `alias/digilux-ir-data` |
-| `digilux-ir-lambda` | Lambda functions, IAM roles, IoT role alias (legacy), SNS alert topic |
+| `digilux-ir-lambda` | Lambda functions, IAM roles, SNS alert topic |
 | `digilux-ir-api` | REST API `/dev` (12 API routes + `/review` + `/docs`), Cognito authorizer, OAuth callback resources; also mirrors the API routes onto the platform API for `/smarthome` |
 | `digilux-ir-alarms` | CloudWatch alarms for errors, throttles and p99 latency |
 | `digilux-ir-review-ui` | Private S3 bucket holding the review page and Swagger UI assets |
@@ -151,9 +151,10 @@ matching is "any of"):
   `thingName`) and stored as `device_verified`/`device_thing_name`; it never
   rejects a learn.
 - **Controllers are not an API credential:** learn and download moved to
-  Cognito write scope on 2026-12-17; the IoT role alias/role remain deployed
-  but no route authorizes them. Do not reintroduce controller SigV4 on these
-  routes.
+  Cognito write scope on 2026-12-17; the controller auth code, IoT role
+  alias/role and subscription-table access were removed from the CDK on
+  2026-12-23 (the deployed role/alias disappear on the next deploy). Do not
+  reintroduce controller SigV4 on these routes.
 
 ## 4. Data model
 
@@ -422,7 +423,8 @@ wire code. Request id is in `X-Request-Id`.
 | `DGIR007` | 400 | manufacturer not found |
 | `DGIR101` | 401 | authentication failed |
 | `DGIR102` | 403 | not permitted to review |
-| `DGIR103` / `DGIR104` | 403 | controller not authorized / access denied |
+| `DGIR103` | — | retired (controller auth removed) |
+| `DGIR104` | 403 | access denied |
 | `DGIR202` | 404 | submission not found |
 | `DGIR203` | 409 | submission already reviewed |
 | `DGIR204` | 409 | different master code exists |
@@ -565,9 +567,6 @@ Tools:
   IR-Blaster table (buttons, manufacturers, codes, submissions,
   audit, idempotency, rate limit). It never touches platform tables. Run it
   before a deploy to reimport the final mapping cleanly.
-- `infra/tools/backfill_manufacturer_ids.py` — repairs registry id rows.
-- `infra/tools/local_api.py` — local moto-backed HTTP harness (no Postman
-  collection remains).
 
 Logs, audit, metrics: every request through `ir_shared/middleware.py` logs
 structured JSON (route, status, ids/outcome, no code content; payload key
@@ -576,22 +575,22 @@ maps errors, audits denials/rate limits and emits EMF metrics under
 `DigiluxIR` with dimensions `{Environment}` and `{Environment, Route}`.
 Business audit rows: `codes:learn` (`SUBMITTED`/`ALREADY_APPROVED`/`REPLAY`),
 `codes:review` (`APPROVED`/`REJECTED`/`REFUSED`), `codes:download` (`SUCCESS`).
-Alarms watch errors, throttles, p99 latency, iterator age, master replacements.
+Alarms watch errors, throttles, p99 latency and master replacements.
 
 ## 12. Testing
 
 ```bash
 cd infra
-./.venv/bin/python tests/run_all.py          # 21 suites, 916 checks
+./.venv/bin/python tests/run_all.py          # 17 suites, 853 checks
 ./.venv/bin/python tests/test_review.py      # one suite
 ```
 
-Suites: `test_acceptance` (rate limiter, notifier, identity), `test_backfill_manufacturer_ids`,
-`test_bootstrap`, `test_conflict_notifier`, `test_controller_auth` (app routes
+Suites: `test_acceptance` (rate limiter, code identity),
+`test_bootstrap`, `test_controller_auth` (app routes
 end-to-end + download selection rules), `test_dictionary`, `test_failure_paths`,
 `test_handlers` (handler/shared-module branches), `test_idempotency`,
-`test_middleware` (auth, validation, replay, error envelope), `test_notifier_failures`,
-`test_openapi` (OpenAPI vs synthesized API drift), `test_permissions` (manifest vs synthesized stacks, simulation decisions, policy/HTML output), `test_deploy` (bundle build/rewrites/assets, deploy dry-run/apply/idempotency/failure with fakes), `test_registry`, `test_repository_integration`
+`test_middleware` (auth, validation, replay, error envelope),
+`test_openapi` (OpenAPI vs synthesized API drift), `test_permissions` (manifest vs synthesized stacks, simulation decisions, policy/HTML output), `test_deploy` (bundle build/rewrites/assets, deploy dry-run/apply/idempotency/failure with fakes), `test_repository_integration`
 (moto DynamoDB transactions), `test_review` (review flows, per-user overwrite,
 races, button decisions, bulk, namespaces), `test_shared_branches`,
 `test_stacks` (synth/IAM/GSI/route guarantees). Most tests use moto (real
@@ -661,11 +660,11 @@ approval, and all download selection rules.
   state-based design is pending.
 - **Reviewer notifications:** no push/email on new submissions; the review
   page is pull-only (ops alarms use the alerts topic; no new submission push).
-- **Legacy pieces:** controller role/alias and IoT policy draft remain
-  deployed. The legacy conflict notifier, conflicts table, stream mapping
-  and conflict alarms were removed from CDK on 2026-12-22; the old notifier
-  handler source/tests remain in the repo only as historical unit coverage
-  and are not deployed.
+- **Legacy pieces:** the legacy conflict notifier, conflicts table, stream
+  mapping and conflict alarms were removed from CDK on 2026-12-22; the
+  controller auth/registry modules, controller role/alias and their tests
+  were removed from the repo on 2026-12-23 (both are deleted from AWS on the
+  next deploy).
 - **Catalog Lambda logging:** log group historically showed no streams; not
   investigated.
 - **Approval race response:** if the submission changes/re-learns mid-approval
@@ -686,11 +685,10 @@ approval, and all download selection rules.
 | `infra/stacks/alarms_stack.py` | CloudWatch alarms |
 | `infra/lambda/ir_shared/` | shared middleware, errors, validators, repository, submissions, dictionary, ir_code, idempotency, rate limit, audit, metrics, pagination, response, device ownership, device types, config |
 | `infra/lambda/{catalog,codes,learn,review,bootstrap_dictionary}/handler.py` | deployed route/event handlers |
-| `infra/lambda/conflict_notifier/handler.py` | legacy notifier source, no longer deployed |
 | `infra/openapi/openapi.json` | OpenAPI 3.1 contract |
 | `infra/review_ui/index.html` | review web page (OAuth PKCE, columns, drawer, bulk) |
 | `infra/lambda/ir_shared/button_mapping.json` | final 232-button SA mapping (single source of truth) |
-| `infra/tests/` | 21 suites + `run_all.py` |
+| `infra/tests/` | 17 suites + `run_all.py` |
 | `infra/postman/digilux-ir-dev.postman_collection.json` | dev E2E collection |
-| `infra/tools/` | login, dev reset, backfill, local harness |
+| `infra/tools/` | login, dev reset, backup, seed |
 | `infra/deploy/` | `build_release.py`, `deploy.py`, `check_permissions.py`, `permissions.json`, `RUNBOOK.md`, `client_config.example.json` (client zero-touch bundle + preflight) |

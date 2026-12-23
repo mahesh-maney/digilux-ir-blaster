@@ -68,8 +68,8 @@ def _dispatch(request):
         fingerprint = hashlib.sha256(f"{fingerprint}|namespace={namespace}".encode()).hexdigest()
 
     is_user = request.identity.get("kind") == "user"
-    user_id = request.actor if is_user else request.controller_id
-    device_id = fields.get("device_id") or (None if is_user else request.controller_id)
+    user_id = request.actor
+    device_id = fields.get("device_id")
     if is_user and not device_id:
         raise errors.AppError("INVALID_REQUEST", "device_id is required",
                               details={"field": "device_id"})

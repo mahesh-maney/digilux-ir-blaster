@@ -4,9 +4,7 @@ Responsibilities, in order:
   1. correlation id and structured request log
   2. size / content-type guard
   3. identity extraction and permission check          (COM-02)
-     app:        any signed-in Cognito user (read only)
-     controller: AWS-signed with credentials issued for its X.509
-                 certificate (read + learn), see controller_auth.py
+     any signed-in Cognito user: read + learn
   4. per-identity rate limiting                         (COM-03)
   5. handler invocation under a central exception mapper (COM-04)
   6. audit + business/security metrics                   (COM-08, COM-12)
@@ -106,15 +104,6 @@ class Request:
     @property
     def actor(self):
         return self.identity["principal"]
-
-    @property
-    def controller_id(self):
-        return self.identity["controller_id"]
-
-    @property
-    def is_controller(self) -> bool:
-        """True only for a certificate-proven device identity."""
-        return self.identity.get("kind") == "controller"
 
 
 

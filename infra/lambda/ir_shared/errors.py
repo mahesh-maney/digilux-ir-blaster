@@ -21,7 +21,6 @@ ERRORS: dict[str, ErrorSpec] = {
     "INVALID_REQUEST": ErrorSpec(400, "Request is malformed or missing required fields", wire_code="DGIR001"),
     "AUTHENTICATION_FAILED": ErrorSpec(401, "Authentication failed", wire_code="DGIR101"),
     "ACCESS_DENIED": ErrorSpec(403, "Access denied", wire_code="DGIR104"),
-    "CONTROLLER_NOT_AUTHORIZED": ErrorSpec(403, "Controller is not authorized for this operation", wire_code="DGIR103"),
     "REVIEWER_NOT_AUTHORIZED": ErrorSpec(403, "Your account is not permitted to review IR codes", wire_code="DGIR102"),
     "IR_RESOURCE_NOT_FOUND": ErrorSpec(404, "Requested IR resource was not found", wire_code="DGIR201"),
     "SUBMISSION_NOT_FOUND": ErrorSpec(404, "No IR code submission with this id", wire_code="DGIR202"),

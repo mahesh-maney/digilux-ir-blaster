@@ -64,9 +64,8 @@ with mock_aws():
     import ir_shared.ir_code as ir_code
     import ir_shared.ratelimit as rl
     import ir_shared.repository as repo
-    import conflict_notifier.handler as notifier
 
-    for mod in (idem, ir_code, rl, repo, notifier):
+    for mod in (idem, ir_code, rl, repo):
         importlib.reload(mod)
 
     res = boto3.resource("dynamodb", region_name="ap-south-1")
@@ -160,40 +159,6 @@ with mock_aws():
     except errors.AppError as exc:
         check("V5 fail-closed on limiter outage", exc.code == "SERVICE_UNAVAILABLE")
     rl._ddb = res
-
-    # ══ V2: distributed storm protection and suppressed recovery ══════════
-    sent = []
-
-    class FakeSns:
-        def publish(self, **kw):
-            sent.append(kw)
-            return {"MessageId": "m"}
-
-    notifier._sns = FakeSns()
-    notifier._ddb = res
-    notifier.RATE_TABLE = "rate"
-    notifier.ALERT_CAP_PER_MINUTE = 2
-
-    def record(cid, seq):
-        return {"eventName": "INSERT", "eventID": f"e{seq}", "dynamodb": {
-            "SequenceNumber": seq, "NewImage": {
-                "conflict_id": {"S": cid},
-                "detected_at": {"S": "2026-01-01T00:00:00Z"}}}}
-
-    out = notifier.handler({"Records": [record(f"s{i}", str(i)) for i in range(6)]}, None)
-    individuals = [s for s in sent if "DIGEST" not in s.get("Subject", "")]
-    digests = [s for s in sent if "DIGEST" in s.get("Subject", "")]
-    check("V2 individual alerts capped", len(individuals) <= 2, len(individuals))
-    check("V2 suppressed alerts recovered in a digest", len(digests) == 1, len(digests))
-    check("V2 digest names the suppressed conflicts",
-          json.loads(digests[0]["Message"])["count"] >= 1 if digests else False)
-
-    # Distributed budget: a second invocation in the same minute shares the cap.
-    sent.clear()
-    notifier.handler({"Records": [record(f"t{i}", str(100 + i)) for i in range(3)]}, None)
-    check("V2 budget is shared across invocations",
-          len([s for s in sent if "DIGEST" not in s.get("Subject", "")]) == 0,
-          len(sent))
 
 print(f"\n{PASS} passed, {len(FAIL)} failed")
 for f in FAIL:

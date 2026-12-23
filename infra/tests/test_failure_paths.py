@@ -82,11 +82,9 @@ with mock_aws():
     import ir_shared.ir_code as ir_code
     import ir_shared.pagination as pagination
     import ir_shared.ratelimit as rl
-    import ir_shared.registry as registry
     import ir_shared.repository as repo
 
-    for mod in (audit, bdict, dictionary, idem, pagination, rl,
-                registry, repo):
+    for mod in (audit, bdict, dictionary, idem, pagination, rl, repo):
         importlib.reload(mod)
 
     # ══ audit failure branch ══════════════════════════════════════════════
@@ -140,22 +138,6 @@ with mock_aws():
           in ("RuntimeError", "SERVICE_UNAVAILABLE"))
     rl._ddb = res
     rl._table = lambda: res.Table("rate")
-
-    # ══ registry dependency failures ══════════════════════════════════════
-    registry._iot = Boom("ThrottlingException")
-    registry._cert_cache.clear()
-    check("IoT outage is a service fault",
-          code_of(lambda: registry._cert_status("nope")) == "SERVICE_UNAVAILABLE")
-    registry._iot = type("X", (), {
-        "describe_thing": staticmethod(lambda **k: {"thingTypeName": ""}),
-        "list_thing_principals": staticmethod(lambda **k: {"principals": []}),
-    })()
-    registry._cert_cache.clear()
-    check("thing with no principals is inactive",
-          registry._cert_status("x") == "NO_CERTIFICATE")
-    registry.SUBSCRIPTIONS_TABLE = ""
-    check("missing subscription table is a config fault",
-          code_of(lambda: registry._subscription("c")) == "CONFIGURATION_ERROR")
 
     # ══ repository defensive branches ═════════════════════════════════════
     check("legacy string code canonicalises as JSON",

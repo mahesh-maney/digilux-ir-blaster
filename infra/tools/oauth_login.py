@@ -76,7 +76,7 @@ def main() -> int:
 
     env_path = Path(args.env)
     if not env_path.exists():
-        print(f"No environment at {env_path}. Run tools/dev_test_controller.py postman-env first.")
+        print(f"No environment at {env_path}. Create the Postman environment first.")
         return 2
     env = json.load(open(env_path))
     client_id = env_value(env, "cognitoClientId") or CLIENT_ID

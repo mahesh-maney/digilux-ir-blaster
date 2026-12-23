@@ -7,8 +7,7 @@ config/dev.json with dependency bundling switched off.
 The table-access rules here are the ones the review design depends on:
   - learn can write submissions and can only READ the master (codes) table;
   - catalog reads only the master table; codes reads master + submissions;
-  - only the review Lambda writes the master table;
-  - the controller role can invoke learn and download, never the review routes.
+  - only the review Lambda writes the master table.
 """
 import json
 import os
@@ -362,15 +361,10 @@ check("the review page and the API docs are the only routes without sign-in",
 check("POST /submissions/bulk is a review route on Cognito",
       methods.get(("POST", base + "/bulk"), ("",))[0] == "COGNITO_USER_POOLS")
 
-controller = [p for p in of_type(at, "AWS::IAM::Policy").values()
-              if "ControllerRole" in json.dumps(p["Properties"]["Roles"])]
-invokable = json.dumps([p["Properties"]["PolicyDocument"] for p in controller])
-learn_logical = methods[("POST", "/api/v1/ir/codes/learn")][1]
-check("the controller role may invoke learn", learn_logical in invokable
-      or "/codes/learn" in invokable, invokable[:200])
-check("the controller role may NOT invoke any review route",
-      "submissions" not in invokable and "approve" not in invokable
-      and "reject" not in invokable, invokable[:300])
+check("the legacy controller role is gone",
+      not any("ControllerRole" in json.dumps(p) for p in
+              of_type(at, "AWS::IAM::Role").values())
+      and not of_type(at, "AWS::IoT::RoleAlias"), "controller resources still synthesized")
 
 
 # ── alarms ────────────────────────────────────────────────────────────────────

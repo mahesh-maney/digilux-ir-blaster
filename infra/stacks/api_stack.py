@@ -27,13 +27,6 @@ Two kinds of caller, one authorizer per route:
   page        GET /review: the review web page, read from the private
               ReviewUiStack bucket by an API role. No authorizer: the page is
               static and holds no data; every call it makes is authorized.
-  controller  POST /codes/learn + POST /codes/download. AWS_IAM: the
-              controller trades its X.509 certificate for short-lived
-              credentials at the IoT credentials provider (role alias below)
-              and signs the request. Only the IR controller role may invoke
-              these two routes, and it may invoke nothing else. The Lambda then
-              proves which controller's certificate it was
-              (lambda/ir_shared/controller_auth.py).
 
 Throttling: stage-level baseline plus a tighter per-method limit on learn.
 """
@@ -49,7 +42,6 @@ from aws_cdk import (
     aws_certificatemanager as acm,
     aws_cognito as cognito,
     aws_iam as iam,
-    aws_iot as iot,
     aws_lambda as lambda_,
     aws_s3 as s3,
 )
@@ -147,28 +139,6 @@ class ApiStack(Stack):
             self._review_page(review_ui_bucket, review_ui_key)
             self._docs_page(review_ui_bucket, docs_key, docs_redirect_key)
 
-        # The role the IoT credentials provider assumes for a controller. It
-        # can invoke the two controller routes and nothing else; the Lambda
-        # handlers refuse any other signer by role name.
-        duration = int(config.get("controllerCredentialSeconds", 3600))
-        controller_role = iam.Role(
-            self, "ControllerRole",
-            role_name=config["controllerRoleName"],
-            assumed_by=iam.ServicePrincipal("credentials.iot.amazonaws.com"),
-            max_session_duration=Duration.seconds(max(duration, 3600)),
-            description="IR controllers: AWS IoT credentials provider -> IR controller routes",
-        )
-        controller_role.add_to_policy(iam.PolicyStatement(
-            actions=["execute-api:Invoke"],
-            resources=[download.method_arn, learn.method_arn],
-        ))
-        role_alias = iot.CfnRoleAlias(
-            self, "ControllerRoleAlias",
-            role_alias=config["controllerRoleAlias"],
-            role_arn=controller_role.role_arn,
-            credential_duration_seconds=duration,
-        )
-
         platform = config.get("platformApi")
         if platform:
             self._platform_routes(
@@ -217,10 +187,6 @@ class ApiStack(Stack):
 
         CfnOutput(self, "ReviewPageUrl", value=f"{self.rest_api.url}review",
                   description="Review web page (HTTPS, served from the private S3 bucket)")
-        CfnOutput(self, "ControllerRoleAliasName", value=config["controllerRoleAlias"],
-                  description="Role alias controllers request credentials for")
-        CfnOutput(self, "ControllerRoleAliasArn", value=role_alias.attr_role_alias_arn,
-                  description="Grant iot:AssumeRoleWithCertificate on this in the device IoT policy")
 
     def _ir_route_tree(self, v1, *, authorizer, catalog_fn, codes_fn,
                        learn_fn, review_fn, read_scope, write_scope):

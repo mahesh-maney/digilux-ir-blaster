@@ -22,7 +22,6 @@ os.environ.update(
 
 import ir_shared.audit as audit          # noqa: E402
 import ir_shared.idempotency as idem     # noqa: E402
-import ir_shared.registry as registry    # noqa: E402
 import ir_shared.pagination as pag       # noqa: E402
 import ir_shared.device_types as device_types  # noqa: E402
 import ir_shared.dictionary as dict_     # noqa: E402
@@ -69,7 +68,6 @@ ratelimit.check = lambda *a, **k: {"limited": False}
 idem.claim = lambda *a, **k: {"state": "NEW"}
 idem.complete = lambda *a, **k: None
 idem.fail = lambda *a, **k: None
-registry.verify = lambda cid: {"controller": cid}
 pag._load_key = lambda kid: b"0" * 32
 # Catalog/code reads take integer ids: 1 is Sony in this suite, 101 is TV.
 MFR = "1"
@@ -84,7 +82,8 @@ GOOD_CODE = {"format": "DECODED", "protocol": "SAMSUNG32",
 
 def learn_body(**over):
     body = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
-            "button_id": "POWER_ON", "button_code": dict(GOOD_CODE)}
+            "button_id": "POWER_ON", "device_id": "dev-1",
+            "button_code": dict(GOOD_CODE)}
     body.update(over)
     return body
 

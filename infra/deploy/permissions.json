@@ -411,31 +411,6 @@
       ]
     },
     {
-      "id": "iot",
-      "title": "IoT - legacy controller role alias",
-      "stage": "deploy",
-      "cfn_types": [
-        "AWS::IoT::RoleAlias"
-      ],
-      "entries": [
-        {
-          "actions": [
-            "iot:CreateRoleAlias",
-            "iot:DescribeRoleAlias",
-            "iot:UpdateRoleAlias",
-            "iot:DeleteRoleAlias"
-          ],
-          "resources": [
-            "arn:aws:iot:{region}:{account}:rolealias/{prefix}-*"
-          ],
-          "probes": [
-            "arn:aws:iot:{region}:{account}:rolealias/{prefix}-probe"
-          ],
-          "why": "The API stack still creates the legacy digilux-ir-controller role alias."
-        }
-      ]
-    },
-    {
       "id": "post-deploy",
       "title": "Post-deploy configuration and secrets",
       "stage": "post-deploy",

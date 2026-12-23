@@ -300,10 +300,6 @@ with mock_aws():
     user = validators.identity(event(groups="controller:learn"))
     check("Cognito user may read and learn, whatever its groups",
           user["kind"] == "user" and user["roles"] == {"read", "learn"}, user)
-    check("Cognito user has no controller id", user["controller_id"] is None, user)
-    ctrl = validators.controller_identity("ctrl-1", "a" * 64)
-    check("controller identity may read and learn",
-          ctrl["kind"] == "controller" and ctrl["roles"] == {"read", "learn"}, ctrl)
 
     # ══ audit.py ══════════════════════════════════════════════════════════
     audit.record("SECURITY", "codes:download", "ACCESS_DENIED", actor="ctrl-1",
@@ -453,7 +449,7 @@ with mock_aws():
 
     learn_h = importlib.reload(learn_h)
     good = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
-            "button_id": "POWER_ON",
+            "button_id": "POWER_ON", "device_id": "dev-1",
             "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                             "frequency_hz": 38000, "bit_length": 32,
                             "data": "e0e040bf"}}
@@ -544,7 +540,7 @@ with mock_aws():
 
     learn_h = importlib.reload(learn_h)
     body2 = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
-             "button_id": "NETFLIX",
+             "button_id": "NETFLIX", "device_id": "dev-1",
              "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                              "frequency_hz": 38000, "bit_length": 32,
                              "data": "e0e0e01f"}}

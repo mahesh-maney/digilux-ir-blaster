@@ -74,7 +74,3 @@ ENDPOINT_TYPES = _load_json("ENDPOINT_TYPES", {
     "FAN": 104,
     "DTH": 105,
 })
-
-# Genuine-controller verification
-SUBSCRIPTIONS_TABLE = os.environ.get("SUBSCRIPTIONS_TABLE", "")
-VERIFY_CONTROLLER = enabled("VERIFY_CONTROLLER", True)

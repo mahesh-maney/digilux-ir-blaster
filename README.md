@@ -41,7 +41,7 @@ Flutter app ──learn (opaque code)──▶ submissions table (PENDING)
 | `infra/openapi/openapi.json` | OpenAPI 3.1 contract (embedded into the `/docs` Swagger UI at synth time) |
 | `infra/tests/` | Contract, stack, handler and moto integration suites (`run_all.py`) |
 | `infra/postman/` | Dev Postman collection (`digilux-ir-dev`) |
-| `infra/tools/` | `oauth_login.py`, `seed_test_data.py`, `reset_dev_data.py`, `backup_dev_data.py`, `backfill_manufacturer_ids.py`, local harness |
+| `infra/tools/` | `oauth_login.py`, `seed_test_data.py`, `reset_dev_data.py`, `backup_dev_data.py` |
 | `infra/deploy/` | Client deployment: `build_release.py`, `deploy.py`, `check_permissions.py`, `permissions.json`, runbook, example config |
 | `IR_Blaster_Documentation.md` | Technical reference: requirements, implementation, data model, API, tests, operations |
 
@@ -72,8 +72,7 @@ the live Swagger UI at `/docs`.
   rejected.
 - **Reviewer:** must be in the existing Cognito group `admin` (config
   `reviewerGroup`); read-only viewers are listed by sub in `reviewViewers`.
-- **Controllers** no longer call the API; the legacy controller IoT role alias
-  exists but does not authorize these routes.
+- **Controllers** no longer call the API; all routes are Cognito-only.
 
 ## Tests
 
@@ -82,7 +81,7 @@ cd infra
 ./.venv/bin/python tests/run_all.py
 ```
 
-All 21 suites run in separate processes (916 checks, covering the final
+All 17 suites run in separate processes (853 checks, covering the final
 232-button mapping): validation, handlers, middleware, idempotency, moto
 integration for DynamoDB transactions and review, submitter-label resolution,
 CDK/IAM guarantees, platform-API route mirror, OpenAPI drift, deployment

@@ -1,9 +1,8 @@
 """Request validation and application-level authorization (COM-02, COM-05).
 
-Identity comes from what API Gateway verified, never from the request body:
-Cognito claims for the app, an AWS signature for a controller. Gateway
-authorisation proves the credential is valid; this module decides whether that
-identity may perform the specific operation.
+Identity comes from Cognito claims verified by API Gateway, never from the
+request body. Gateway authorisation proves the credential is valid; this
+module decides whether that identity may perform the specific operation.
 
 Field validation enforces type, length, character set and permitted values —
 the spec's "validate datatype, length, format and permitted values".
@@ -62,19 +61,16 @@ MAX_CODE_BYTES = 64 * 1024
 MAX_STRING_BYTES = 8 * 1024
 
 # Permissions by identity kind. IR creates no Cognito groups of its own:
-#   user        any signed-in user of the platform pool (mobile app) -> read
+#   user        any signed-in user of the platform pool (mobile app) -> read + learn
 #   reviewer    a user in the platform's existing reviewer group
 #               (REVIEWER_GROUP, "admin" by default)          -> read + review
 #   viewer      a user whose Cognito sub is in REVIEW_VIEWERS  -> read +
 #               review:view (sees submissions, cannot approve or reject).
 #               Matched on `sub`, never email: users can edit their email.
-#   controller  a device proven by its IoT certificate (AWS-signed)  -> read+learn
-# A user token can never learn or bulk-download, whatever groups it carries,
-# and a controller can never review.
+# A user token is never a controller, whatever groups it carries.
 USER_PERMISSIONS = frozenset({"read", "learn"})
 VIEWER_PERMISSIONS = frozenset({"read", "learn", "review:view"})
 REVIEWER_PERMISSIONS = frozenset({"read", "learn", "review", "review:view"})
-CONTROLLER_PERMISSIONS = frozenset({"read", "learn"})
 
 
 def reviewer_group() -> str:
@@ -98,19 +94,10 @@ def token_groups(claims: dict) -> set:
 # ── identity and authorization ────────────────────────────────────────────────
 
 def identity(event) -> dict:
-    """Resolve the caller API Gateway verified.
-
-    Cognito routes (the app) carry token claims; AWS_IAM routes (controllers)
-    carry the signing principal. A route has exactly one authorizer, so the
-    two never meet on one request.
-    """
+    """Resolve the Cognito user API Gateway verified on this request."""
     claims = (event.get("requestContext", {}).get("authorizer", {}) or {}).get("claims") or {}
     if claims:
         return user_identity(claims)
-    from . import controller_auth
-    if controller_auth.is_signed_request(event):
-        controller_id, certificate_id = controller_auth.authenticate(event)
-        return controller_identity(controller_id, certificate_id)
     raise errors.AppError("AUTHENTICATION_FAILED")
 
 
@@ -137,27 +124,13 @@ def user_identity(claims: dict) -> dict:
                      or principal),
         "email": claims.get("email"),
         "roles": set(roles),
-        "controller_id": None,
-    }
-
-
-def controller_identity(controller_id: str, certificate_id: str) -> dict:
-    """Identity for a controller whose certificate has already been verified."""
-    return {
-        "kind": "controller",
-        "principal": controller_id,
-        "username": controller_id,
-        "roles": set(CONTROLLER_PERMISSIONS),
-        "controller_id": controller_id,
-        "certificate_id": certificate_id,
     }
 
 
 def require(identity_ctx: dict, permission: str) -> None:
     """Deny unless the identity carries the permission."""
     if permission not in identity_ctx["roles"]:
-        code = {"learn": "CONTROLLER_NOT_AUTHORIZED",
-                "review": "REVIEWER_NOT_AUTHORIZED",
+        code = {"review": "REVIEWER_NOT_AUTHORIZED",
                 "review:view": "REVIEWER_NOT_AUTHORIZED"}.get(permission, "ACCESS_DENIED")
         details = {"required": permission, "identity": identity_ctx.get("kind")}
         if permission in ("review", "review:view"):
