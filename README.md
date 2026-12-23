@@ -72,7 +72,7 @@ the live Swagger UI at `/docs`.
   rejected.
 - **Reviewer:** must be in the existing Cognito group `admin` (config
   `reviewerGroup`); read-only viewers are listed by sub in `reviewViewers`.
-- **Controllers** no longer call the API; all routes are Cognito-only.
+- **All routes are Cognito-only** (no controller/IoT credentials).
 
 ## Tests
 

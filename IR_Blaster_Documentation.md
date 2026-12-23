@@ -53,7 +53,7 @@ Five CDK stacks (`infra/stacks/`):
 |---|---|
 | `digilux-ir-storage` | DynamoDB tables + dedicated KMS key `alias/digilux-ir-data` |
 | `digilux-ir-lambda` | Lambda functions, IAM roles, SNS alert topic |
-| `digilux-ir-api` | REST API `/dev` (12 API routes + `/review` + `/docs`), Cognito authorizer, OAuth callback resources; also mirrors the API routes onto the platform API for `/smarthome` |
+| `digilux-ir-api` | REST API `/dev` (13 API routes including `/stats` + `/review` + `/docs`), Cognito authorizer, OAuth callback resources; also mirrors the 12 public API routes onto the platform API for `/smarthome` (`/stats` stays dedicated-API only) |
 | `digilux-ir-alarms` | CloudWatch alarms for errors, throttles and p99 latency |
 | `digilux-ir-review-ui` | Private S3 bucket holding the review page and Swagger UI assets |
 
@@ -83,9 +83,8 @@ App ──GET catalog routes──▶ Catalog Lambda ──▶ master + manufact
 | `digilux-ir-idempotency` | `pk`, `sk` | Idempotency-Key claim/outcome records, 24 h TTL |
 | `digilux-ir-ratelimit` | `pk`, `sk` | Per-identity token buckets, short TTL, self-cleaning |
 
-Imported platform tables (referenced, read-only or not created by these
-stacks): `digilux_controller_subscriptions`, `digilux_device_data`,
-`digilux_device_inventory`.
+Imported platform tables (read-only, not created by these stacks):
+`digilux_device_data`, `digilux_device_inventory`.
 
 ### 2.2 Lambdas and IAM boundaries
 
@@ -150,11 +149,10 @@ matching is "any of"):
   `digilux_device_data` `userId-index` with `sub`; inventory lookup for
   `thingName`) and stored as `device_verified`/`device_thing_name`; it never
   rejects a learn.
-- **Controllers are not an API credential:** learn and download moved to
-  Cognito write scope on 2026-12-17; the controller auth code, IoT role
-  alias/role and subscription-table access were removed from the CDK on
-  2026-12-23 (the deployed role/alias disappear on the next deploy). Do not
-  reintroduce controller SigV4 on these routes.
+- **All routes are Cognito-only:** learn and download moved to the Cognito
+  write scope on 2026-12-17; the controller auth code, role/alias and
+  subscription-table access were removed on 2026-12-23. Do not reintroduce
+  controller SigV4 on these routes.
 
 ## 4. Data model
 
@@ -423,7 +421,6 @@ wire code. Request id is in `X-Request-Id`.
 | `DGIR007` | 400 | manufacturer not found |
 | `DGIR101` | 401 | authentication failed |
 | `DGIR102` | 403 | not permitted to review |
-| `DGIR103` | — | retired (controller auth removed) |
 | `DGIR104` | 403 | access denied |
 | `DGIR202` | 404 | submission not found |
 | `DGIR203` | 409 | submission already reviewed |
@@ -648,8 +645,8 @@ approval, and all download selection rules.
 - **Download selection:** GENERAL master for everyone; CUSTOM master only to
   its owner (`last_learned_by`); own pending codes as a fallback when no
   custom master exists for the caller.
-- **Controls:** JWE removed (TLS only); controllers retired from the API;
-  branch work pushed to `feat/ir-infra-cdk`; deploy only with explicit consent.
+- **Controls:** JWE removed (TLS only); all routes Cognito-only; deploy only
+  with explicit consent.
 
 ## 14. Known limitations & open items
 
@@ -660,11 +657,6 @@ approval, and all download selection rules.
   state-based design is pending.
 - **Reviewer notifications:** no push/email on new submissions; the review
   page is pull-only (ops alarms use the alerts topic; no new submission push).
-- **Legacy pieces:** the legacy conflict notifier, conflicts table, stream
-  mapping and conflict alarms were removed from CDK on 2026-12-22; the
-  controller auth/registry modules, controller role/alias and their tests
-  were removed from the repo on 2026-12-23 (both are deleted from AWS on the
-  next deploy).
 - **Catalog Lambda logging:** log group historically showed no streams; not
   investigated.
 - **Approval race response:** if the submission changes/re-learns mid-approval

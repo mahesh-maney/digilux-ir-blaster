@@ -98,7 +98,7 @@
                 "learn"
               ]
             },
-            "description": "POST /api/v1/ir/codes/learn, signed by the controller. The pre-request script mints a fresh Idempotency-Key.",
+            "description": "POST /api/v1/ir/codes/learn (app, Cognito access token). The pre-request script mints a fresh Idempotency-Key.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
@@ -1087,7 +1087,7 @@
                 "download"
               ]
             },
-            "description": "POST /api/v1/ir/codes/download, signed by the controller. Plain JSON over HTTPS.",
+            "description": "POST /api/v1/ir/codes/download (app, Cognito access token). Plain JSON over HTTPS.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
@@ -1824,7 +1824,7 @@
                 }
               ]
             },
-            "description": "The app reads codes with GET. Bulk download is POST and controller-only."
+            "description": "The app reads codes with GET. Bulk download is POST /codes/download (app, Cognito access token)."
           },
           "event": [
             {
@@ -2840,7 +2840,7 @@
                 "download"
               ]
             },
-            "description": "The controller download returns the same tags.",
+            "description": "The download response returns the same tags.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{nsModel}}\"\n}",
