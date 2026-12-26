@@ -293,10 +293,11 @@ MAX_IDEMPOTENCY_KEY = 128
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 
 
-def validate_idempotency_key(value) -> str:
-    """LRN-17: bounded, safe identifier. Rejects empty, oversized and odd keys."""
-    if not value:
-        raise errors.AppError("INVALID_REQUEST", "Idempotency-Key header is required")
+def validate_idempotency_key(value) -> str | None:
+    """LRN-17: optional bounded identifier. Absent/blank skips idempotency.
+    A present key must be 8-128 characters of A-Z a-z 0-9 . _ : -."""
+    if value is None or not str(value).strip():
+        return None
     value = str(value).strip()
     if len(value) > MAX_IDEMPOTENCY_KEY:
         raise errors.AppError(

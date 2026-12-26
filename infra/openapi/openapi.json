@@ -671,7 +671,7 @@
     "/api/v1/ir/codes/learn": {
       "post": {
         "summary": "Learn a code (submission)",
-        "description": "Records a submission for review on behalf of the signed-in user (Cognito access token; user id = sub). button_code is opaque. Give button_id (integer, from the final mapping) or button_name (mapped canonical name); both must resolve to one of the 232 mapped buttons for the device type. Same user + manufacturer + device_type + model_number + button overwrites that user's existing row (a REJECTED row reopens to PENDING); a different user gets a separate row. If the master already has a code for model+button the learn is ignored: 208 IR_CODE_ALREADY_APPROVED with a success envelope and data null. Learn never writes the master table.",
+        "description": "Records a submission for review on behalf of the signed-in user (Cognito access token; user id = sub). button_code is opaque. Give button_id (integer, from the final mapping) or button_name (mapped canonical name); both must resolve to one of the 232 mapped buttons for the device type. Idempotency-Key is optional. Same user + manufacturer + device_type + model_number + button overwrites that user's existing row (a REJECTED row reopens to PENDING) and increments submission_count; a different user gets a separate row. If the master already has a code for model+button the learn is ignored: 208 IR_CODE_ALREADY_APPROVED with a success envelope and data null. Learn never writes the master table.",
         "operationId": "learnCode",
         "x-scopes": [
           "smarthome_server/write"
@@ -680,7 +680,8 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
-            "required": true,
+            "required": false,
+            "description": "Optional. When sent, a retry with the same key and payload replays the original response. When omitted, each learn is accepted: the same user's row for that button is overwritten and submission_count increases.",
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9._:-]{8,128}$"

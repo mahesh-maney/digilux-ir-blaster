@@ -241,7 +241,7 @@ subs.record = lambda **k: dict(_SUB)
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         body=learn_body()))
-check("learn without Idempotency-Key -> 400", r["statusCode"] == 400, r.get("statusCode"))
+check("learn without Idempotency-Key -> 202", r["statusCode"] == 202, r.get("statusCode"))
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "short"}, body=learn_body()))

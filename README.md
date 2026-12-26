@@ -166,7 +166,7 @@ See `infra/deploy/client_config.honeywell.example.json` and
 
 Configuration lives in `infra/config/dev.json`. The final button mapping is
 `infra/lambda/ir_shared/button_mapping.json` (232 entries across AC, TV,
-Amplifier, Projector, Fan and DTH). `tools/reset_dev_data.py` (dry-run by
+AMPLIFIER, PROJECTOR, FAN and DTH). `tools/reset_dev_data.py` (dry-run by
 default, `--yes` deletes) wipes every IR-Blaster table — buttons,
 manufacturers, codes, submissions, audit, idempotency and rate-limit — so a deploy can reimport the mapping; it never touches platform
 tables.

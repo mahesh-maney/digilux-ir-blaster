@@ -23,7 +23,7 @@ _ALIASES = {
     # AC
     "AIR_CONDITIONER": "AC", "AIRCONDITIONER": "AC", "ACS": "AC",
     "AIR_CONDITIONERS": "AC", "SPLIT_AC": "AC",
-    # Amplifier (mapping name; AUDIO kept as an input alias only)
+    # AMPLIFIER (AUDIO kept as an input alias only)
     "AUDIO": "AMPLIFIER", "AUDIO_AND_VIDEO_RECEIVERS": "AMPLIFIER",
     "AV_RECEIVER": "AMPLIFIER", "SPEAKERS": "AMPLIFIER",
     "SOUNDBAR": "AMPLIFIER", "SOUND_BAR": "AMPLIFIER", "HOME_THEATRE": "AMPLIFIER",
