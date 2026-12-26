@@ -43,9 +43,9 @@ app = cdk.App()
 env = cdk.Environment(account=config["account"], region=config["region"])
 kw = dict(config=config, env=env)
 storage = StorageStack(app, "s", **kw)
-lambdas = LambdaStack(app, "l", codes_table=storage.codes, buttons_table=storage.buttons,
+lambdas = LambdaStack(app, "l", codes_table=storage.codes,
                       manufacturers_table=storage.manufacturers,
-                      submissions_table=storage.submissions, audit_table=storage.audit,
+                      audit_table=storage.audit,
                       rate_limit_table=storage.rate_limit,
                       idempotency_table=storage.idempotency, data_key=storage.key, **kw)
 ui = ReviewUiStack(app, "u", **kw)
@@ -74,16 +74,18 @@ def of_type(resources, kind):
 tables = {v["Properties"]["TableName"]: v for v in of_type(st, "AWS::DynamoDB::Table").values()}
 check("legacy conflicts table is not synthesized", "digilux-ir-conflicts" not in tables,
       sorted(tables))
+check("buttons dictionary table is not synthesized (served from code bundle)",
+      "digilux-ir-buttons" not in tables, sorted(tables))
 sub = tables.get("digilux-ir-submissions", {}).get("Properties", {})
 check("submissions table exists", sub, sorted(tables))
 check("submissions key is submission_id",
       sub.get("KeySchema") == [{"AttributeName": "submission_id", "KeyType": "HASH"}], sub)
 gsis = {i.get("IndexName"): i for i in (sub.get("GlobalSecondaryIndexes") or [])}
-gsi = gsis.get("status-index", {})
-check("status-index on review_status + queued_at, all attributes",
-      gsi.get("IndexName") == "status-index"
+gsi = gsis.get("status-index-v2", {})
+check("status-index-v2 on review_status + last_submitted_at, all attributes",
+      gsi.get("IndexName") == "status-index-v2"
       and gsi.get("KeySchema") == [{"AttributeName": "review_status", "KeyType": "HASH"},
-                                   {"AttributeName": "queued_at", "KeyType": "RANGE"}]
+                                   {"AttributeName": "last_submitted_at", "KeyType": "RANGE"}]
       and gsi.get("Projection") == {"ProjectionType": "ALL"}, gsi)
 ugsi = gsis.get("user-index", {})
 check("user-index on user_id + catalog_key, all attributes",
@@ -120,10 +122,13 @@ def table_logical(name):
 
 CODES = table_logical("digilux-ir-codes")
 SUBS = table_logical("digilux-ir-submissions")
-BUTTONS = table_logical("digilux-ir-buttons")
 MANUFACTURERS = table_logical("digilux-ir-manufacturers")
 WRITE = {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem",
          "dynamodb:BatchWriteItem"}
+
+
+TABLE_NAMES = {CODES: "digilux-ir-codes", SUBS: "digilux-ir-submissions",
+               MANUFACTURERS: "digilux-ir-manufacturers"}
 
 
 def role_access(role_prefix):
@@ -136,8 +141,8 @@ def role_access(role_prefix):
         for stmt in policy["Properties"]["PolicyDocument"]["Statement"]:
             actions = stmt["Action"] if isinstance(stmt["Action"], list) else [stmt["Action"]]
             resource = json.dumps(stmt.get("Resource"))
-            for table in (CODES, SUBS, BUTTONS, MANUFACTURERS):
-                if table in resource:
+            for table in (CODES, SUBS, MANUFACTURERS):
+                if table in resource or TABLE_NAMES[table] in resource:
                     access.setdefault(table, set()).update(actions)
     return access
 
@@ -169,7 +174,7 @@ check("codes role can read and repair the manufacturer registry",
       {"dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem",
        "dynamodb:UpdateItem"} <= codes.get(MANUFACTURERS, set()), codes)
 check("learn role can read and repair the manufacturer registry, without delete",
-      {"dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem"}
+      {"dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem", "dynamodb:UpdateItem"}
       <= learn.get(MANUFACTURERS, set())
       and "dynamodb:DeleteItem" not in learn.get(MANUFACTURERS, set()), learn)
 check("review role can write the manufacturer registry",
@@ -196,14 +201,8 @@ check("review Lambda receives the pool id and label attribute",
       and review_env.get("USER_LABEL_ATTRIBUTE") == config.get("userLabelAttribute", "email"),
       review_env)
 
-check("review role can add to the button dictionary (put, update)",
-      {"dynamodb:PutItem", "dynamodb:UpdateItem"} <= review.get(BUTTONS, set()), review)
-check("review role can never delete a button",
-      not ({"dynamodb:DeleteItem", "dynamodb:BatchWriteItem"} & review.get(BUTTONS, set())),
-      review)
-for name, acc in (("learn", learn), ("catalog", catalog), ("codes", codes)):
-    check(f"{name} role cannot write the button dictionary",
-          not (WRITE & acc.get(BUTTONS, set())), acc)
+check("no Lambda role references the removed buttons table",
+      "digilux-ir-buttons" not in json.dumps(lt))
 
 writers = {name for name, acc in (("learn", learn), ("review", review),
                                   ("catalog", catalog), ("codes", codes))

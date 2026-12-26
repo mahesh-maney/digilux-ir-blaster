@@ -174,26 +174,28 @@ def validate_download(payload: dict) -> dict:
         "manufacturer_id": validate_id(payload, "manufacturer"),
         "device_type_id": validate_id(payload, "device_type"),
         "model_number": _string(payload, "model_number", pattern=_MODEL, max_len=64),
-        "button_id": _button(payload, "button_id", required=False),
-        "after_operation_id": _cursor(payload.get("after_operation_id")),
+        "button_id": validate_optional_int(payload, "button_id"),
+        "button_name": _button(payload, "button_name", required=False),
+        "after_button_id": validate_optional_int(payload, "after_button_id"),
     }
 
 
-def _cursor(value):
-    """Optional download cursor: the last operation_id already received."""
+def validate_optional_int(payload: dict, field: str, maximum: int = 65535):
+    """Optional non-negative integer request field (absent/empty -> None)."""
+    value = (payload or {}).get(field)
     if value in (None, ""):
         return None
     if isinstance(value, bool):
-        raise errors.AppError("INVALID_REQUEST", "after_operation_id must be an integer",
-                              details={"field": "after_operation_id"})
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be an integer",
+                              details={"field": field})
     try:
         number = int(str(value).strip())
     except (TypeError, ValueError):
-        raise errors.AppError("INVALID_REQUEST", "after_operation_id must be an integer",
-                              details={"field": "after_operation_id"})
-    if not 0 <= number <= 65535:
-        raise errors.AppError("INVALID_REQUEST", "after_operation_id must be 0-65535",
-                              details={"field": "after_operation_id"})
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be an integer",
+                              details={"field": field})
+    if not 0 <= number <= maximum:
+        raise errors.AppError("INVALID_REQUEST", f"{field} must be 0-{maximum}",
+                              details={"field": field})
     return number
 
 
@@ -201,6 +203,7 @@ def validate_learn(payload: dict) -> dict:
     from . import repository
 
     manufacturer_raw = payload.get("manufacturer")
+    manufacturer_id = None
     if isinstance(manufacturer_raw, int) and not isinstance(manufacturer_raw, bool):
         name = repository.manufacturer_name(manufacturer_raw)
         if name is None:
@@ -208,6 +211,7 @@ def validate_learn(payload: dict) -> dict:
                                   details={"field": "manufacturer",
                                            "manufacturer": manufacturer_raw})
         manufacturer = name
+        manufacturer_id = int(manufacturer_raw)
     else:
         manufacturer = _string(payload, "manufacturer", pattern=_IDENT, max_len=128)
 
@@ -232,6 +236,11 @@ def validate_learn(payload: dict) -> dict:
                                            "device_type": device_type})
 
     button_raw = payload.get("button_id")
+    button_name_raw = payload.get("button_name")
+    if button_raw is not None and button_name_raw is not None:
+        raise errors.AppError("INVALID_REQUEST",
+                              "Give button_id (integer) or button_name (string), not both",
+                              details={"field": "button_name"})
     if isinstance(button_raw, int) and not isinstance(button_raw, bool):
         from . import dictionary
         entry = dictionary.lookup_value(device_type, button_raw)
@@ -240,17 +249,24 @@ def validate_learn(payload: dict) -> dict:
                                   details={"field": "button_id",
                                            "button_id": button_raw,
                                            "device_type": device_type})
+        button_name = entry["button_name"]
         button_id = entry["button_id"]
+    elif button_raw is not None:
+        raise errors.AppError("INVALID_REQUEST",
+                              "button_id must be an integer; use button_name for a learned name",
+                              details={"field": "button_id"})
     else:
-        # Legacy name form kept for older clients/tests.
-        button_id = _button(payload, "button_id")
+        from . import dictionary
+        button_name = _button(payload, "button_name")
+        resolved = dictionary.resolve(button_name, device_type)
+        button_name, button_id = resolved["button_name"], resolved["button_id"]
 
     validated = {
         "manufacturer": manufacturer,
+        "manufacturer_id": manufacturer_id,
         "device_type": device_types.canonical(device_type),
         "model_number": _string(payload, "model_number", pattern=_MODEL, max_len=64),
-        # Any name the controller learned; the dictionary check is the
-        # reviewer's (see dictionary.classify).
+        "button_name": button_name,
         "button_id": button_id,
     }
     # button_code is vendor-defined and opaque: no format, hex, RAW/DECODED,
@@ -295,13 +311,13 @@ def validate_idempotency_key(value) -> str:
     return value
 
 
-def validate_button_for_device(button_id: str, device_type: str) -> None:
+def validate_button_for_device(button_name: str, device_type: str) -> None:
     """LRN-12: a button must be applicable to the declared device type."""
     # #5: no static dictionary at runtime. Validation is delegated to the
     # authoritative table-backed lookup.
     from . import dictionary
 
-    dictionary.resolve(button_id, device_type)
+    dictionary.resolve(button_name, device_type)
 
 
 def canonical_device_type(device_type: str) -> str:
@@ -385,19 +401,13 @@ def validate_approve(payload: dict) -> dict:
         raise errors.AppError("INVALID_REQUEST", "replace_master must be true or false",
                               details={"field": "replace_master"})
     payload = payload or {}
-    button_id = _button(payload, "button_id", required=False)
-    add_device_type = payload.get("add_device_type", False)
-    if not isinstance(add_device_type, bool):
-        raise errors.AppError("INVALID_REQUEST", "add_device_type must be a boolean",
-                              details={"field": "add_device_type"})
-    if add_device_type and not button_id:
-        raise errors.AppError("INVALID_REQUEST", "add_device_type needs button_id",
-                              details={"field": "add_device_type"})
-    new_button = payload.get("new_button")
-    if button_id and new_button is not None:
-        raise errors.AppError("INVALID_REQUEST",
-                              "Give button_id (an existing button) or new_button, not both",
-                              details={"field": "new_button"})
+    for unsupported in ("new_button", "add_device_type"):
+        if payload.get(unsupported) is not None:
+            raise errors.AppError("INVALID_REQUEST",
+                                  f"{unsupported} is not supported: the button dictionary is "
+                                  "fixed to the 232-button mapping",
+                                  details={"field": unsupported})
+    button_name = _button(payload, "button_name", required=False)
     manufacturer = _string(payload, "manufacturer", pattern=_IDENT, max_len=128,
                            required=False)
     device_type = _string(payload, "device_type", pattern=_IDENT, max_len=64,
@@ -411,40 +421,9 @@ def validate_approve(payload: dict) -> dict:
     model_number = _string(payload, "model_number", pattern=_MODEL, max_len=64,
                            required=False)
     return {"note": _review_text(payload, "note", False), "replace_master": replace,
-            "namespace": validate_namespace(payload), "button_id": button_id,
-            "add_device_type": add_device_type,
-            "new_button": None if new_button is None else _new_button(new_button),
+            "namespace": validate_namespace(payload), "button_name": button_name,
             "manufacturer": manufacturer, "device_type": device_type,
             "model_number": model_number}
-
-
-def _new_button(value) -> dict:
-    """{"button_id"?, "display_name", "device_types": [...]} for a button the
-    reviewer adds. button_id defaults to the learned name."""
-    if not isinstance(value, dict):
-        raise errors.AppError("INVALID_REQUEST", "new_button must be an object",
-                              details={"field": "new_button"})
-    name = _button(value, "button_id", required=False)
-    display = value.get("display_name")
-    if not isinstance(display, str) or not display.strip() or len(display.strip()) > 64:
-        raise errors.AppError("INVALID_REQUEST",
-                              "new_button.display_name must be 1-64 characters",
-                              details={"field": "new_button.display_name"})
-    types = value.get("device_types")
-    if not isinstance(types, list) or not types:
-        raise errors.AppError("INVALID_REQUEST",
-                              "new_button.device_types must be a non-empty list",
-                              details={"field": "new_button.device_types"})
-    clean = []
-    for t in types:
-        canon = device_types.canonical(t) if isinstance(t, str) else ""
-        if not device_types.is_supported(canon):
-            raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
-                                  details={"field": "new_button.device_types",
-                                           "device_type": t})
-        if canon not in clean:
-            clean.append(canon)
-    return {"button_id": name, "display_name": display.strip(), "device_types": sorted(clean)}
 
 
 def validate_reject(payload: dict) -> dict:
@@ -476,7 +455,7 @@ def validate_bulk(payload: dict, max_ids: int) -> dict:
         return {"action": action, "submission_ids": clean,
                 "reason": _review_text(payload, "reason", True), "note": None,
                 "namespace": None}
-    for field in ("replace_master", "button_id", "new_button", "add_device_type"):
+    for field in ("replace_master", "button_name", "new_button", "add_device_type"):
         if payload.get(field):
             raise errors.AppError("INVALID_REQUEST",
                                   f"{field} is not allowed in bulk; approve that "

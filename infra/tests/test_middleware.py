@@ -32,27 +32,27 @@ _APPLIES = {"POWER_ON": ["TV", "AC", "STB", "FAN", "AUDIO", "PROJECTOR", "MEDIA"
             "TURBO": ["AC"]}
 
 
-def _resolve(button_id, device_type):
-    allowed = _APPLIES.get(button_id)
+def _resolve(button_name, device_type):
+    allowed = _APPLIES.get(button_name)
     if allowed is None:
-        raise errors.AppError("INVALID_BUTTON_ID", f"Unknown button_id: {button_id}")
+        raise errors.AppError("INVALID_BUTTON_ID", f"Unknown button_name: {button_name}")
     if device_types.canonical(device_type) not in allowed:
         raise errors.AppError("INVALID_BUTTON_ID",
-                              f"{button_id} not applicable to {device_type}")
-    return {"button_id": button_id, "operation_id": 1, "display_name": button_id}
+                              f"{button_name} not applicable to {device_type}")
+    return {"button_name": button_name, "button_id": 1, "display_name": button_name}
 
 
 dict_.resolve = _resolve
 
 
-def _classify(button_id, device_type):
+def _classify(button_name, device_type):
     try:
-        found = _resolve(button_id, device_type)
+        found = _resolve(button_name, device_type)
     except errors.AppError:
-        return {"button_id": button_id, "operation_id": None, "status": "NEW_BUTTON",
+        return {"button_name": button_name, "button_id": None, "status": "NEW_BUTTON",
                 "via_alias": False}
-    return {"button_id": found["button_id"], "operation_id": 1, "status": "KNOWN",
-            "via_alias": False}
+    return {"button_name": found["button_name"], "button_id": found["button_id"],
+            "status": "KNOWN", "via_alias": False}
 
 
 dict_.classify = _classify
@@ -74,7 +74,7 @@ MFR = "1"
 repo.manufacturer_name = lambda mid: "Sony" if int(mid) == 1 else None
 dict_orig = dict_.for_device_type
 dict_.for_device_type = lambda dt: [
-    {"button_id": "POWER_ON", "operation_id": 1, "display_name": "Power On"}]
+    {"button_name": "POWER_ON", "button_id": 1, "display_name": "Power On"}]
 
 GOOD_CODE = {"format": "DECODED", "protocol": "SAMSUNG32",
              "frequency_hz": 38000, "bit_length": 32, "data": "E0E040BF"}
@@ -82,7 +82,7 @@ GOOD_CODE = {"format": "DECODED", "protocol": "SAMSUNG32",
 
 def learn_body(**over):
     body = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
-            "button_id": "POWER_ON", "device_id": "dev-1",
+            "button_name": "POWER_ON", "device_id": "dev-1",
             "button_code": dict(GOOD_CODE)}
     body.update(over)
     return body
@@ -166,7 +166,7 @@ check("missing identity -> 401", r["statusCode"] == 401, r.get("statusCode"))
 
 # ── validation ───────────────────────────────────────────────────────────────
 repo.list_codes = lambda *a, **k: [
-    {"button_id": "POWER_ON", "operation_id": 1, "button_code": "X", "code_hash": "h"}
+    {"button_name": "POWER_ON", "button_id": 1, "button_code": "X", "code_hash": "h"}
 ]
 r = invoke(codes, event(query={"manufacturer": MFR, "device_type": "101",
                                "model_number": "Bravia"},
@@ -205,7 +205,7 @@ check("buttons without device_type -> 400", r["statusCode"] == 400, r.get("statu
 
 # ── learn records a submission, never the master ─────────────────────────────
 _SUB = {"submission_id": "a" * 32, "review_status": "PENDING", "reopened": False,
-        "submission_count": 1, "device_count": 1, "completion_recorded": True}
+        "submission_count": 1, "completion_recorded": True}
 subs.record = lambda **k: dict(_SUB)
 repo.get_code = lambda *a, **k: None
 
@@ -277,24 +277,24 @@ check("an unknown device_type -> 400 naming device_type",
       == errors.ERRORS["DEVICE_TYPE_NOT_FOUND"].message, r.get("body"))
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-00sp1"},
-                        body=learn_body(button_id="power on")))
+                        body=learn_body(button_name="power on")))
 check("a learned name is normalised: 'power on' -> POWER_ON (KNOWN)",
       r["statusCode"] == 202
       and json.loads(r["body"])["data"]["button_name"] == "POWER_ON"
-      and json.loads(r["body"])["data"]["button_status"] == "KNOWN", r.get("body"))
+      and json.loads(r["body"])["data"]["button_id"] == 1, r.get("body"))
 
 # LRN-12: button applicability
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0006"},
-                        body=learn_body(device_type="TV", button_id="TURBO")))
-check("an AC button on a TV is accepted for review as NEW_BUTTON",
-      r["statusCode"] == 202
-      and json.loads(r["body"])["data"]["button_status"] == "NEW_BUTTON"
-      and json.loads(r["body"])["data"]["operation_id"] is None, r.get("body"))
+                        body=learn_body(device_type="TV", button_name="TURBO")))
+check("a button not applicable to the device type is rejected at learn (422)",
+      r["statusCode"] == 422
+      and json.loads(r["body"])["code"] == errors.ERRORS["INVALID_BUTTON_ID"].wire_code,
+      r.get("body"))
 
 r = invoke(learn, event(method="POST", resource="/api/v1/ir/codes/learn", groups="controller:learn",
                         headers={"Idempotency-Key": "learn-key-0007"},
-                        body=learn_body(button_id="VOLUME_UP")))
+                        body=learn_body(button_name="VOLUME_UP")))
 check("LRN-12 common button on a TV -> 202", r["statusCode"] == 202, r.get("statusCode"))
 
 # LRN-05/06: replay and key reuse
@@ -398,7 +398,7 @@ r = invoke(catalog, event(resource="/api/v1/ir/buttons",
 check("CAT-09 unsupported category -> 400", r["statusCode"] == 400, r.get("statusCode"))
 dict_.supported = lambda dt: True
 dict_.for_device_type = lambda dt: [
-    {"button_id": "POWER_ON", "operation_id": 1, "display_name": "Power On"}]
+    {"button_name": "POWER_ON", "button_id": 1, "display_name": "Power On"}]
 dict_.dictionary_version = lambda: 7
 r = invoke(catalog, event(resource="/api/v1/ir/buttons",
                           query={"device_type": "101"}))

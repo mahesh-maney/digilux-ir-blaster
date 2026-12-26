@@ -471,8 +471,6 @@ const STATUSES = [["PENDING", "Pending"], ["REJECTED", "Rejected"]];
 const DEVICE_TYPES = ["TV", "AC", "AMPLIFIER", "PROJECTOR", "FAN", "DTH"];
 // Firmware endpoint codes, the ids the catalog reads take (final SA mapping).
 const ENDPOINT_CODES = { AC: 100, TV: 101, AMPLIFIER: 102, PROJECTOR: 103, FAN: 104, DTH: 105 };
-const isNewButton = (r) => r.button_status === "NEW_BUTTON";
-const titleCase = (name) => name.toLowerCase().split("_").filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
 const COMPARISON = { NO_MASTER: ["New", "new"], SAME_AS_MASTER: ["Same as master", "same"], DIFFERS_FROM_MASTER: ["Differs from master", "differs"] };
 
 const state = {
@@ -502,9 +500,7 @@ const COLUMNS = [
   { key: "device_type", label: "Device type", search: true, minChars: 2 },
   { key: "model_number", label: "Model number", search: true },
   { key: "button_name", label: "Button name", search: true,
-    render: r => [r.button_name,
-      isNewButton(r) && r.review_status === "PENDING" ? el("span", { class: "badge newbtn", title: "Not in the button dictionary: open it to correct or add the button" }, "New button") : null,
-      r.learned_button_name && r.learned_button_name !== r.button_name ? el("span", { class: "muted" }, ` (learned as ${r.learned_button_name})`) : null] },
+    render: r => [r.button_name] },
   { key: "_duplicates", label: "Duplicates", num: true,
     render: r => r._duplicates > 0
       ? el("span", { class: "badge same", title: `${r._duplicates} other pending submission${r._duplicates > 1 ? "s" : ""} share this exact code` }, `${r._duplicates}`)
@@ -1442,7 +1438,7 @@ function showResults(action, results, skipped) {
 }
 
 function bulkApprove(rows) {
-  const needsOwn = (r) => r.master_comparison === "DIFFERS_FROM_MASTER" || isNewButton(r);
+  const needsOwn = (r) => r.master_comparison === "DIFFERS_FROM_MASTER";
   const skipped = rows.filter(needsOwn);
   const toApprove = rows.filter(r => !needsOwn(r));
   const note = el("textarea", { id: "approve-note", maxlength: "500", placeholder: "Optional note, saved with each approval" });
@@ -1452,7 +1448,7 @@ function bulkApprove(rows) {
     el("h2", {}, `Approve ${toApprove.length} submission${toApprove.length === 1 ? "" : "s"}?`),
     el("p", {}, "Each approved code becomes the master code for its button and is served to controllers."),
     skipped.length ? el("div", { class: "msg info" },
-      `${skipped.length} selected submission${skipped.length === 1 ? "" : "s"} will be skipped: ${skipped.length === 1 ? "it differs" : "they differ"} from the master code or ${skipped.length === 1 ? "has a button" : "have buttons"} not in the dictionary. Open ${skipped.length === 1 ? "it" : "each one"} to decide individually.`) : null,
+      `${skipped.length} selected submission${skipped.length === 1 ? "" : "s"} will be skipped: ${skipped.length === 1 ? "it differs" : "they differ"} from the master code. Open ${skipped.length === 1 ? "it" : "each one"} to decide individually.`) : null,
     el("div", { class: "field" }, el("label", { for: "approve-note" }, "Note (optional)"), note),
     progress,
     el("div", { class: "actions" }, el("button", { onclick: () => close() }, "Cancel"), go),
@@ -1503,20 +1499,16 @@ function rejectDialog(rows) {
 }
 
 // ── button decision (approve) ──────────────────────────────────────────────
-// A learned name that isn't in the dictionary (NEW_BUTTON) must be corrected to
-// an existing button or added as a new one; a known one may still be corrected.
+// The button dictionary is the fixed 232-button mapping: a submission may be
+// kept as its mapped button or corrected to another mapped button.
 function buttonDecision(d) {
-  const isNew = isNewButton(d);
-  const learned = d.learned_button_name || d.button_name;
   const group = "btn-decision";
   const radio = (value, checked) => el("input", { type: "radio", name: group, value, checked: checked || undefined });
-  const keep = radio("keep", !isNew), existing = radio("existing", isNew), add = radio("new", false);
+  const keep = radio("keep", true), existing = radio("existing", false);
 
   const listId = "btn-options";
   const datalist = el("datalist", { id: listId });
-  const existingName = el("input", { type: "text", list: listId, placeholder: "Button name, e.g. POWER_TOGGLE", "aria-label": "Existing button" });
-  const extend = el("input", { type: "checkbox" });
-  const extendLabel = el("label", { class: "check", hidden: true }, extend, el("span", {}, `Also use it for ${d.device_type}`));
+  const existingName = el("input", { type: "text", list: listId, placeholder: "Mapped button name, e.g. TV_POWER", "aria-label": "Existing button" });
   const code = ENDPOINT_CODES[d.device_type];
   if (code !== undefined) {
     api("GET", "/buttons?device_type=" + code).then(data => {
@@ -1524,42 +1516,23 @@ function buttonDecision(d) {
     }).catch(() => {});
   }
 
-  const newName = el("input", { type: "text", value: learned, maxlength: "64", "aria-label": "New button name" });
-  const display = el("input", { type: "text", value: titleCase(learned), maxlength: "64", "aria-label": "Display name" });
-  const types = DEVICE_TYPES.map(t => el("input", { type: "checkbox", value: t,
-    checked: t === d.device_type || undefined, disabled: t === d.device_type || undefined }));
-
-  const subExisting = el("div", { class: "sub" }, existingName, datalist, extendLabel);
-  const subNew = el("div", { class: "sub" },
-    el("label", {}, "Button name"), newName, el("label", {}, "Display name"), display,
-    el("label", {}, "Device types it applies to"),
-    el("div", { class: "types" }, types.map(c => el("label", {}, c, c.value))));
-  const sync = () => { subExisting.hidden = !existing.checked; subNew.hidden = !add.checked; };
-  [keep, existing, add].forEach(r => r.addEventListener("change", sync));
+  const subExisting = el("div", { class: "sub" }, existingName, datalist);
+  const sync = () => { subExisting.hidden = !existing.checked; };
+  [keep, existing].forEach(r => r.addEventListener("change", sync));
   sync();
 
   const node = el("div", { class: "decision" },
-    el("strong", {}, isNew ? `Button "${learned}" is not in the dictionary` : "Button"),
-    isNew ? null : el("label", { class: "opt" }, keep, el("span", {}, `Keep ${d.button_name}`)),
-    el("label", { class: "opt" }, existing, el("span", {}, isNew ? "Correct it to an existing button" : "Correct it to another button")),
-    subExisting,
-    el("label", { class: "opt" }, add, el("span", {}, "Add it as a new button")),
-    subNew);
+    el("strong", {}, "Button"),
+    el("label", { class: "opt" }, keep, el("span", {}, `Keep ${d.button_name}`)),
+    el("label", { class: "opt" }, existing, el("span", {}, "Correct it to another mapped button")),
+    subExisting);
 
   return {
     node,
-    offerExtend() { extendLabel.hidden = false; },
     body() {
       if (existing.checked) {
-        if (!existingName.value.trim()) throw new Error("Enter the existing button to use.");
-        const b = { button_id: existingName.value.trim() };
-        if (extend.checked) b.add_device_type = true;
-        return b;
-      }
-      if (add.checked) {
-        if (!newName.value.trim() || !display.value.trim()) throw new Error("Give the new button a name and a display name.");
-        return { new_button: { button_id: newName.value.trim(), display_name: display.value.trim(),
-          device_types: types.filter(c => c.checked).map(c => c.value) } };
+        if (!existingName.value.trim()) throw new Error("Enter the mapped button to use.");
+        return { button_name: existingName.value.trim() };
       }
       return {};
     },
@@ -1709,16 +1682,13 @@ async function openDetail(sid) {
     const exactOthers = others.filter(r => duplicateKey(r) === duplicateKey(primary)).length;
     const rows = [
       ["Status", primary.review_status], ["Manufacturer", primary.manufacturer], ["Device type", primary.device_type],
-      ["Model number", primary.model_number], ["Button name", [`${primary.button_name} `, primary.operation_id != null ? el("span", { class: "muted" }, `(operation ${primary.operation_id})`) : null,
-        isNewButton(primary) && primary.review_status === "PENDING" ? el("span", { class: "badge newbtn" }, "New button") : null]],
-      primary.learned_button_name && primary.learned_button_name !== primary.button_name ? ["Learned as", primary.learned_button_name] : null,
+      ["Model number", primary.model_number], ["Button name", [`${primary.button_name} `, primary.button_id != null ? el("span", { class: "muted" }, `(button_id ${primary.button_id})`) : null]],
       primary.button_decision && primary.button_decision !== "AS_LEARNED" ? ["Button decision", { CORRECTED: "Corrected to an existing button", DEVICE_TYPE_ADDED: `Existing button, extended to ${primary.device_type}`, NEW_BUTTON_CREATED: "Added to the dictionary" }[primary.button_decision] || primary.button_decision] : null,
       ["Compared with master", el("span", { class: "badge " + cmpClass }, cmpText)],
       others.length ? ["Related submissions", `${others.length} other pending submission${others.length > 1 ? "s" : ""} (${exactOthers} exact duplicate${exactOthers === 1 ? "" : "s"})`] : null,
       ["Submitted by", primary.submitted_by_label
         ? [primary.submitted_by_label, el("span", { class: "muted" }, ` (${shortId(primary.submitted_by)})`)]
         : shortId(primary.submitted_by)],
-      ["Devices", `${primary.device_count} (${(primary.devices_sample || []).join(", ")})`],
       ["Submission count", primary.submission_count], ["First submitted", fmtDate(primary.first_submitted_at)],
       ["Last submitted", fmtDate(primary.last_submitted_at)],
       primary.reviewed_by ? ["Reviewed by", `${primary.reviewed_by} · ${fmtDate(primary.reviewed_at)}`] : null,
@@ -1776,7 +1746,6 @@ async function openDetail(sid) {
             meta("Device type", "device_type"),
             meta("Button", "button_name"),
             meta("Tag", "namespace", v => v || "GENERAL"),
-            meta("Devices", "device_count", v => `${v}${detail.devices_sample && detail.devices_sample.length ? " (" + detail.devices_sample.join(", ") + ")" : ""}`),
             meta("Submission count", "submission_count"),
             meta("First submitted", "first_submitted_at", fmtDate),
             meta("Last submitted", "last_submitted_at", fmtDate)),
@@ -1856,16 +1825,11 @@ async function openDetail(sid) {
         const corrected = ["manufacturer", "device_type", "model_number", "namespace"].filter(k => body[k] != null).length;
         toast((r.master_action === "REPLACED" ? "Approved. The master code was replaced" : "Approved") + where +
           (corrected ? ` with ${corrected} correction${corrected === 1 ? "" : "s"}` : "") +
-          (r.button_decision === "NEW_BUTTON_CREATED" ? ` (new button, operation ${r.operation_id}).` : "."));
+          (r.button_decision === "NEW_BUTTON_CREATED" ? " (new button)." : "."));
       } catch (e) {
         err.textContent = e.code === "MASTER_CODE_EXISTS" ? "A different master code exists for that button or corrected target. Tick the box to replace it."
-          : e.code === "BUTTON_DECISION_REQUIRED" ? "This button isn't in the dictionary. Choose an existing button or add it as a new one."
-          : e.code === "BUTTON_ALREADY_EXISTS" ? "A button with that name already exists. Choose it under \u201cUse an existing button\u201d."
+          : e.code === "BUTTON_DECISION_REQUIRED" ? "This button isn't in the mapped dictionary. Choose a mapped button to correct it to, or reject it."
           : e.message;
-        if (e.code === "INVALID_BUTTON_ID" && e.details && e.details.applicable_device_types) {
-          err.textContent = `${e.details.button_id} isn't for ${effectiveType} yet. Tick \u201cAlso use it for ${effectiveType}\u201d to extend it.`;
-          decision.offerExtend();
-        }
         if (e.code === "MASTER_CODE_EXISTS" && !differs && !replace.isConnected) {
           footer.insertBefore(replaceLabel, note);
         }

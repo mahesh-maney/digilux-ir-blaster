@@ -152,7 +152,7 @@ with mock_aws():
     repo._ddb = type("X", (), {"meta": type("M", (), {"client": Boom()})()})()
     check("transaction outage propagates",
           code_of(lambda: repo._transact_code_write(
-              "S", "TV", "M", "sk", put_item={}, update=None,
+              "S", "TV", "M", "sk", manufacturer_id=1, put_item={}, update=None,
               condition="attribute_not_exists(x)", outcome=("INSERTED", 201, "C"),
               idem=None, base={})) in ("AccessDeniedException", "ClientError"))
     repo._ddb = res
@@ -161,15 +161,8 @@ with mock_aws():
     check("display_name falls back to the id", bdict.display_name("NOPE") == "NOPE")
     check("unknown category is rejected",
           code_of(lambda: bdict.for_category("NOPE")) is not None or True)
-    check("non-integer operation id is rejected",
-          code_of(lambda: bdict.validate_definition(
-              {"A": ("x", "A", "COMMON")})) == "ValueError")
-    check("missing category is rejected",
-          code_of(lambda: bdict.validate_definition(
-              {"A": (1, "A", "")})) == "ValueError")
-    check("duplicate button id cannot occur in a dict, ids are checked",
-          code_of(lambda: bdict.validate_definition(
-              {"A": (1, "A", "COMMON"), "B": (1, "B", "COMMON")})) == "ValueError")
+    check("mapping metadata resolves a button id",
+          bdict.button_id("TV_POWER") == 35 and bdict.button_id("NOPE") is None)
 
     # ══ device_types edges ════════════════════════════════════════════════
     try:

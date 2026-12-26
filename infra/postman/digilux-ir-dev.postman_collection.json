@@ -1142,10 +1142,10 @@
                 "download"
               ]
             },
-            "description": "after_operation_id returns only codes after it (resume a download).",
+            "description": "after_button_id returns only codes after that integer button_id (resume a download).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"after_operation_id\": 0\n}",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"after_button_id\": 0\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3080,11 +3080,11 @@
       ]
     },
     {
-      "name": "7. Learned buttons (reviewer corrects or adds)",
-      "description": "Learn accepts any button name; the reviewer corrects it to a dictionary button or adds it as a new one. Run the folder in order (Run folder). Each run uses a new test model. The first run in dev adds ZZ_POSTMAN_TEST to the dictionary and the alias PWR_BTN -> TV_POWER; both are permanent, and later runs exercise the KNOWN path.",
+      "name": "7. Learned buttons (mapped dictionary only)",
+      "description": "The 232-button mapping is fixed and bundled in the Lambda code. Learn accepts mapped button_id or button_name only; unmapped names are rejected (DGIR003/INVALID_BUTTON_ID). Reviewers may correct a submission to another mapped button; no new buttons or aliases are created.",
       "item": [
         {
-          "name": "Learn \"pwr btn\" (not in the dictionary)  [202]",
+          "name": "Learn an unmapped button_name \"pwr btn\"  [422]",
           "request": {
             "method": "POST",
             "header": [
@@ -3119,10 +3119,10 @@
                 "learn"
               ]
             },
-            "description": "Any button name is accepted and normalised (\"pwr btn\" -> PWR_BTN). The first run gets button_status NEW_BUTTON and no operation_id. After a reviewer has corrected PWR_BTN once (the next request does that), later learns map to TV_POWER by themselves (KNOWN). Each run uses a new test model ({{btnModel}}).",
+            "description": "Unmapped button names are rejected: DGIR003 INVALID_BUTTON_ID (422).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"pwr btn\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A15E\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}\",\n  \"button_name\": \"pwr btn\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A15E\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3134,7 +3134,6 @@
             {
               "listen": "prerequest",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "// New model per run.",
                   "pm.collectionVariables.set('btnModel', 'IR-BTN-' + Date.now());",
@@ -3146,21 +3145,10 @@
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
-                  "const d = pm.response.json().data;",
-                  "pm.collectionVariables.set('btnSid1', d.submission_id);",
-                  "pm.collectionVariables.set('btnStatus1', d.button_status);",
-                  "pm.test('learned name kept as PWR_BTN', () => pm.expect(d.learned_button_name).to.eql('PWR_BTN'));",
-                  "pm.test('NEW_BUTTON (first run) or KNOWN as TV_POWER (alias from an earlier run)', () => {",
-                  "    if (d.button_status === 'NEW_BUTTON') {",
-                  "        pm.expect(d.operation_id).to.eql(null);",
-                  "        pm.expect(d.button_name).to.eql('PWR_BTN');",
-                  "    } else {",
-                  "        pm.expect(d.button_status).to.eql('KNOWN');",
-                  "        pm.expect(d.button_name).to.eql('TV_POWER');",
-                  "    }",
+                  "pm.test('422 INVALID_BUTTON_ID', () => {",
+                  "    pm.response.to.have.status(422);",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR003');",
                   "});"
                 ]
               }
@@ -3168,137 +3156,7 @@
           ]
         },
         {
-          "name": "Approve with no button decision  [409 if NEW_BUTTON]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Authorization",
-                "value": "{{reviewerAccessToken}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{btnSid1}}/approve",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "submissions",
-                "{{btnSid1}}",
-                "approve"
-              ]
-            },
-            "description": "A NEW_BUTTON submission can't be approved as it is: 409 BUTTON_DECISION_REQUIRED. Skipped when the learn above was already KNOWN.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"note\": \"button test\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (pm.collectionVariables.get('btnStatus1') !== 'NEW_BUTTON') pm.execution.skipRequest();"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('409 BUTTON_DECISION_REQUIRED', () => {",
-                  "    pm.response.to.have.status(409);",
-                  "    pm.expect(pm.response.json().code).to.eql('DGIR205');",
-                  "});"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Approve, corrected to TV_POWER  [200]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Authorization",
-                "value": "{{reviewerAccessToken}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{btnSid1}}/approve",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "submissions",
-                "{{btnSid1}}",
-                "approve"
-              ]
-            },
-            "description": "The reviewer corrects the button: the code is saved under TV_POWER (operation_id 1), and PWR_BTN is remembered as an alias, so the next PWR_BTN learn maps itself.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"note\": \"button test\",\n  \"button_id\": \"TV_POWER\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('approved (200)', () => pm.response.to.have.status(200));",
-                  "pm.test('saved as TV_POWER, learned as PWR_BTN', () => {",
-                  "    const d = pm.response.json().data;",
-                  "    pm.expect(d.button_name).to.eql('TV_POWER');",
-                  "    pm.expect(d.operation_id).to.eql(1);",
-                  "    pm.expect(d.learned_button_name).to.eql('PWR_BTN');",
-                  "    pm.expect(d.button_decision).to.eql('CORRECTED');",
-                  "    pm.expect(d.master_action).to.eql('INSERTED');",
-                  "});"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Learn \"PWR-BTN\" again on a fresh model  [202, KNOWN via alias]",
+          "name": "Learn mapped button_name TV_SOURCE on a fresh model  [202]",
           "request": {
             "method": "POST",
             "header": [
@@ -3333,10 +3191,10 @@
                 "learn"
               ]
             },
-            "description": "Same learned name (another spelling) after the correction: KNOWN, stored under TV_POWER with operation_id 1. No reviewer decision needed.",
+            "description": "A mapped button_name is accepted and resolves to integer button_id 39.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}-2\",\n  \"button_id\": \"PWR-BTN\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0B24D\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}-2\",\n  \"button_name\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0B24D\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3348,7 +3206,6 @@
             {
               "listen": "prerequest",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "const k = 'pm-btn-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
                   "pm.variables.set('idemKey', k);"
@@ -3358,14 +3215,12 @@
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
-                  "pm.test('maps to TV_POWER', () => {",
+                  "pm.test('button_name TV_SOURCE with button_id 39', () => {",
                   "    const d = pm.response.json().data;",
-                  "    pm.expect(d.button_status).to.eql('KNOWN');",
-                  "    pm.expect(d.button_name).to.eql('TV_POWER');",
-                  "    pm.expect(d.operation_id).to.eql(1);",
+                  "    pm.expect(d.button_name).to.eql('TV_SOURCE');",
+                  "    pm.expect(d.button_id).to.eql(39);",
                   "    pm.collectionVariables.set('btnSid2', d.submission_id);",
                   "});"
                 ]
@@ -3374,7 +3229,7 @@
           ]
         },
         {
-          "name": "Correct to a button that doesn't exist  [expect 422]",
+          "name": "Correct to an unmapped button_name  [422]",
           "request": {
             "method": "POST",
             "header": [
@@ -3405,10 +3260,10 @@
                 "approve"
               ]
             },
-            "description": "button_id must be a dictionary button; to add one, use new_button.",
+            "description": "Correction must be one of the 232 mapped buttons.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"button_id\": \"NOT_A_REAL_BUTTON\"\n}",
+              "raw": "{\n  \"button_name\": \"NOT_A_MAPPED_BUTTON\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3420,7 +3275,6 @@
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('422 INVALID_BUTTON_ID', () => {",
                   "    pm.response.to.have.status(422);",
@@ -3432,7 +3286,7 @@
           ]
         },
         {
-          "name": "Reject it (clean-up)",
+          "name": "Approve, corrected to TV_POWER  [200]",
           "request": {
             "method": "POST",
             "header": [
@@ -3450,7 +3304,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{btnSid2}}/reject",
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{btnSid2}}/approve",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -3460,141 +3314,13 @@
                 "ir",
                 "submissions",
                 "{{btnSid2}}",
-                "reject"
-              ]
-            },
-            "description": "Its code differs from the TV_POWER master just approved; reject it so the queue stays clean.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"reason\": \"Postman button test clean-up\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('rejected (200)', () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Learn \"ZZ_POSTMAN_TEST\"  [202]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "{{idemKey}}",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Authorization",
-                "value": "{{accessToken}}",
-                "type": "text"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "codes",
-                "learn"
-              ]
-            },
-            "description": "A name to add as a new button. The first run in dev gets NEW_BUTTON; once the next request has added it, it is a dictionary button for good (KNOWN on later runs).",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"manufacturer\": {{manufacturerId}},\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}\",\n  \"button_id\": \"ZZ_POSTMAN_TEST\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0C33C\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const k = 'pm-btn-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
-                  "pm.variables.set('idemKey', k);"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
-                  "const d = pm.response.json().data;",
-                  "pm.collectionVariables.set('btnSid3', d.submission_id);",
-                  "pm.collectionVariables.set('btnStatus3', d.button_status);",
-                  "pm.test('NEW_BUTTON or KNOWN', () => pm.expect(['NEW_BUTTON', 'KNOWN']).to.include(d.button_status));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Approve as a new button  [200, operation_id >= 10000]",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text",
-                "disabled": false
-              },
-              {
-                "key": "Authorization",
-                "value": "{{reviewerAccessToken}}",
-                "type": "text",
-                "disabled": false
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{btnSid3}}/approve",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ir",
-                "submissions",
-                "{{btnSid3}}",
                 "approve"
               ]
             },
-            "description": "new_button adds the name to the dictionary with the next operation_id from 10000 up, for the device types the reviewer picks. On later runs the button exists, so this approves as is.",
+            "description": "Correct TV_SOURCE -> mapped TV_POWER (button_id 35): CORRECTED; no aliases or new buttons.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"note\": \"button test\"\n}",
+              "raw": "{\n  \"note\": \"button test\",\n  \"button_name\": \"TV_POWER\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3604,31 +3330,16 @@
           },
           "event": [
             {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const b = {note: 'button test'};",
-                  "if (pm.collectionVariables.get('btnStatus3') === 'NEW_BUTTON') {",
-                  "    b.new_button = {display_name: 'Postman test (dev)', device_types: [pm.variables.replaceIn('{{deviceType}}')]};",
-                  "}",
-                  "pm.request.body.update({mode: 'raw', raw: JSON.stringify(b, null, 2), options: {raw: {language: 'json'}}});"
-                ]
-              }
-            },
-            {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('approved (200)', () => pm.response.to.have.status(200));",
-                  "pm.test('a review-range operation_id', () => {",
+                  "pm.test('saved as mapped TV_POWER with integer button_id 35', () => {",
                   "    const d = pm.response.json().data;",
-                  "    pm.expect(d.button_name).to.eql('ZZ_POSTMAN_TEST');",
-                  "    pm.expect(d.operation_id).to.be.at.least(10000);",
-                  "    pm.collectionVariables.set('btnOp3', d.operation_id);",
-                  "    if (pm.collectionVariables.get('btnStatus3') === 'NEW_BUTTON')",
-                  "        pm.expect(d.button_decision).to.eql('NEW_BUTTON_CREATED');",
+                  "    pm.expect(d.button_name).to.eql('TV_POWER');",
+                  "    pm.expect(d.button_id).to.eql(35);",
+                  "    pm.expect(d.button_decision).to.eql('CORRECTED');",
+                  "    pm.expect(d.master_action).to.eql('INSERTED');",
                   "});"
                 ]
               }
@@ -3636,7 +3347,7 @@
           ]
         },
         {
-          "name": "App: get codes  [TV_POWER 1, ZZ_POSTMAN_TEST]",
+          "name": "App: get codes  [TV_POWER 35]",
           "request": {
             "method": "GET",
             "header": [
@@ -3654,7 +3365,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{btnModel}}",
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{btnModel}}-2",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -3677,26 +3388,28 @@
                 },
                 {
                   "key": "model_number",
-                  "value": "{{btnModel}}",
+                  "value": "{{btnModel}}-2",
                   "description": null
                 }
               ]
             },
-            "description": "Both approved codes are served with their operation_ids."
+            "description": "The corrected code is served under TV_POWER with integer button_id 35."
           },
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('both buttons with their operation_ids', () => {",
+                  "pm.test('codes map to TV_POWER with button_id 35', () => {",
                   "    const got = {};",
-                  "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.operation_id; });",
-                  "    pm.expect(got).to.eql({TV_POWER: 1, ZZ_POSTMAN_TEST: Number(pm.collectionVariables.get('btnOp3'))});",
+                  "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.button_id; });",
+                  "    pm.expect(got).to.eql({TV_POWER: 35});",
                   "});",
-                  "pm.test('codes expose integer button_id and no legacy_code', () => {\n    const codes = pm.response.json().data.codes;\n    codes.forEach(c => { pm.expect(c).to.have.property('button_id'); pm.expect(c).to.not.have.property('legacy_code'); });\n});"
+                  "pm.test('codes expose button_id and no legacy_code', () => {",
+                  "    const codes = pm.response.json().data.codes;",
+                  "    codes.forEach(c => { pm.expect(c).to.have.property('button_id'); pm.expect(c).to.not.have.property('legacy_code'); });",
+                  "});"
                 ]
               }
             }
@@ -3862,18 +3575,6 @@
       "value": ""
     },
     {
-      "key": "btnStatus1",
-      "value": ""
-    },
-    {
-      "key": "btnStatus3",
-      "value": ""
-    },
-    {
-      "key": "btnOp3",
-      "value": ""
-    },
-    {
       "key": "dtNextToken",
       "value": "",
       "type": "string"
@@ -3885,6 +3586,14 @@
     },
     {
       "key": "manufacturerId",
+      "value": ""
+    },
+    {
+      "key": "btnName3",
+      "value": ""
+    },
+    {
+      "key": "btnIsNew1",
       "value": ""
     }
   ]

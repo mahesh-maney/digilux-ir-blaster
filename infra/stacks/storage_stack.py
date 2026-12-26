@@ -2,10 +2,6 @@
 
 Tables
 ------
-{dp}-buttons
-    Engineering-owned dictionary. PK=button_id, operation_id immutable.
-    Bootstrapped once from lambda/ir_shared/button_dictionary.py.
-
 {dp}-codes
     Code items    PK catalog_key = "<MANUFACTURER>#<DEVICE_TYPE>#<MODEL>", SK "BUTTON#<ID>"
     Catalog items PK "~CATALOG~#..." (markers written on first insert)
@@ -18,7 +14,7 @@ Tables
 
 {dp}-submissions
     Learned codes awaiting review. PK submission_id (hash of model + button +
-    user_id); GSI status-index (review_status, queued_at) lists a status
+    user_id); GSI status-index-v2 (review_status, last_submitted_at) lists a status
     without a Scan; GSI user-index (user_id, catalog_key) finds one user's
     PENDING rows for a model (download fallback). Learn writes only here; an
     approval copies the code into {dp}-codes and deletes the row. TTL per
@@ -71,17 +67,6 @@ class StorageStack(Stack):
         encryption = dynamodb.TableEncryption.CUSTOMER_MANAGED
         enc_kwargs = {"encryption": encryption, "encryption_key": self.key}
 
-        self.buttons = dynamodb.Table(
-            self,
-            "IrButtons",
-            table_name=f"{prefix}-buttons",
-            partition_key=dynamodb.Attribute(name="button_id", type=dynamodb.AttributeType.STRING),
-            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
-            point_in_time_recovery_specification=_retained_pitr(),
-            **enc_kwargs,
-            removal_policy=RemovalPolicy.RETAIN,
-        )
-
         # Manufacturer registry. The id is a stable handle for the app; the
         # canonical name stays the key segment in the codes table, so nothing
         # about stored codes depends on this table.
@@ -114,7 +99,7 @@ class StorageStack(Stack):
         # history of who submitted and who approved each master code.
         self.submissions = dynamodb.Table(
             self,
-            "IrSubmissions",
+            "IrSubmissionsV2",
             table_name=f"{prefix}-submissions",
             partition_key=dynamodb.Attribute(name="submission_id", type=dynamodb.AttributeType.STRING),
             time_to_live_attribute="expires_at",
@@ -124,9 +109,9 @@ class StorageStack(Stack):
             removal_policy=RemovalPolicy.RETAIN,
         )
         self.submissions.add_global_secondary_index(
-            index_name="status-index",
+            index_name="status-index-v2",
             partition_key=dynamodb.Attribute(name="review_status", type=dynamodb.AttributeType.STRING),
-            sort_key=dynamodb.Attribute(name="queued_at", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="last_submitted_at", type=dynamodb.AttributeType.STRING),
             projection_type=dynamodb.ProjectionType.ALL,
         )
         self.submissions.add_global_secondary_index(

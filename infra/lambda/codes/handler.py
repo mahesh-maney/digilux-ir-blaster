@@ -1,8 +1,8 @@
 """Code retrieval (app, Cognito access token).
 
-    GET  /api/v1/ir/codes?manufacturer=&device_type=&model_number=[&button_id=]
+    GET  /api/v1/ir/codes?manufacturer=&device_type=&model_number=[&button_id=|&button_name=]
     POST /api/v1/ir/codes/download
-         Optional `after_operation_id` returns only codes after that cursor.
+         Optional `after_button_id` returns only codes after that integer cursor.
 
 Retrieval rules (user = the access-token sub):
   1. Master rows for the model:
@@ -19,7 +19,7 @@ Retrieval rules (user = the access-token sub):
 Both routes share one retrieval function and one 5 MB response cap.
 """
 from ir_shared import (
-    audit, config, device_types, errors, middleware, repository, response,
+    config, device_types, errors, middleware, repository, response,
     submissions,
 )
 from ir_shared.validators import validate_download
@@ -33,12 +33,10 @@ MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 def _shape(items):
     codes = [
         {
-            "button_name": item["button_id"],
+            "button_name": item["button_name"],
             # The SA's integer irCodeValue; null for review-added buttons.
-            "button_id": int(item["legacy_code"])
-            if item.get("legacy_code") is not None else None,
-            "operation_id": int(item["operation_id"])
-            if item.get("operation_id") is not None else None,
+            "button_id": int(item["button_id"])
+            if item.get("button_id") is not None else None,
             "button_code": item["button_code"],
             "code_hash": item.get("code_hash"),
             # GENERAL for codes stored before namespaces existed.
@@ -46,7 +44,8 @@ def _shape(items):
         }
         for item in items
     ]
-    codes.sort(key=lambda c: (c["operation_id"] is None, c["operation_id"] or 0))
+    codes.sort(key=lambda c: (c["button_id"] is None, c["button_id"] or 0,
+                              c["button_name"]))
     return codes
 
 
@@ -63,13 +62,28 @@ def _dispatch(request):
         raise errors.AppError("DEVICE_TYPE_NOT_FOUND",
                               details={"device_type": fields["device_type_id"]})
     fields["manufacturer"], fields["device_type"] = manufacturer, device_type
-    target = "/".join((fields["manufacturer"], fields["device_type"],
-                       fields["model_number"]))
+
+    if fields["button_id"] is not None and fields["button_name"]:
+        raise errors.AppError("INVALID_REQUEST",
+                              "Give button_id or button_name, not both",
+                              details={"field": "button_name"})
+    button_name = fields["button_name"]
+    if fields["button_id"] is not None:
+        from ir_shared import dictionary
+
+        entry = dictionary.lookup_value(device_type, fields["button_id"])
+        if entry is None:
+            raise errors.AppError("INVALID_BUTTON_ID", "Unknown button_id",
+                                  details={"field": "button_id",
+                                           "button_id": fields["button_id"],
+                                           "device_type": device_type})
+        button_name = entry["button_name"]
+
     user_id = request.actor
 
     master_items = repository.list_codes(
         fields["manufacturer"], fields["device_type"],
-        fields["model_number"], fields["button_id"],
+        fields["model_number"], button_name,
     )
 
     def namespace_of(item):
@@ -80,24 +94,21 @@ def _dispatch(request):
               if namespace_of(i) != "GENERAL"
               and i.get("last_learned_by") == user_id]
 
-    pending_count = 0
     if custom:
         items = general + custom
     else:
         master_sks = {i.get("sk") for i in master_items}
         ck = repository.catalog_key(fields["manufacturer"], fields["device_type"],
                                     fields["model_number"])
-        pending = submissions.list_pending_for_user(
-            user_id, ck, fields["button_id"])
+        pending = submissions.list_pending_for_user(user_id, ck, button_name)
         pending = [p for p in pending if p.get("sk") not in master_sks]
-        pending_count = len(pending)
         items = general + pending
 
     all_codes = _shape(items)
-    after = fields.get("after_operation_id")
+    after = fields.get("after_button_id")
     codes = [c for c in all_codes
-             if after is None or (c["operation_id"] is not None
-                                  and c["operation_id"] > after)]
+             if after is None or (c["button_id"] is not None
+                                  and c["button_id"] > after)]
 
     # #3 (round 4): measure the response *as serialised*, using the same
     # Decimal-safe encoder the response path uses.
@@ -113,20 +124,13 @@ def _dispatch(request):
                      "max_bytes": MAX_RESPONSE_BYTES},
         )
 
-    # R3-19: download audit trail.
-    audit.record("BUSINESS", "codes:download", "SUCCESS", actor=request.actor,
-                 target=target, request_id=request.request_id,
-                 details={"code_count": len(codes), "bytes": size,
-                          "pending_count": pending_count,
-                          "after_operation_id": after})
-
     return ({"manufacturer": fields["manufacturer"],
              "device_type": fields["device_type"],
              "model_number": fields["model_number"],
              "code_set_version": 1,
              "total_codes": len(all_codes),
              "returned_codes": len(codes),
-             "after_operation_id": after,
+             "after_button_id": after,
              "codes": codes},
             "IR_CODES_RETRIEVED", "IR codes retrieved successfully", 200)
 

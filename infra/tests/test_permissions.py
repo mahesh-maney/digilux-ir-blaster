@@ -61,9 +61,9 @@ env = cdk.Environment(account=DEV_CONFIG["account"], region=DEV_CONFIG["region"]
 kw = dict(config=DEV_CONFIG, env=env)
 storage = StorageStack(app, "p-storage", **kw)
 lambdas = LambdaStack(app, "p-lambda",
-                      codes_table=storage.codes, buttons_table=storage.buttons,
+                      codes_table=storage.codes,
                       manufacturers_table=storage.manufacturers,
-                      submissions_table=storage.submissions, audit_table=storage.audit,
+                      audit_table=storage.audit,
                       rate_limit_table=storage.rate_limit,
                       idempotency_table=storage.idempotency, data_key=storage.key, **kw)
 ui = ReviewUiStack(app, "p-ui", **kw)

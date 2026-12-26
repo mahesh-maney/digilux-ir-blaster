@@ -3,8 +3,12 @@
 Two classes of record, both written to the same audit table and separated by
 `record_type`:
 
-- SECURITY : authentication decisions, authorization denials, throttling
-- BUSINESS : inserts, updates, rejections, conflicts
+- SECURITY : unauthorized attempts (401/403 authentication/authorization denials)
+- BUSINESS : learn submissions (`codes:learn/SUBMITTED`) and review decisions
+  (`codes:review/APPROVED|REJECTED`)
+
+Downloads, rate limiting, idempotent replays and refused review attempts are
+not audited: this table is intentionally limited to those use cases.
 
 Audit records are deliberately separate from routine application logs: they
 carry actor, target, outcome and correlation ID, are retained independently,

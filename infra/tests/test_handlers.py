@@ -66,7 +66,6 @@ with mock_aws():
         ("audit", [("record_type", "HASH"), ("sk", "RANGE")]),
         ("idem", [("pk", "HASH"), ("sk", "RANGE")]),
         ("rate", [("pk", "HASH"), ("sk", "RANGE")]),
-        ("buttons", [("button_id", "HASH")]),
         ("ir-manufacturers", [("pk", "HASH"), ("sk", "RANGE")]),
     ):
         client.create_table(
@@ -79,12 +78,12 @@ with mock_aws():
         TableName="submissions",
         KeySchema=[{"AttributeName": "submission_id", "KeyType": "HASH"}],
         AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
-                              for a in ("submission_id", "review_status", "queued_at",
+                              for a in ("submission_id", "review_status", "last_submitted_at",
                                         "user_id", "catalog_key")],
         GlobalSecondaryIndexes=[
-            {"IndexName": "status-index", "KeySchema": [
+            {"IndexName": "status-index-v2", "KeySchema": [
                 {"AttributeName": "review_status", "KeyType": "HASH"},
-                {"AttributeName": "queued_at", "KeyType": "RANGE"}],
+                {"AttributeName": "last_submitted_at", "KeyType": "RANGE"}],
              "Projection": {"ProjectionType": "ALL"}},
             {"IndexName": "user-index", "KeySchema": [
                 {"AttributeName": "user_id", "KeyType": "HASH"},
@@ -115,24 +114,8 @@ with mock_aws():
         importlib.reload(mod)
 
     audit._ddb = res
-    dictionary._cache.clear()
 
-    # ══ dictionary.py ═════════════════════════════════════════════════════
-    buttons = res.Table("buttons")
-    for i, (bid, cat, applies) in enumerate((
-        ("POWER_ON", "COMMON", ["TV", "AC"]),
-        ("TURBO", "AC", ["AC"]),
-        ("NETFLIX", "TV", ["TV"]),
-    )):
-        buttons.put_item(Item={"button_id": bid, "operation_id": i + 1,
-                               "legacy_code": 30 + i,
-                               "display_name": bid, "category": cat,
-                               "applicable_device_types": applies, "is_active": True})
-    buttons.put_item(Item={"button_id": "RETIRED", "operation_id": 99,
-                           "category": "TV", "applicable_device_types": ["TV"],
-                           "is_active": False})
-    buttons.put_item(Item={"button_id": "~DICTIONARY~", "applied_version": 1})
-
+    # ══ dictionary.py (static code-bundled mapping; no table) ════════════
     check("dictionary supported accepts TV", dictionary.supported("Television"))
     check("dictionary supported rejects toaster", not dictionary.supported("toaster"))
     check("a firmware endpoint code is the device type",
@@ -146,38 +129,22 @@ with mock_aws():
           code_of(lambda: dictionary.for_device_type("TOASTER")) == "DEVICE_TYPE_NOT_FOUND")
 
     tv = dictionary.for_device_type("TV")
-    check("dictionary returns applicable buttons",
-          {b["button_name"] for b in tv} == {"POWER_ON", "NETFLIX"}, tv)
+    check("TV dictionary has the 50 mapped buttons", len(tv) == 50, len(tv))
     check("button list carries only button_name and button_id",
-          all(set(b) == {"button_name", "button_id"} for b in tv), tv)
-    check("button_id is the legacy code",
-          {b["button_name"]: b["button_id"] for b in tv}
-          == {"POWER_ON": 30, "NETFLIX": 32}, tv)
-    check("dictionary excludes inactive buttons",
-          "RETIRED" not in {b["button_name"] for b in tv})
-    dictionary._cache.clear()
-    ac = dictionary.for_device_type("ac")
-    check("dictionary applies COMMON across categories",
-          {b["button_name"] for b in ac} == {"POWER_ON", "TURBO"}, ac)
+          all(set(b) == {"button_name", "button_id"} for b in tv), tv[:2])
+    check("TV_POWER is mapped to integer button_id 35",
+          {"button_name": "TV_POWER", "button_id": 35} in tv, tv[:3])
+    check("all button_ids are integers",
+          all(isinstance(b["button_id"], int) for b in tv))
 
-    check("lookup finds an active button", dictionary.lookup("POWER_ON") is not None)
-    check("lookup hides inactive buttons", dictionary.lookup("RETIRED") is None)
-    check("lookup hides the control row", dictionary.lookup("~DICTIONARY~") is None)
+    check("lookup finds a mapped button", dictionary.lookup("TV_POWER") is not None)
     check("lookup of unknown returns None", dictionary.lookup("NOPE") is None)
-
-    check("resolve returns the operation id",
-          dictionary.resolve("POWER_ON", "TV")["operation_id"] == 1)
-    check("resolve rejects an inapplicable button",
-          code_of(lambda: dictionary.resolve("TURBO", "TV")) == "INVALID_BUTTON_ID")
+    check("resolve returns the integer button_id",
+          dictionary.resolve("TV_POWER", "TV")["button_id"] == 35)
+    check("resolve rejects a button for another device type",
+          code_of(lambda: dictionary.resolve("AC_TURN_OFF", "TV")) == "INVALID_BUTTON_ID")
     check("resolve rejects an unknown button",
           code_of(lambda: dictionary.resolve("NOPE", "TV")) == "INVALID_BUTTON_ID")
-
-    # A row with no applicability list is skipped rather than guessed.
-    buttons.put_item(Item={"button_id": "LEGACY", "operation_id": 50,
-                           "category": "TV", "is_active": True})
-    dictionary._cache.clear()
-    check("row without applicability is skipped",
-          "LEGACY" not in {b["button_name"] for b in dictionary.for_device_type("TV")})
 
     # ══ pagination.py ═════════════════════════════════════════════════════
     pagination._load_key = lambda kid: b"0" * 32
@@ -428,8 +395,7 @@ with mock_aws():
     check("codes returns an empty list when no codes exist",
           r["statusCode"] == 200
           and json.loads(r["body"])["data"]["codes"] == [], r["body"])
-    shaped = codes_h._shape([{"button_id": "TV_POWER", "operation_id": 1,
-                              "legacy_code": 35,
+    shaped = codes_h._shape([{"button_name": "TV_POWER", "button_id": 35,
                               "button_code": {"format": "DECODED", "data": "e0e040bf"},
                               "code_hash": "h", "namespace": "GENERAL"}])[0]
     check("code responses expose integer button_id and no legacy_code",
@@ -449,7 +415,7 @@ with mock_aws():
 
     learn_h = importlib.reload(learn_h)
     good = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
-            "button_id": "POWER_ON", "device_id": "dev-1",
+            "button_name": "TV_POWER", "device_id": "dev-1",
             "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                             "frequency_hz": 38000, "bit_length": 32,
                             "data": "e0e040bf"}}
@@ -473,7 +439,6 @@ with mock_aws():
     submitted = [x for x in lines if x.get("message") == "code submitted for review"]
     check("learn logs the submission with ids and counts, no code",
           len(submitted) == 1 and submitted[0]["user_id"] == "ctrl-1"
-          and submitted[0]["device_count"] == 1
           and "e0e040bf" not in buf.getvalue().lower(), submitted)
     check("learn emits the CodeSubmitted metric",
           any("CodeSubmitted" in x and "_aws" in x for x in lines))
@@ -540,7 +505,7 @@ with mock_aws():
 
     learn_h = importlib.reload(learn_h)
     body2 = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
-             "button_id": "NETFLIX", "device_id": "dev-1",
+             "button_name": "TV_SOURCE", "device_id": "dev-1",
              "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                              "frequency_hz": 38000, "bit_length": 32,
                              "data": "e0e0e01f"}}

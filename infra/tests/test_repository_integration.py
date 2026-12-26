@@ -82,7 +82,7 @@ with mock_aws():
         return repo.upsert_code(
             controller_id=controller, request_id=f"req-{button}",
             manufacturer="Sony", device_type="TV", model_number=model,
-            button_id=button, button_code=code, operation_id=1,
+            button_name=button, button_code=code,
         )
 
     # ── REP-01: the bug this file exists for ────────────────────────────────
@@ -149,7 +149,7 @@ with mock_aws():
     # ── CAT: manufacturers filtered by device type ───────────────────────────
     repo.upsert_code(controller_id="ctrl-1", request_id="req-ac",
                      manufacturer="Daikin", device_type="AC", model_number="FTKF35",
-                     button_id="POWER_ON", button_code=GOOD, operation_id=1)
+                     button_name="POWER_ON", button_code=GOOD)
     check("all manufacturers listed without a filter",
           {"SONY", "DAIKIN"} <= set(repo.list_manufacturers()[0]))
     check("TV filter lists only TV manufacturers",
@@ -190,8 +190,8 @@ with mock_aws():
     # ── button_code metadata is part of the code identity ───────────────────
     meta_learn = lambda meta, rid: repo.upsert_code(
         controller_id="ctrl-meta", request_id=rid, manufacturer="Meta",
-        device_type="TV", model_number="M1", button_id="POWER_ON",
-        button_code={**GOOD, "metadata": meta}, operation_id=1)
+        device_type="TV", model_number="M1", button_name="POWER_ON",
+        button_code={**GOOD, "metadata": meta})
     first_meta = meta_learn({"a": 1, "keep": "x"}, "meta-1")
     second_meta = meta_learn({"a": 2, "b": 3}, "meta-2")
     stored = repo.get_code("Meta", "TV", "M1", "POWER_ON")

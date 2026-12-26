@@ -9,7 +9,6 @@ Asset layout — one shared root so `import ir_shared` resolves for every handle
       codes/handler.py      GET /codes, POST /codes/download (app)
       learn/handler.py      POST /codes/learn (app) -> submissions only
       review/handler.py     GET/POST /submissions… (reviewer group)
-      bootstrap_dictionary/handler.py   one-shot dictionary seed (custom resource)
 
 One Lambda per API route group, so per-identity rate limits are configurable
 per route class rather than shared across the API.
@@ -88,9 +87,7 @@ class LambdaStack(Stack):
         *,
         config: dict,
         codes_table: dynamodb.Table,
-        buttons_table: dynamodb.Table,
         manufacturers_table: dynamodb.Table,
-        submissions_table: dynamodb.Table,
         audit_table: dynamodb.Table,
         rate_limit_table: dynamodb.Table,
         idempotency_table: dynamodb.Table,
@@ -100,6 +97,12 @@ class LambdaStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         prefix = config["namePrefix"]
+        # Submissions table referenced by physical name/ARN (no cross-stack
+        # export lock-in).
+        submissions_table_name = f"{prefix}-submissions"
+        submissions_table_arn = (f"arn:aws:dynamodb:{self.region}:{self.account}"
+                                 f":table/{submissions_table_name}")
+        submissions_index_arn = f"{submissions_table_arn}/index/*"
 
         # INF-06: honour the configured runtime instead of hardcoding it.
         runtime_map = {
@@ -156,9 +159,8 @@ class LambdaStack(Stack):
         # switches live in config/<env>.json, never in code.
         common_env = {
             "CODES_TABLE": codes_table.table_name,
-            "BUTTONS_TABLE": buttons_table.table_name,
             "MANUFACTURERS_TABLE": manufacturers_table.table_name,
-            "SUBMISSIONS_TABLE": submissions_table.table_name,
+            "SUBMISSIONS_TABLE": submissions_table_name,
             "REVIEWER_GROUP": config.get("reviewerGroup", "admin"),
             "REVIEW_VIEWERS": ",".join(_review_viewer_subs(config)),
             "SUBMISSION_RETENTION_DAYS": json.dumps(
@@ -183,7 +185,6 @@ class LambdaStack(Stack):
                 {str(name).upper(): int(value) for name, value in endpoint_types.items()}),
             "PAGINATION_KEY_ID": config.get("paginationKeyId", "k1"),
             "PAGINATION_SECRET": config.get("paginationSecret", ""),
-            "DICTIONARY_CACHE_SECONDS": str(config.get("dictionaryCacheSeconds", 300)),
         }
 
         self.alerts_topic = sns.Topic(self, "IrAlerts", topic_name=f"{prefix}-alerts")
@@ -213,6 +214,25 @@ class LambdaStack(Stack):
         def grant_kms(role: iam.Role) -> None:
             """INF-09: read/write through the dedicated data key."""
             data_key.grant_encrypt_decrypt(role)
+
+        def grant_submissions_read(role: iam.Role) -> None:
+            role.add_to_policy(iam.PolicyStatement(
+                actions=["dynamodb:BatchGetItem", "dynamodb:GetItem",
+                         "dynamodb:Query", "dynamodb:Scan"],
+                resources=[submissions_table_arn, submissions_index_arn],
+            ))
+
+        def grant_submissions_write(role: iam.Role) -> None:
+            role.add_to_policy(iam.PolicyStatement(
+                actions=["dynamodb:BatchWriteItem", "dynamodb:DeleteItem",
+                         "dynamodb:PutItem", "dynamodb:UpdateItem",
+                         "dynamodb:ConditionCheckItem"],
+                resources=[submissions_table_arn, submissions_index_arn],
+            ))
+
+        def grant_submissions_read_write(role: iam.Role) -> None:
+            grant_submissions_read(role)
+            grant_submissions_write(role)
 
         def secret_arn_action(role: iam.Role) -> None:
             secret = config.get("paginationSecret")
@@ -298,7 +318,6 @@ class LambdaStack(Stack):
             # Read paths: no write to codes and no access to idempotency
             # records at all (INF-02).
             codes_table.grant_read_data(role)
-            buttons_table.grant_read_data(role)
             audit_table.grant_read_write_data(role)
             rate_limit_table.grant_read_write_data(role)
             secret_arn_action(role)
@@ -323,7 +342,7 @@ class LambdaStack(Stack):
                                   "dynamodb:PutItem", "dynamodb:UpdateItem")
         # Download's pending fallback reads the caller's PENDING rows from the
         # transactional table (read-only).
-        submissions_table.grant_read_data(codes_role)
+        grant_submissions_read(codes_role)
         self.codes_fn = make_fn("Codes", "codes.handler.handler", codes_role)
 
         # ── learn role: submissions write; master is READ-ONLY (the
@@ -333,12 +352,11 @@ class LambdaStack(Stack):
         write_role = iam.Role(self, "IrWriteRole",
                               assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         codes_table.grant_read_data(write_role)
-        submissions_table.grant_read_write_data(write_role)
-        buttons_table.grant_read_data(write_role)
+        grant_submissions_read_write(write_role)
         # Learn resolves the final mapping's integer manufacturer id to its
         # canonical name via the registry, and repairs a missing reverse row.
         manufacturers_table.grant_read_data(write_role)
-        manufacturers_table.grant(write_role, "dynamodb:PutItem")
+        manufacturers_table.grant(write_role, "dynamodb:PutItem", "dynamodb:UpdateItem")
         audit_table.grant_read_write_data(write_role)
         rate_limit_table.grant_read_write_data(write_role)
         idempotency_table.grant_read_write_data(write_role)
@@ -367,14 +385,10 @@ class LambdaStack(Stack):
         review_role = iam.Role(self, "ReviewRole",
                                assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         codes_table.grant_read_write_data(review_role)
-        submissions_table.grant_read_write_data(review_role)
+        grant_submissions_read_write(review_role)
         # Approving a code into the master can be the first sighting of a
         # manufacturer; the id is allocated here.
         manufacturers_table.grant_read_write_data(review_role)
-        # Approval can add a button, an alias or a device type to the
-        # dictionary: read, put and update only (never delete).
-        buttons_table.grant_read_data(review_role)
-        buttons_table.grant(review_role, "dynamodb:PutItem", "dynamodb:UpdateItem")
         audit_table.grant_read_write_data(review_role)
         rate_limit_table.grant_read_write_data(review_role)
         secret_arn_action(review_role)
@@ -395,24 +409,3 @@ class LambdaStack(Stack):
             ))
         self.review_fn = make_fn("Review", "review.handler.handler", review_role,
                                  env=review_env)
-
-        # ── dictionary bootstrap (custom resource) ─────────────────────────
-        bootstrap_role = iam.Role(self, "BootstrapRole",
-                                  assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
-        buttons_table.grant_read_write_data(bootstrap_role)
-        audit_table.grant_read_write_data(bootstrap_role)
-        grant_logging(bootstrap_role)
-        grant_kms(bootstrap_role)
-        bootstrap_fn = make_fn("DictionaryBootstrap",
-                               "bootstrap_dictionary.handler.handler",
-                               bootstrap_role, timeout=300,
-                               env={"BUTTONS_TABLE": buttons_table.table_name,
-                                    "AUDIT_TABLE": audit_table.table_name})
-
-        from aws_cdk import CustomResource, custom_resources as cr
-
-        provider = cr.Provider(self, "DictionaryProvider", on_event_handler=bootstrap_fn)
-        CustomResource(self, "DictionarySeed", service_token=provider.service_token,
-                       properties={
-                           "DictionaryVersion": str(config.get("dictionaryVersion", 1)),
-                       })

@@ -3,9 +3,7 @@
 Dry-run by default: prints the row count per table only. Pass --yes to delete.
 
 Wipes every IR-Blaster table so the final button mapping can be reimported
-cleanly by the next deploy's bootstrap:
-
-  digilux-ir-buttons       (dictionary + control/alias/counter rows)
+cleanly for reseeding:
   digilux-ir-manufacturers (manufacturer registry)
   digilux-ir-codes         (approved master rows + catalog markers)
   digilux-ir-submissions   (pending/rejected/approved submission rows)
@@ -32,7 +30,6 @@ CONFIG = json.load(open(os.path.join(INFRA, "config", "dev.json")))
 REGION = CONFIG["region"]
 PREFIX = CONFIG["namePrefix"]
 TABLES = [
-    f"{PREFIX}-buttons",
     f"{PREFIX}-manufacturers",
     f"{PREFIX}-codes",
     f"{PREFIX}-submissions",
@@ -73,9 +70,17 @@ def main() -> int:
     args = ap.parse_args()
     check_account()
     ddb = boto3.resource("dynamodb", region_name=REGION)
+    from botocore.exceptions import ClientError
+
     for name in TABLES:
         table = ddb.Table(name)
-        items = list(scan_all(table))
+        try:
+            items = list(scan_all(table))
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                print(f"{name}: (table does not exist, skipped)")
+                continue
+            raise
         print(f"{name}: {len(items)} rows")
         if not args.yes:
             continue

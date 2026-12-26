@@ -50,7 +50,6 @@ os.environ.setdefault("AWS_REGION", CONFIG["region"])
 os.environ.setdefault("AWS_DEFAULT_REGION", CONFIG["region"])
 os.environ.update(
     CODES_TABLE=f"{PREFIX}-codes",
-    BUTTONS_TABLE=f"{PREFIX}-buttons",
     CONFLICTS_TABLE=f"{PREFIX}-conflicts",
     MANUFACTURERS_TABLE=f"{PREFIX}-manufacturers",
     SUBMISSIONS_TABLE=f"{PREFIX}-submissions",
@@ -267,10 +266,9 @@ def seed_manufacturer(manufacturer: str) -> dict:
                 recorded = submissions.record(
                     user_id=user["sub"], manufacturer=manufacturer,
                     device_type=device_type, model_number=model,
-                    button_id=button, button_code=code,
-                    operation_id=int(entry["operation_id"]),
-                    legacy_code=entry.get("legacy_code"),
-                    device_id=user["device_id"], button_status="KNOWN",
+                    button_name=button, button_id=entry.get("button_id"),
+                    button_code=code,
+                    device_id=user["device_id"],
                 )
                 if recorded.get("already_approved"):
                     counts["approved_skipped"] += 1
@@ -298,10 +296,9 @@ def seed_manufacturer(manufacturer: str) -> dict:
                 recorded = submissions.record(
                     user_id=user["sub"], manufacturer=manufacturer,
                     device_type=device_type, model_number=model,
-                    button_id=button, button_code=code,
-                    operation_id=int(entry["operation_id"]),
-                    legacy_code=entry.get("legacy_code"),
-                    device_id=user["device_id"], button_status="KNOWN",
+                    button_name=button, button_id=entry.get("button_id"),
+                    button_code=code,
+                    device_id=user["device_id"],
                 )
                 if recorded.get("already_approved"):
                     counts["pending_skipped"] += 1
@@ -361,7 +358,7 @@ def remove_legacy(yes: bool) -> int:
     for item in _scan(subs):
         ck = item.get("catalog_key", "")
         brand = ck.split("#", 1)[0]
-        mfr = repository.normalize(item.get("manufacturer", ""))
+        mfr = item.get("brand") or repository.normalize(str(item.get("manufacturer", "")))
         if brand in normalized or mfr in normalized:
             sub_keys.append({"submission_id": item["submission_id"]})
 
@@ -384,7 +381,7 @@ def remove_legacy(yes: bool) -> int:
     conflict_keys = []
     for item in _scan(conflicts):
         ck = item.get("catalog_key", "")
-        mfr = repository.normalize(item.get("manufacturer", ""))
+        mfr = item.get("brand") or repository.normalize(str(item.get("manufacturer", "")))
         if ck.split("#", 1)[0] in normalized or mfr in normalized:
             conflict_keys.append({"conflict_id": item["conflict_id"]})
 

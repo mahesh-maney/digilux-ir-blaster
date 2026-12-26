@@ -12,7 +12,7 @@ Phase 1 computes from the current tables with a short in-process cache; the
 response shape is stable when a materialised aggregates table replaces the
 scans later. Learner/reviewer rates are computed from master rows and rejected
 submissions (approved rows are deleted by design); historical accuracy
-improves as enriched audit events accumulate (submitted_by/queued_at).
+improves as enriched audit events accumulate (submitted_by/last_submitted_at).
 """
 import concurrent.futures
 import os
@@ -24,7 +24,7 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
-from . import device_types, directory, errors, repository, submissions
+from . import device_types, dictionary, directory, errors, repository, submissions
 
 REGION = os.environ.get("AWS_REGION", "ap-south-1")
 _ddb = boto3.resource("dynamodb", region_name=REGION)
@@ -155,12 +155,23 @@ def _rate(numerator, denominator):
     return round(numerator / denominator, 4)
 
 
+def _pending_new_buttons(pending) -> int:
+    """Pending rows whose button_name is not a mapped button for its device type."""
+    total = 0
+    for item in pending:
+        status = dictionary.classify(item.get("button_name", ""),
+                                     submissions.device_type_name(item))["status"]
+        if status != dictionary.KNOWN:
+            total += 1
+    return total
+
+
 def _pending_duplicate_stats(pending):
     groups = Counter()
     for item in pending:
-        key = (repository.normalize(item.get("manufacturer", "")),
-               device_types.canonical(item.get("device_type", "")),
-               item.get("button_id", ""), item.get("code_hash", ""))
+        key = (repository.normalize(submissions.manufacturer_name(item)),
+               submissions.device_type_name(item),
+               item.get("button_name", ""), item.get("code_hash", ""))
         if key[3]:
             groups[key] += 1
     cluster_rows = sum(count for count in groups.values() if count > 1)
@@ -192,7 +203,7 @@ def overview(range_value: str | None = None, include_people: bool = True,
             audit_events = f_audit.result()
 
         # ── pending queue health ──────────────────────────────────────────
-        queued = [item.get("queued_at") or item.get("first_submitted_at")
+        queued = [item.get("last_submitted_at") or item.get("first_submitted_at")
                   for item in pending]
         queued = [q for q in queued if q]
         oldest = min(queued) if queued else None
@@ -212,8 +223,7 @@ def overview(range_value: str | None = None, include_people: bool = True,
         clusters, cluster_rows = _pending_duplicate_stats(pending)
         kpis = {
             "pending_total": len(pending),
-            "pending_new_buttons": sum(1 for i in pending
-                                       if i.get("button_status") == "NEW_BUTTON"),
+            "pending_new_buttons": _pending_new_buttons(pending),
             "pending_duplicate_clusters": clusters,
             "pending_duplicate_rows": cluster_rows,
             "pending_duplicate_share": _rate(cluster_rows, len(pending)),
@@ -338,16 +348,16 @@ def overview(range_value: str | None = None, include_people: bool = True,
 
         status_groups = Counter()
         for item in list(pending) + list(rejected):
-            key = (repository.normalize(item.get("manufacturer", "")),
-                   device_types.canonical(item.get("device_type", "")),
-                   item.get("button_id", ""), item.get("code_hash", ""))
+            key = (repository.normalize(submissions.manufacturer_name(item)),
+                   submissions.device_type_name(item),
+                   item.get("button_name", ""), item.get("code_hash", ""))
             if key[3]:
                 status_groups[key] += 1
         for item in list(pending) + list(rejected):
             user = item.get("user_id") or item.get("first_submitted_by")
-            key = (repository.normalize(item.get("manufacturer", "")),
-                   device_types.canonical(item.get("device_type", "")),
-                   item.get("button_id", ""), item.get("code_hash", ""))
+            key = (repository.normalize(submissions.manufacturer_name(item)),
+                   submissions.device_type_name(item),
+                   item.get("button_name", ""), item.get("code_hash", ""))
             if user and key[3] and status_groups[key] > 1:
                 learners[user]["duplicate_rows"] += 1
 
@@ -402,12 +412,12 @@ def _build_pending_tree(pending):
     """Nested pending counts: manufacturer -> device types -> models."""
     mfr_map = {}
     for item in pending:
-        name = item.get("manufacturer", "")
+        name = submissions.manufacturer_name(item)
         brand = repository.normalize(name)
         mfr = mfr_map.setdefault(brand, {"name": name, "count": 0,
                                           "device_types": {}})
         mfr["count"] += 1
-        dt = device_types.canonical(item.get("device_type", ""))
+        dt = submissions.device_type_name(item)
         node = mfr["device_types"].setdefault(dt, {"name": dt, "count": 0,
                                                    "models": {}})
         node["count"] += 1

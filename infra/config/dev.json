@@ -47,7 +47,6 @@
   "paginationSecret": "digilux-ir-pagination",
   "paginationKeyId": "k1",
   "dictionaryVersion": 3,
-  "dictionaryCacheSeconds": 300,
   "endpointTypes": {
     "AC": 100,
     "TV": 101,
@@ -77,15 +76,6 @@
       "memory": 256,
       "timeout": 15,
       "rateLimitEnabled": true
-    },
-    "conflictnotifier": {
-      "memory": 256,
-      "timeout": 30
-    },
-    "dictionarybootstrap": {
-      "memory": 256,
-      "timeout": 300,
-      "reservedConcurrency": 1
     },
     "review": {
       "memory": 256,

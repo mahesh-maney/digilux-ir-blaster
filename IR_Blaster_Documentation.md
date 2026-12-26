@@ -68,18 +68,17 @@ Reviewer UI ──POST /submissions/{id}/approve──▶ Review Lambda
                                          ▼
                                     master codes table
 App ──GET /codes, POST /codes/download──▶ Codes Lambda ──▶ master + submissions (pending fallback)
-App ──GET catalog routes──▶ Catalog Lambda ──▶ master + manufacturers registry + buttons table
+App ──GET catalog routes──▶ Catalog Lambda ──▶ master + manufacturers registry (+ bundled button mapping)
 ```
 
 ### 2.1 Tables (`digilux-ir-*`, all KMS-encrypted, PITR where data-bearing)
 
 | Table | Key | Purpose |
 |---|---|---|
-| `digilux-ir-codes` (master) | `catalog_key`, `sk` | Codes: `catalog_key = MANUFACTURER#DEVICE_TYPE#MODEL` (normalised), `sk = BUTTON#<BUTTON_ID>`; catalog marker items under `~CATALOG~#…` |
-| `digilux-ir-submissions` | `submission_id` | Transactional review queue (one row per user per model+button); GSIs `status-index` (`review_status`, `queued_at`) and `user-index` (`user_id`, `catalog_key`) |
-| `digilux-ir-buttons` | `button_id` | Button dictionary + aliases + counters (seeded by the bootstrap custom resource) |
+| `digilux-ir-codes` (master) | `catalog_key`, `sk` | Codes: `catalog_key = MANUFACTURER#DEVICE_TYPE#MODEL` (normalised), `sk = BUTTON#<button_name>`; catalog marker items under `~CATALOG~#…` |
+| `digilux-ir-submissions` | `submission_id` | Transactional review queue (one row per user per model+button); GSIs `status-index-v2` (`review_status`, `last_submitted_at`) and `user-index` (`user_id`, `catalog_key`) |
 | `digilux-ir-manufacturers` | `pk`, `sk` | Manufacturer id registry (`~REGISTRY~` / `M#<NAME>`, `I#<id>`, counter `~NEXT-ID~`) |
-| `digilux-ir-audit` | `record_type`, `sk` | Business/security audit trail, 90-day TTL |
+| `digilux-ir-audit` | `record_type`, `sk` | Security (401/403) + business (learn submissions, review decisions) audit trail, 90-day TTL |
 | `digilux-ir-idempotency` | `pk`, `sk` | Idempotency-Key claim/outcome records, 24 h TTL |
 | `digilux-ir-ratelimit` | `pk`, `sk` | Per-identity token buckets, short TTL, self-cleaning |
 
@@ -92,9 +91,8 @@ Imported platform tables (read-only, not created by these stacks):
 |---|---|---|
 | `digilux-ir-catalog` | `catalog.handler` | read codes/buttons; manufacturer registry read + allocate id |
 | `digilux-ir-codes` | `codes.handler` | read codes + buttons; read submissions (pending fallback); manufacturer registry read + repair |
-| `digilux-ir-learn` | `learn.handler` | read/write submissions; **read-only** master codes (already-approved check + transaction guard); buttons read; idempotency; audit; rate limit; device ownership read |
-| `digilux-ir-review` | `review.handler` | read/write codes; read/write submissions; manufacturers; buttons read + put/update (not delete); audit; rate limit |
-| `digilux-ir-dictionarybootstrap` | custom resource | buttons, audit |
+| `digilux-ir-learn` | `learn.handler` | read/write submissions; **read-only** master codes (already-approved check + transaction guard); idempotency; audit; rate limit; device ownership read |
+| `digilux-ir-review` | `review.handler` | read/write codes; read/write submissions; manufacturers; audit; rate limit |
 
 Every Lambda has scoped `logs:CreateLogStream`/`PutLogEvents` (custom roles do
 not get the basic execution policy automatically), KMS encrypt/decrypt for the
@@ -159,22 +157,23 @@ matching is "any of"):
 ### 4.1 Master code item (`digilux-ir-codes`)
 
 - PK `catalog_key = <MANUFACTURER>#<DEVICE_TYPE>#<MODEL>` (normalised upper,
-  separators escaped), SK `sk = BUTTON#<BUTTON_ID>`; **one unique code per
+  separators escaped), SK `sk = BUTTON#<button_name>`; **one unique code per
   model+button** regardless of user or namespace.
-- Attributes: `manufacturer`, `device_type`, `brand`, `model_number`,
-  `button_id`, `operation_id`, `button_code` (whole opaque object),
-  `code_hash`, `namespace`, `legacy_code`, `submission_count`,
-  `created_at`, `updated_at`, `approved_submission_id`, `approved_by`,
-  `approved_at`; user/device audit: `created_by_user_id`, `first_learned_by`,
-  `last_learned_by`, `created_by_device_id`, `device_verified`,
-  `device_thing_name`, `device_site_id`; on replacement:
-  `replaced_code_hash`.
+- Attributes: `manufacturer` (integer `manufacturer_id`), `device_type`
+  (integer endpoint code 100–105), `brand` (normalised uppercase name),
+  `model_number`, `button_name`, `button_id` (integer SA `irCodeValue`),
+  `button_code` (whole opaque object), `code_hash`, `namespace`,
+  `submission_count`, `created_at`, `updated_at`, `approved_by`,
+  `approved_at`; user audit: `created_by_user_id`, `first_learned_by`,
+  `last_learned_by`; on replacement: `replaced_code_hash`.
 - **Catalog markers** written in the same transaction as a model's first
   approved code:
   `~CATALOG~#MANUFACTURERS` / `M#<MFR>`, `~CATALOG~#<MFR>` / `D#<TYPE>`,
   `~CATALOG~#<MFR>#<TYPE>` / `M#<MODEL>`,
   `~CATALOG~#~TYPE~#<TYPE>` / `M#<MFR>` (manufacturers by device type).
   Marker content is derived only from identifiers, so rewrite is idempotent.
+  Marker rows store the same integer `manufacturer`/`device_type` plus
+  `brand`, `model_number`; there is no `entry_type` attribute.
 - `code_hash` = SHA-256 of the canonical serialisation of the **whole**
   `button_code` object (nested keys sorted, numbers normalised). Metadata is
   part of the identity; there is no `raw_signature` and no jitter tolerance.
@@ -183,44 +182,41 @@ matching is "any of"):
 
 - PK `submission_id = sha256(catalog_key + sk + user_id)[:32]`: **one row per
   user per model+button**.
-- Attributes: `catalog_key`, `sk`, `manufacturer`, `device_type`, `brand`,
-  `model_number`, `button_id`, `learned_button_id`, `button_status`,
-  `operation_id` (absent for `NEW_BUTTON`), `button_code`, `code_hash`,
+- Attributes: `catalog_key`, `sk`, `manufacturer` (integer `manufacturer_id`),
+  `device_type` (integer endpoint code 100–105), `brand` (normalised string),
+  `model_number`, `button_name`, `button_id` (integer SA `irCodeValue`),
+  `button_code`, `code_hash`,
   `namespace`, `user_id`, `first_submitted_by`, `last_submitted_by`,
-  `first_submitted_at`, `last_submitted_at`, `queued_at`, `submission_count`
-  (learns by this user for this button), `device_id`, `device_count`,
-  `devices_sample` (up to 50 distinct device ids), `device_verified`,
-  `device_thing_name`, `device_site_id`, `review_status`, `last_rejection`,
+  `first_submitted_at`, `last_submitted_at`, `submission_count`
+  (learns by this user for this button), `device_id`, `device_verified`,
+  `device_thing_name`, `review_status`, `last_rejection`,
   `reviewed_by`, `reviewed_by_name`, `reviewed_at`, `review_note`,
   `expires_at` (REJECTED TTL only).
 - **Statuses: `PENDING` and `REJECTED` only.** There is no `APPROVED` or
   `SUPERSEDED` row: approval deletes the item in the master-write transaction.
-- GSIs: `status-index` (`review_status`, `queued_at`) for review lists;
+- `manufacturer` and `device_type` are stored as integers in all DDB rows;
+  API responses convert them back to canonical names (`"SAMSUNG"`, `"TV"`).
+- GSIs: `status-index-v2` (`review_status`, `last_submitted_at`) for review lists;
   `user-index` (`user_id`, `catalog_key`) for download's pending fallback.
 
-### 4.3 Button dictionary (`digilux-ir-buttons`)
+### 4.3 Button dictionary (code-bundled, no DynamoDB table)
 
-- **232 buttons** imported from the final SA mapping
+- **232 buttons** in the final SA mapping
   (`infra/lambda/ir_shared/button_mapping.json`): AC=34, TV=50, Amplifier=83,
-  Projector=24, Fan=11, DTH=30. Every button is scoped to its device type
-  (there are no `COMMON` seed buttons); the mapping's `irCodeValue` is unique
-  within each device type (AC and Fan intentionally share values 1–6).
-- `button_id` is the cloud's canonical uppercase button key; the API-level
-  integer `button_id` (and stored `legacy_code`/`ir_code_value`) is the
-  mapping's SA `irCodeValue`. `operation_id` is the permanent uint16 internal
-  id: 1–112 preserved for carried-over buttons, 1000+ for new mapping entries,
-  10000+ for review-added buttons.
-- The mapping file is the single source of truth; the bootstrap loads it into
-  the table once per `dictionaryVersion` (currently 3).
-- Learn normally resolves the integer `button_id` (SA `irCodeValue`) within
-  the declared device type to its canonical key. Legacy string names are
-  still accepted for backward compatibility: unknown names become
-  `NEW_BUTTON` submissions, and the reviewer corrects to an existing button
-  (recording alias `~ALIAS~#<learned>` so the next learn maps automatically)
-  or adds a new button with chosen device types.
-- Bootstrap is a versioned migration (control row `~DICTIONARY~`,
-  `dictionaryVersion` in config, downgrade refused, removed buttons
-  deactivated). Never edit a live `operation_id`.
+  Projector=24, Fan=11, DTH=30. Every button is scoped to its device type;
+  `irCodeValue` is unique within each device type (AC and Fan intentionally
+  share values 1–6).
+- `button_name` is the permanent canonical uppercase string key; `button_id`
+  is the integer SA `irCodeValue` (absent for review-added buttons, which no
+  longer exist in this fixed mapping).
+- The mapping is bundled in the Lambda asset and served from memory by
+  `dictionary.py` (`/buttons`, learn lookup, review correction). There is no
+  `digilux-ir-buttons` table, no bootstrap custom resource, no aliases and no
+  reviewer-added buttons.
+- Learn accepts only mapped buttons (`button_id` integer or `button_name`
+  string applicable to the device type); unmapped names are rejected with 422
+  `DGIR003`. A reviewer may correct a submission to another mapped button at
+  approval.
 
 ### 4.4 Device types & manufacturer ids
 
@@ -240,19 +236,19 @@ matching is "any of"):
 
 Request: `Idempotency-Key` header (8–128 `A-Za-z0-9._:-`), body with integer
 `manufacturer` (id from `/manufacturers`), integer `device_type` (endpoint
-code 100–105), `model_number`, integer `button_id` (SA `irCodeValue` for that
-device type, from `button_mapping.json`), `device_id`, optional `namespace`
+code 100–105), `model_number`, **either** integer `button_id` (SA `irCodeValue`
+for that device type, from `button_mapping.json`) **or** string `button_name`
+(canonical learned name), `device_id`, optional `namespace`
 (custom tag, stored upper-case; `GENERAL` when absent), and `button_code`
-(**any non-empty JSON object**). Name forms remain accepted for older
-clients.
+(**any non-empty JSON object**).
 
 Validation applied:
 
 - `manufacturer` id must resolve to a registered manufacturer (else 400
   `DGIR007`); `device_type` endpoint code must resolve to a supported type
-  (else 400 `DGIR006`); `button_id` integer must exist in that device type's
-  mapping (else 422 `DGIR003`); `model_number` format; `namespace` 1–64 of
-  `A-Z0-9_-`; `device_id` safe identifier.
+  (else 400 `DGIR006`); `button_id`/`button_name` must be a mapped button for
+  that device type (else 422 `DGIR003`); `model_number` format; `namespace`
+  1–64 of `A-Z0-9_-`; `device_id` safe identifier.
 - `button_code` has **no inner validation** (no hex/format/RAW/DECODED/frequency/
   bit-length/metadata checks); the whole object is stored as sent. `DGIR002`
   is reserved for compatibility and no longer produced.
@@ -264,9 +260,8 @@ Flow:
    replays with its original status/code/data/message; same key + different
    payload → 409 `DGIR208`). Fingerprint includes the whole `button_code` and
    the namespace tag.
-2. Classify the learned button name against the dictionary: `KNOWN` (directly
-   or via alias, returns the resolved button and `operation_id`) or
-   `NEW_BUTTON` (`operation_id: null`). Never refused.
+2. Resolve the button against the bundled 232-button mapping: its canonical
+   `button_name` and integer `button_id`. Unmapped names are refused (422).
 3. **Already-approved check:** if the master has a row for the resolved
    model+button (any user, any namespace), the learn is ignored with no
    writes: the idempotency outcome is stored and the response is **208** with
@@ -279,53 +274,50 @@ Flow:
 4. Record the submission:
    - New tuple → insert PENDING.
    - Same user + model + button → overwrite the row in place: payload
-     (`button_code`, `code_hash`, `namespace`, `learned_button_id`,
-     `button_status`, `operation_id`/`legacy_code` if present), device fields,
-     `last_submitted_at`, `queued_at`; `submission_count` increments;
-     `submission_id` and `first_submitted_at/by` stay.
+     (`button_code`, `code_hash`, `namespace`, `button_name`, `button_id` if
+     present), device fields, `last_submitted_at`; `submission_count`
+     increments; `submission_id` and `first_submitted_at/by` stay.
    - Existing row `REJECTED` → overwrite and reset to `PENDING`; previous
      review fields move to `last_rejection`.
    - A different user → a separate row (even for identical code).
-   - Device ids are tracked in `device_count`/`devices_sample`.
    - Transaction includes a `ConditionCheck` on the master row
      (`attribute_not_exists(catalog_key)`) so an approval racing the learn
      cancels the learn transaction; the learn then re-checks and returns 208.
    - The idempotency completion is written in the same transaction as the
      submission.
 5. Response **202 `IR_CODE_SUBMITTED`**, `review_status: "PENDING"`, with
-   `submission_id`, canonical button fields (`button_name`, integer
-   `button_id` = SA `irCodeValue`, `operation_id`, `button_status`,
-   `learned_button_name`), `namespace`, `device_id`,
-   `submitted_by_user_id`, `device_verified`, `action`.
+   `submission_id`, `button_name`, integer `button_id` (null when unknown),
+   `namespace`, `device_id`, `submitted_by_user_id`, `device_verified`,
+   `action`.
 
-Audit (`codes:learn` / `SUBMITTED`, `ALREADY_APPROVED` or `REPLAY`), metrics
+Audit (`codes:learn` / `SUBMITTED` only), metrics
 `CodeSubmitted` / `CodeAlreadyApproved`.
 
 ## 6. Review (`/api/v1/ir/submissions…`, reviewer group)
 
 - **List** `GET /submissions?status=PENDING|REJECTED&manufacturer=&device_type=&limit=&next_token=`
-  (names as filters, oldest first by `queued_at` page; filters apply per page).
+  (names as filters, oldest first by `last_submitted_at` page; filters apply per page).
   Summary fields include `submission_id`, `review_status`, `manufacturer`,
-  `device_type`, `model_number`, `button_name`, `operation_id`,
-  `learned_button_name`, `button_status`, `namespace`, `master_comparison`
+  `device_type`, `model_number`, `button_name`, `button_id` (integer or null),
+  `namespace`, `master_comparison`
   (`NO_MASTER` / `SAME_AS_MASTER` / `DIFFERS_FROM_MASTER`), `code_hash`,
   `submitted_by`/`last_submitted_by`/`user_id`, `submission_count`,
-  `device_count`, timestamps, review fields.
-- **Detail** `GET /submissions/{id}` adds `button_code`, `devices_sample`,
+  timestamps, review fields.
+- **Detail** `GET /submissions/{id}` adds `button_code`,
   `review_note`, `last_rejection`, and current `master` (code, hash,
-  approval metadata, `approved_submission_id`). Unknown/approved-deleted →
+  button fields, approval metadata). Unknown/approved-deleted →
   404 `DGIR202`.
 - **Approve** `POST .../approve` body `{note?, replace_master?, namespace?,
-  button_id?, add_device_type?, new_button?}`. In one transaction:
+  button_name?}`. In one transaction:
   - writes the master (`INSERTED`, or `PUT` with condition), or updates
     approval fields (`ALREADY_MASTER`), or replaces it (`REPLACED`, with
     `replaced_code_hash`; any `MASTER_CODE_EXISTS` refusal requires
     `replace_master: true`), plus catalog markers on insert;
-  - applies any button decision: correct to an existing button/alias,
-    `add_device_type`, or `new_button {button_id?, display_name,
-    device_types}` (new `operation_id` from the counter, 409
-    `BUTTON_ALREADY_EXISTS`, 409 `BUTTON_DECISION_REQUIRED`, 422
-    `INVALID_BUTTON_ID`);
+  - applies a button correction: optional `button_name` must be one of the 232
+    mapped buttons applicable to the device type (422 `INVALID_BUTTON_ID`
+    otherwise; a legacy unmapped submission needs a correction or gets 409
+    `BUTTON_DECISION_REQUIRED`); `new_button`/`add_device_type` are not
+    supported;
   - **deletes the submission row** (condition: status PENDING and same
     `code_hash`).
   Response is 200 `IR_SUBMISSION_APPROVED` with the transient item
@@ -341,10 +333,8 @@ Audit (`codes:learn` / `SUBMITTED`, `ALREADY_APPROVED` or `REPLAY`), metrics
 - Namespace: approve body `namespace` overrides; otherwise master gets the
   submission's namespace (`INSERTED`/`REPLACED`) or keeps the master's
   (`ALREADY_MASTER`).
-- Refused state actions (`MASTER_CODE_EXISTS`, `SUBMISSION_ALREADY_REVIEWED`,
-  `SUBMISSION_NOT_FOUND`, `BUTTON_DECISION_REQUIRED`, `BUTTON_ALREADY_EXISTS`)
-  are audited as `codes:review` / `REFUSED` with the reason.
-- Audit approved/rejected; metrics `SubmissionApproved`, `SubmissionRejected`,
+- Refused state actions are logged/metric-counted (`ReviewRefused`), not audited.
+- Audit `codes:review` / `APPROVED` or `REJECTED` only; metrics `SubmissionApproved`, `SubmissionRejected`,
   `MasterReplaced`, `ReviewRefused`.
 
 ## 7. Download & GET `/codes`
@@ -353,8 +343,9 @@ Audit (`codes:learn` / `SUBMITTED`, `ALREADY_APPROVED` or `REPLAY`), metrics
 (read scope) share one retrieval function:
 
 Request fields: integer `manufacturer` id (from `/manufacturers`), integer
-`device_type` endpoint code (100–105), `model_number`, optional `button_id`,
-and for download optional `after_operation_id` cursor.
+`device_type` endpoint code (100–105), `model_number`, optional integer
+`button_id` or string `button_name`, and for download optional
+`after_button_id` cursor.
 
 Selection for caller user = `sub`:
 
@@ -374,12 +365,12 @@ Selection for caller user = `sub`:
    → 400 `DGIR006`.
 
 Response `data`: `manufacturer`, `device_type`, `model_number`,
-`code_set_version: 1`, `total_codes`, `returned_codes`, `after_operation_id`,
-`codes` sorted by `operation_id` (`null` last for pending NEW_BUTTON rows).
+`code_set_version: 1`, `total_codes`, `returned_codes`, `after_button_id`,
+`codes` sorted by `button_id` (`null` last for pending/review-added rows).
 Each code: `button_name`, integer `button_id` (SA `irCodeValue`, null for
-review-added buttons), `operation_id` (may be null), `button_code`,
-`code_hash`, `namespace`. `after_operation_id` keeps codes with
-`operation_id > cursor`. Responses over 5 MB are refused with 413
+review-added buttons), `button_code`,
+`code_hash`, `namespace`. `after_button_id` keeps codes with
+`button_id > cursor`. Responses over 5 MB are refused with 413
 `PAYLOAD_TOO_LARGE` (use `button_id` or the cursor).
 
 ## 8. Catalog endpoints
@@ -487,7 +478,7 @@ Key settings:
 | `auditRetentionDays` | audit table TTL (90) |
 | `idempotencyTtlSeconds`, `idempotencyLeaseSeconds` | idempotency records |
 | `paginationSecret`, `paginationKeyId` | HMAC key for paging tokens (Secrets Manager) |
-| `dictionaryVersion`, `dictionaryCacheSeconds` | button dictionary |
+| `dictionaryVersion` | static bundled button dictionary version |
 | `alertEmails` | alarm email subscriptions; may be empty (no email subscription, no confirmation click needed) |
 | `publishVersions`, `lambdaAliasName` | version + `live` alias |
 | `lambdaSettings` | memory/timeout/reserved concurrency per function |
@@ -561,17 +552,18 @@ Tools:
   native DynamoDB on-demand backups for all seven IR tables and writes their
   ARNs to `infra/.local/backups/`; `--delete --yes` removes them later.
 - `infra/tools/reset_dev_data.py` — dry-run by default; `--yes` wipes every
-  IR-Blaster table (buttons, manufacturers, codes, submissions,
-  audit, idempotency, rate limit). It never touches platform tables. Run it
-  before a deploy to reimport the final mapping cleanly.
+  IR-Blaster table (manufacturers, codes, submissions, audit,
+  idempotency, rate limit). It never touches platform tables.
 
 Logs, audit, metrics: every request through `ir_shared/middleware.py` logs
 structured JSON (route, status, ids/outcome, no code content; payload key
 names only), checks size/content-type, identity, permissions, rate limiting,
-maps errors, audits denials/rate limits and emits EMF metrics under
+maps errors, audits unauthorized (401/403) attempts only and emits EMF metrics under
 `DigiluxIR` with dimensions `{Environment}` and `{Environment, Route}`.
-Business audit rows: `codes:learn` (`SUBMITTED`/`ALREADY_APPROVED`/`REPLAY`),
-`codes:review` (`APPROVED`/`REJECTED`/`REFUSED`), `codes:download` (`SUCCESS`).
+Audit table rows are limited to: SECURITY 401/403 (unauthorized),
+`codes:learn`/`SUBMITTED`, `codes:review`/`APPROVED|REJECTED`.
+Downloads, rate limiting, idempotent replays and refused review attempts are
+not audited.
 Alarms watch errors, throttles, p99 latency and master replacements.
 
 ## 12. Testing
@@ -583,7 +575,7 @@ cd infra
 ```
 
 Suites: `test_acceptance` (rate limiter, code identity),
-`test_bootstrap`, `test_controller_auth` (app routes
+`test_controller_auth` (app routes
 end-to-end + download selection rules), `test_dictionary`, `test_failure_paths`,
 `test_handlers` (handler/shared-module branches), `test_idempotency`,
 `test_middleware` (auth, validation, replay, error envelope),
@@ -604,7 +596,7 @@ Dev Postman collection `infra/postman/digilux-ir-dev.postman_collection.json`
 | 4. App: catalog | manufacturers, device-types (both forms), models, buttons, pages, GET codes |
 | 5. Security and errors | 401/400/403 cases, validation limits |
 | 6. Namespaces | tagged/untagged learns, approve keep/override, GET codes/download namespaces, invalid tag, key reuse |
-| 7. Learned buttons | NEW_BUTTON, decision required, correct/alias, alias learn, 422, new button `ZZ_POSTMAN_TEST` (operation_id ≥ 10000), final GET codes |
+| 7. Learned buttons | unmapped button_name rejected 422, mapped learn, correction to mapped button, GET codes |
 
 Expected: **58 base requests / 118 assertions / 0 failures** (68 requests with
 the seeded 900 pending rows because of review-list pagination); run order
@@ -676,7 +668,7 @@ approval, and all download selection rules.
 | `infra/stacks/review_ui_stack.py` | private S3 bucket/assets for review page + docs |
 | `infra/stacks/alarms_stack.py` | CloudWatch alarms |
 | `infra/lambda/ir_shared/` | shared middleware, errors, validators, repository, submissions, dictionary, ir_code, idempotency, rate limit, audit, metrics, pagination, response, device ownership, device types, config |
-| `infra/lambda/{catalog,codes,learn,review,bootstrap_dictionary}/handler.py` | deployed route/event handlers |
+| `infra/lambda/{catalog,codes,learn,review}/handler.py` | deployed route/event handlers |
 | `infra/openapi/openapi.json` | OpenAPI 3.1 contract |
 | `infra/review_ui/index.html` | review web page (OAuth PKCE, columns, drawer, bulk) |
 | `infra/lambda/ir_shared/button_mapping.json` | final 232-button SA mapping (single source of truth) |

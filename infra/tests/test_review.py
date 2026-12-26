@@ -70,7 +70,6 @@ with mock_aws():
         ("idem", [("pk", "HASH"), ("sk", "RANGE")]),
         ("rate", [("pk", "HASH"), ("sk", "RANGE")]),
         ("manufacturers", [("pk", "HASH"), ("sk", "RANGE")]),
-        ("buttons", [("button_id", "HASH")]),
     ):
         client.create_table(
             TableName=name,
@@ -81,12 +80,12 @@ with mock_aws():
         TableName="submissions",
         KeySchema=[{"AttributeName": "submission_id", "KeyType": "HASH"}],
         AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
-                              for a in ("submission_id", "review_status", "queued_at",
+                              for a in ("submission_id", "review_status", "last_submitted_at",
                                         "user_id", "catalog_key")],
         GlobalSecondaryIndexes=[
-            {"IndexName": "status-index", "KeySchema": [
+            {"IndexName": "status-index-v2", "KeySchema": [
                 {"AttributeName": "review_status", "KeyType": "HASH"},
-                {"AttributeName": "queued_at", "KeyType": "RANGE"}],
+                {"AttributeName": "last_submitted_at", "KeyType": "RANGE"}],
              "Projection": {"ProjectionType": "ALL"}},
             {"IndexName": "user-index", "KeySchema": [
                 {"AttributeName": "user_id", "KeyType": "HASH"},
@@ -95,14 +94,6 @@ with mock_aws():
         ],
         BillingMode="PAY_PER_REQUEST")
     res = boto3.resource("dynamodb", region_name="ap-south-1")
-    from ir_shared.button_dictionary import seed_records
-    with res.Table("buttons").batch_writer() as bw:
-        for rec in seed_records(1):
-            bw.put_item(Item=rec)
-        # The review tests use MUTE as a plain TV button.
-        bw.put_item(Item={"button_id": "MUTE", "operation_id": 9001, "display_name": "Mute",
-                          "category": "TV", "applicable_device_types": ["TV"],
-                          "is_active": True})
 
     import ir_shared.audit as audit
     import ir_shared.errors as errors
@@ -170,11 +161,15 @@ with mock_aws():
         return [a for a in res.Table("audit").scan()["Items"]
                 if a["action"] == "codes:review" and a["outcome"] == outcome]
 
+    from ir_shared import dictionary as _dict
+
     def learn(user, data, button="TV_POWER", model="RM-1", fmt_code=None,
               device=None, namespace="GENERAL"):
+        entry = _dict.lookup(button) or {}
         return subs.record(user_id=user, manufacturer="Acme",
-                           device_type="TV", model_number=model, button_id=button,
-                           button_code=fmt_code or code(data), operation_id=1,
+                           device_type="TV", model_number=model, button_name=button,
+                           button_id=entry.get("button_id"),
+                           button_code=fmt_code or code(data),
                            device_id=device or f"{user}-dev",
                            namespace=namespace)
 
@@ -234,11 +229,10 @@ with mock_aws():
     again = learn("ctrl-a", "00ff00ff")
     check("same user + model + button overwrites the same row",
           again["submission_id"] == sid_a and again["submission_count"] == 2
-          and row(sid_a)["device_count"] == 1 and not again["reopened"], again)
+          and not again["reopened"], again)
     again = learn("ctrl-a", "00ff00ff", device="ctrl-a-dev2")
-    check("a second device for the same user is counted and sampled",
-          again["submission_id"] == sid_a and row(sid_a)["device_count"] == 2
-          and row(sid_a)["devices_sample"] == ["ctrl-a-dev", "ctrl-a-dev2"],
+    check("a second device for the same user updates the same row's device_id",
+          again["submission_id"] == sid_a and row(sid_a)["device_id"] == "ctrl-a-dev2",
           row(sid_a))
     check("first/last submitted by are the user id",
           row(sid_a)["first_submitted_by"] == "ctrl-a"
@@ -287,7 +281,7 @@ with mock_aws():
     # stay focused on the RM-1 rows.
     for item in res.Table("submissions").scan()["Items"]:
         if item.get("model_number") == "DUP-1" or (
-                item.get("model_number") == "RM-1" and item.get("button_id") == "TV_VOLUME_UP"
+                item.get("model_number") == "RM-1" and item.get("button_name") == "TV_VOLUME_UP"
                 and item.get("user_id") == "ctrl-b"):
             res.Table("submissions").delete_item(Key={"submission_id": item["submission_id"]})
 
@@ -311,7 +305,7 @@ with mock_aws():
           and len(rows) == 3, body)
     by_sid = {r["submission_id"]: r for r in rows}
     check("list shows counts and NO_MASTER",
-          by_sid[sid_a]["submission_count"] == 3 and by_sid[sid_a]["device_count"] == 2
+          by_sid[sid_a]["submission_count"] == 3
           and by_sid[sid_a]["master_comparison"] == "NO_MASTER", by_sid[sid_a])
     check("list never returns the code itself", "button_code" not in by_sid[sid_a], by_sid[sid_a])
     check("list shows user ids", by_sid[sid_a]["submitted_by"] == "ctrl-a"
@@ -338,10 +332,9 @@ with mock_aws():
     check("filters are normalised", len(body["data"]["submissions"]) == 3, body)
 
     status, body = call("GET", f"/api/v1/ir/submissions/{sid_a}", sid=sid_a)
-    check("detail includes the code, devices and user",
+    check("detail includes the code, button and user",
           status == 200 and body["data"]["button_code"]["data"] == "00ff00ff"
-          and body["data"]["devices_sample"] == ["ctrl-a-dev", "ctrl-a-dev2"]
-          and body["data"]["device_count"] == 2
+          and body["data"]["button_name"] == "TV_POWER"
           and body["data"]["submitted_by"] == "ctrl-a"
           and body["data"]["master"] is None, body)
     status, body = call("GET", "/api/v1/ir/submissions/" + "0" * 32, sid="0" * 32)
@@ -366,11 +359,12 @@ with mock_aws():
     m = master()
     check("the master now holds the approved code",
           m and m["button_code"]["data"] == "00ff00ff"
-          and m["approved_submission_id"] == sid_a and m["approved_by"] == "reviewer-1"
+          and "approved_submission_id" not in m and m["approved_by"] == "reviewer-1"
           and m["first_learned_by"] == "ctrl-a" and "raw_signature" not in m, m)
-    check("the master records user ids (created/last learned) and the device",
+    check("the master records user ids (created/last learned) and no device fields",
           m["created_by_user_id"] == "ctrl-a" and m["last_learned_by"] == "ctrl-a"
-          and m["created_by_device_id"] == "ctrl-a-dev2", m)
+          and not any(k in m for k in ("created_by_device_id", "device_verified",
+                                       "device_thing_name")), m)
     check("the approved submission row is deleted from the transactional table",
           row(sid_a) is None)
     manufacturers = app_get(catalog_h, "/api/v1/ir/manufacturers", {})[1]["data"]["manufacturers"]
@@ -398,7 +392,7 @@ with mock_aws():
     status, body = call("GET", f"/api/v1/ir/submissions/{sid_b}", sid=sid_b)
     check("detail shows the different master",
           body["data"]["master_comparison"] == "DIFFERS_FROM_MASTER"
-          and body["data"]["master"]["approved_submission_id"] == sid_a, body)
+          and "approved_submission_id" not in body["data"]["master"], body)
 
     status, body = approve(sid_b)
     check("approving over a different master -> 409 MASTER_CODE_EXISTS",
@@ -415,14 +409,15 @@ with mock_aws():
           status == 200 and body["data"]["master_action"] == "REPLACED", body)
     m = master()
     check("the master holds the replacement and the old row is deleted",
-          m["button_code"]["data"] == "11ee11ee" and m["approved_submission_id"] == sid_b
+          m["button_code"]["data"] == "11ee11ee"
+          and "approved_submission_id" not in m
           and m["replaced_code_hash"] == old_hash and row(sid_b) is None, m)
     approvals = [x for x in res.Table("audit").scan()["Items"]
                  if x["action"] == "codes:review" and x["outcome"] == "APPROVED"]
     replaced = [x for x in approvals if x["details"].get("master_action") == "REPLACED"]
     check("the replaced code is kept in the audit trail",
           replaced and replaced[0]["details"]["previous_button_code"]["data"] == "00ff00ff"
-          and replaced[0]["details"]["previous_submission_id"] == sid_a, replaced)
+          and "previous_submission_id" not in replaced[0]["details"], replaced)
 
     # Two users pending the same code: approving both gives ALREADY_MASTER and
     # deletes the second row; the master stays unique.
@@ -434,7 +429,7 @@ with mock_aws():
           status_x == 200 and body_x["data"]["master_action"] == "INSERTED"
           and status_y == 200 and body_y["data"]["master_action"] == "ALREADY_MASTER"
           and row(y["submission_id"]) is None
-          and master("TV_SOURCE", "RM-2")["approved_submission_id"] == y["submission_id"],
+          and master("TV_SOURCE", "RM-2") is not None,
           (body_x, body_y))
 
     # ══ reject ═════════════════════════════════════════════════════════════
@@ -483,47 +478,29 @@ with mock_aws():
     check("rejected list is empty again after reopening",
           status == 200 and body["data"]["submissions"] == [], body)
 
-    # ══ device sample is bounded, count stays exact ════════════════════════
-    many = None
-    for i in range(subs.DEVICE_SAMPLE + 10):
-        many = learn("dev-user", "77887788", button="BACK", model="DEV-1",
-                     device=f"dev-{i:03d}")
-    r = row(many["submission_id"])
-    check("the sample stops at DEVICE_SAMPLE",
-          len(r["devices_sample"]) == subs.DEVICE_SAMPLE, len(r["devices_sample"]))
-    check("device_count stays exact past the sample",
-          r["device_count"] == subs.DEVICE_SAMPLE + 10
-          and many["device_count"] == subs.DEVICE_SAMPLE + 10, r["device_count"])
-    learn("dev-user", "77887788", button="BACK", model="DEV-1", device="dev-000")
-    check("a device beyond the sample is not counted twice",
-          row(many["submission_id"])["device_count"] == subs.DEVICE_SAMPLE + 10)
-    res.Table("submissions").delete_item(Key={"submission_id": many["submission_id"]})
+    # ══ device_id is stored (latest value); counts/samples were removed ═════
+    dev_learn = learn("dev-user", "77887788", button="BACK", model="DEV-1",
+                      device="dev-007")
+    r = row(dev_learn["submission_id"])
+    check("device_id is stored and no device_count/devices_sample exist",
+          r.get("device_id") == "dev-007"
+          and "device_count" not in r and "devices_sample" not in r, r)
+    res.Table("submissions").delete_item(Key={"submission_id": dev_learn["submission_id"]})
 
     gone = learn("ctrl-x", "88778877", button="HOME", model="HOME-1")
     res.Table("submissions").delete_item(Key={"submission_id": gone["submission_id"]})
     back = learn("ctrl-x", "88778877", button="HOME", model="HOME-1")
     check("learning again after the row expired starts a fresh row",
-          back["review_status"] == "PENDING" and back["device_count"] == 1
-          and row(gone["submission_id"])["device_count"] == 1, back)
+          back["review_status"] == "PENDING"
+          and row(gone["submission_id"])["review_status"] == "PENDING", back)
     res.Table("submissions").delete_item(Key={"submission_id": back["submission_id"]})
 
     # ══ logs, metrics and audit of review actions ══════════════════════════
-    refused = audits("REFUSED")
-    reasons = sorted(r["details"]["reason"] for r in refused)
-    check("refused approvals and rejections are audited",
-          reasons.count("MASTER_CODE_EXISTS") == 1
-          and reasons.count("SUBMISSION_ALREADY_REVIEWED") >= 2
-          and "SUBMISSION_NOT_FOUND" in reasons, reasons)
-    mce = [r for r in refused if r["details"]["reason"] == "MASTER_CODE_EXISTS"][0]
-    check("a refusal names the reviewer, submission and attempt",
-          mce["actor"] == "reviewer-1" and mce["details"]["submission_id"] == sid_b
-          and mce["details"]["attempted"] == "APPROVE"
-          and mce["details"]["replace_master"] is False, mce)
-    twice = [r for r in refused if r["details"]["reason"] == "SUBMISSION_ALREADY_REVIEWED"][0]
-    check("an already-reviewed refusal says who reviewed it",
-          twice["details"]["review_status"] and twice["details"]["reviewed_by"], twice)
-    check("a malformed request is not audited as a refusal",
-          all(r["details"]["reason"] != "INVALID_REQUEST" for r in refused))
+    check("refused review attempts are not audited",
+          audits("REFUSED") == [], audits("REFUSED"))
+    check("downloads are not audited",
+          not any(a.get("action") == "codes:download"
+                  for a in res.Table("audit").scan()["Items"]))
     approved_logs = logged("submission approved")
     check("approvals are logged with submission and master_action",
           {(line["submission_id"], line["master_action"]) for line in approved_logs}
@@ -533,11 +510,11 @@ with mock_aws():
               for line in LOG), [line for line in LOG if "00ff00ff" in json.dumps(line)][:1])
     check("rejections are logged", any(line["submission_id"] == sid_c
                                        for line in logged("submission rejected")))
-    check("refusals are logged", len(logged("review refused")) == len(refused))
+    check("refusals are logged", len(logged("review refused")) >= 1)
     check("review metrics are emitted",
           metric_count("SubmissionApproved") >= 3 and metric_count("MasterReplaced") >= 1
           and metric_count("SubmissionRejected") >= 1
-          and metric_count("ReviewRefused") == len(refused),
+          and metric_count("ReviewRefused") >= 1,
           {n: metric_count(n) for n in ("SubmissionApproved", "MasterReplaced",
                                         "SubmissionRejected", "ReviewRefused")})
     check("audit rows expire after the configured audit retention",
@@ -547,8 +524,8 @@ with mock_aws():
     # ══ more review edges ══════════════════════════════════════════════════
     # Replacing a master that had no submission row of its own.
     repo.upsert_code(controller_id="SEED", request_id="seed-1", manufacturer="Acme",
-                     device_type="TV", model_number="RM-5", button_id="TV_POWER",
-                     button_code=code("abababab"), operation_id=1)
+                     device_type="TV", model_number="RM-5", button_name="TV_POWER",
+                     button_code=code("abababab"))
     seeded = learn("ctrl-a", "cdcdcdcd", model="RM-5")
     check("a seeded master makes a later learn already_approved",
           seeded == {"already_approved": True}, seeded)
@@ -580,11 +557,11 @@ with mock_aws():
 
     # Learning a PENDING code again refreshes its queue position and payload;
     # a rejected code reopened goes to the back.
-    before = row(sid_c)["queued_at"]
+    before = row(sid_c)["last_submitted_at"]
     time.sleep(0.01)
     learn("ctrl-d", "45ee45ee", model="REJ-1")
-    check("learning a pending code again refreshes queued_at and payload",
-          row(sid_c)["queued_at"] > before
+    check("learning a pending code again refreshes last_submitted_at and payload",
+          row(sid_c)["last_submitted_at"] > before
           and row(sid_c)["button_code"]["data"] == "45ee45ee", row(sid_c))
     reject(sid_c, reason="still wrong")
     time.sleep(0.01)
@@ -602,7 +579,7 @@ with mock_aws():
           status == 200 and len(body["data"]["submissions"]) == 100
           and all(r["master_comparison"] for r in body["data"]["submissions"]), status)
     keys = [{"catalog_key": f"K{i}", "sk": "BUTTON#X", "manufacturer": "m",
-             "device_type": "TV", "model_number": "m", "button_id": "X"} for i in range(150)]
+             "device_type": "TV", "model_number": "m", "button_name": "X"} for i in range(150)]
     calls_made, real_batch = [0], repo._ddb.batch_get_item
 
     def _batch(**kw):
@@ -656,9 +633,9 @@ with mock_aws():
     check("a DynamoDB failure during reject -> 500, nothing rejected",
           status == 500 and row(broken["submission_id"])["review_status"] == "PENDING",
           status)
-    check("dependency failures are not audited as refusals",
-          all(r["details"]["submission_id"] != broken["submission_id"]
-              for r in audits("REFUSED")))
+    check("dependency failures write no review audit",
+          all((a.get("details") or {}).get("submission_id") != broken["submission_id"]
+              for a in res.Table("audit").scan()["Items"]))
 
     # ══ bulk review ═════════════════════════════════════════════════════════
     def bulk(body, **kw):
@@ -666,8 +643,8 @@ with mock_aws():
 
     new_a = learn("bulk-a", "B0000001", button="TV_POWER", model="BULK-1")["submission_id"]
     new_b = learn("bulk-b", "B0000002", button="TV_SOURCE", model="BULK-1")["submission_id"]
-    base = learn("bulk-a", "B0000003", button="MUTE", model="BULK-1")["submission_id"]
-    differs = learn("bulk-c", "B0000004", button="MUTE", model="BULK-1")["submission_id"]
+    base = learn("bulk-a", "B0000003", button="TV_MUTE", model="BULK-1")["submission_id"]
+    differs = learn("bulk-c", "B0000004", button="TV_MUTE", model="BULK-1")["submission_id"]
     done_already = learn("bulk-a", "B0000005", button="TV_VOLUME_UP", model="BULK-1")["submission_id"]
     approve(base)
     reject(done_already, "bad capture")
@@ -699,7 +676,7 @@ with mock_aws():
           results[differs]["ok"] is False
           and results[differs]["code"] == errors.ERRORS["MASTER_CODE_EXISTS"].wire_code
           and row(differs)["review_status"] == "PENDING"
-          and master(button="MUTE", model="BULK-1")["code_hash"]
+          and master(button="TV_MUTE", model="BULK-1")["code_hash"]
           == repo.code_hash(code("B0000003")),
           results[differs])
     check("bulk approve reports an already-reviewed submission",
@@ -792,7 +769,7 @@ with mock_aws():
     check("removing a viewer from config takes their access away", status == 403, status)
 
     # ══ races ══════════════════════════════════════════════════════════════
-    d = learn("race-a", "44bb44bb", button="MUTE", model="RACE-1")
+    d = learn("race-a", "44bb44bb", button="TV_MUTE", model="RACE-1")
     real_get = subs.get
     subs.get = lambda sid: {**real_get(sid), "review_status": "PENDING"}
     res.Table("submissions").update_item(
@@ -810,7 +787,7 @@ with mock_aws():
           status == 409 and body["code"] == errors.ERRORS["SUBMISSION_ALREADY_REVIEWED"].wire_code, body)
     subs.get = real_get
 
-    e = learn("race-a", "55aa55aa", button="MUTE", model="RACE-2")
+    e = learn("race-a", "55aa55aa", button="TV_MUTE", model="RACE-2")
     real_codes_table = repo.codes_table
 
     class _StaleRead:
@@ -824,7 +801,7 @@ with mock_aws():
     repo.codes_table = real_codes_table
     check("a master written mid-approval -> 503, nothing half-written",
           status == 503 and row(e["submission_id"])["review_status"] == "PENDING"
-          and master(button="MUTE", model="RACE-2")["code_hash"] == "other", body)
+          and master(button="TV_MUTE", model="RACE-2")["code_hash"] == "other", body)
 
     # Learn retries when the transaction cancels, then gives up cleanly.
     real_tx = subs._ddb.meta.client.transact_write_items
@@ -834,7 +811,7 @@ with mock_aws():
                                      "Message": "x"}}, "TransactWriteItems")
     subs._ddb.meta.client.transact_write_items = _always_cancel
     try:
-        learn("race-a", "66996699", button="MUTE", model="RACE-3")
+        learn("race-a", "66996699", button="TV_MUTE", model="RACE-3")
         outcome = None
     except Exception as exc:  # noqa: BLE001
         outcome = getattr(exc, "code", type(exc).__name__)
@@ -845,9 +822,9 @@ with mock_aws():
     # A learn racing an approval: the master appears before the learn's
     # transaction commits; the transaction's ConditionCheck cancels it and the
     # learn reports already_approved instead of creating a duplicate row.
-    race_master = learn("race-u1", "aaaa0001", button="MUTE", model="RACE-4")
+    race_master = learn("race-u1", "aaaa0001", button="TV_MUTE", model="RACE-4")
     approve(race_master["submission_id"])
-    late = learn("race-u2", "aaaa0002", button="MUTE", model="RACE-4")
+    late = learn("race-u2", "aaaa0002", button="TV_MUTE", model="RACE-4")
     check("a learn for an already-approved button is ignored (already_approved)",
           late == {"already_approved": True}, late)
     check("no submission was created for the ignored learn",
@@ -902,8 +879,8 @@ with mock_aws():
     # A master written without a namespace (before this feature) reads as GENERAL.
     res.Table("codes").put_item(Item={
         "catalog_key": repo.catalog_key("Acme", "TV", "NS-OLD"), "sk": repo.item_sk("TV_POWER"),
-        "manufacturer": "Acme", "device_type": "TV", "brand": "ACME", "model_number": "NS-OLD",
-        "button_id": "TV_POWER", "operation_id": 1, "button_code": code("ns0000aa"),
+        "manufacturer": 1, "device_type": 101, "brand": "ACME", "model_number": "NS-OLD",
+        "button_name": "TV_POWER", "button_id": 35, "button_code": code("ns0000aa"),
         "code_hash": repo.code_hash(code("ns0000aa"))})
     check("namespace: legacy master codes read as GENERAL",
           served_ns("NS-OLD") == {"TV_POWER": "GENERAL"})
@@ -916,8 +893,8 @@ with mock_aws():
     old_a = ns_learn("ns-u1", "ns0000aa", "NS-OLD", button="TV_SOURCE")
     old_b = ns_learn("ns-u2", "ns0000aa", "NS-OLD", button="TV_SOURCE")
     res.Table("codes").put_item(Item={
-        **master(model="NS-OLD"), "sk": repo.item_sk("TV_SOURCE"), "button_id": "TV_SOURCE",
-        "namespace": "ACME"})
+        **master(model="NS-OLD"), "sk": repo.item_sk("TV_SOURCE"), "button_name": "TV_SOURCE",
+        "button_id": 39, "namespace": "ACME"})
     approve(old_a["submission_id"])
     status, body = approve(old_b["submission_id"])
     check("namespace: same code approved again keeps the master's tag",
@@ -929,9 +906,9 @@ with mock_aws():
     old_d = ns_learn("ns-u4", "ns0000ab", "NS-OLD2", button="TV_SOURCE")
     res.Table("codes").put_item(Item={
         "catalog_key": repo.catalog_key("Acme", "TV", "NS-OLD2"),
-        "sk": repo.item_sk("TV_SOURCE"), "manufacturer": "Acme", "device_type": "TV",
-        "brand": "ACME", "model_number": "NS-OLD2", "button_id": "TV_SOURCE",
-        "operation_id": 1, "button_code": code("ns0000ab"),
+        "sk": repo.item_sk("TV_SOURCE"), "manufacturer": 1, "device_type": 101,
+        "brand": "ACME", "model_number": "NS-OLD2", "button_name": "TV_SOURCE",
+        "button_id": 39, "button_code": code("ns0000ab"),
         "code_hash": repo.code_hash(code("ns0000ab")), "namespace": "ACME"})
     approve(old_c["submission_id"], namespace="GENERAL")
     status, body = approve(old_d["submission_id"])
@@ -976,247 +953,135 @@ with mock_aws():
           and body["data"]["succeeded"] == 2
           and served_ns("NS-9", sub="ns-u9") == {"TV_POWER": "ACME", "TV_SOURCE": "ACME"}, body)
 
-    # ══ learned button names: reviewer corrects or adds ═══════════════════
+    # ══ learned button names: correction-only against the mapped 232 ════════
     import ir_shared.dictionary as dictionary
-    from ir_shared.button_dictionary import REVIEW_OPERATION_ID_BASE
 
     def btn_learn(user, data, model, name, device_type="TV"):
         name = validators.canonical_button(name)
         found = dictionary.classify(name, device_type)
         return subs.record(user_id=user, manufacturer="Acme",
                            device_type=device_type, model_number=model,
+                           button_name=found["button_name"],
                            button_id=found["button_id"], button_code=code(data),
-                           operation_id=found["operation_id"], learned_button_id=name,
-                           button_status=found["status"],
                            device_id=f"{user}-dev")["submission_id"]
-
-    def button_row(name):
-        return res.Table("buttons").get_item(Key={"button_id": name}).get("Item")
 
     def served_buttons(model, device_type="TV"):
         status, body = app_get(codes_h, "/api/v1/ir/codes",
                                {"manufacturer": ACME,
                                 "device_type": str(device_types.endpoint_type(device_type)),
                                 "model_number": model})
-        return {c["button_name"]: c["operation_id"] for c in body["data"]["codes"]} \
+        return {c["button_name"]: c["button_id"] for c in body["data"]["codes"]} \
             if status == 200 else status
 
-    check("button names are normalised: 'power btn' -> POWER_BTN",
-          validators.canonical_button(" power-btn ") == "POWER_BTN"
-          and validators.canonical_button("Power  Btn") == "POWER_BTN")
     found = dictionary.classify("TV_POWER", "TV")
-    check("a dictionary button classifies KNOWN", found["status"] == "KNOWN"
-          and found["operation_id"] == 1, found)
-    check("an unknown name classifies NEW_BUTTON without an operation_id",
-          dictionary.classify("PWR", "TV") == {"button_id": "PWR", "operation_id": None,
-                                                "status": "NEW_BUTTON", "via_alias": False,
-                                                "legacy_code": None})
-    check("a button for another device type classifies NEW_BUTTON",
-          dictionary.classify("MUTE", "AC")["status"] == "NEW_BUTTON")
+    check("a mapped button classifies KNOWN with its integer button_id",
+          found["status"] == "KNOWN" and found["button_name"] == "TV_POWER"
+          and found["button_id"] == 35, found)
+    unknown = dictionary.classify("PWR", "TV")
+    check("an unmapped name classifies NEW_BUTTON without a button_id",
+          unknown["status"] == "NEW_BUTTON" and unknown["button_name"] == "PWR"
+          and unknown["button_id"] is None, unknown)
+    check("a button for another device type is not applicable",
+          dictionary.classify("AC_TURN_OFF", "TV")["status"] == "NEW_BUTTON")
 
+    # A legacy/unknown pending row can only be corrected to a mapped button.
     sid = btn_learn("btn-u1", "bt000001", "BT-1", "pwr")
     item = row(sid)
-    check("NEW_BUTTON row: learned name kept, no operation_id",
-          item["button_status"] == "NEW_BUTTON" and item["learned_button_id"] == "PWR"
-          and "operation_id" not in item, item)
+    check("unknown row: button_name kept, no button_id",
+          item["button_name"] == "PWR" and "button_id" not in item, item)
     status, body = call("GET", f"/api/v1/ir/submissions/{sid}", sid=sid)
-    check("detail shows button_status, learned name and null operation_id",
-          status == 200 and body["data"]["button_status"] == "NEW_BUTTON"
-          and body["data"]["learned_button_name"] == "PWR"
-          and body["data"]["operation_id"] is None, body)
-    status, body = call("GET", "/api/v1/ir/submissions", query={"limit": "100"})
-    check("the list serves a NEW_BUTTON row (null operation_id) without failing",
-          status == 200, body)
+    check("detail shows button_name PWR and null button_id",
+          status == 200 and body["data"]["button_name"] == "PWR"
+          and body["data"]["button_id"] is None, body)
 
     status, body = approve(sid)
-    check("approve NEW_BUTTON without a decision -> 409 BUTTON_DECISION_REQUIRED",
+    check("approve unknown button without a correction -> 409 BUTTON_DECISION_REQUIRED",
           status == 409 and body["code"] == errors.ERRORS["BUTTON_DECISION_REQUIRED"].wire_code
-          and body["details"]["learned_button_name"] == "PWR"
+          and body["details"]["button_name"] == "PWR"
           and row(sid)["review_status"] == "PENDING" and served_buttons("BT-1") == {}, body)
-    check("the refusal is audited",
-          any(a["details"].get("submission_id") == sid
-              and a["details"].get("reason") == "BUTTON_DECISION_REQUIRED"
-              for a in audits("REFUSED")))
 
-    for bad, why in (({"button_id": "NOT_A_BUTTON"}, "unknown button_id -> 422"),
-                     ({"button_id": "TEMP_UP"}, "a button for another type -> 422")):
+    for bad, why in (({"button_name": "NOT_A_MAPPED_BUTTON"}, "unknown button_name -> 422"),
+                     ({"button_name": "AC_TURN_OFF"}, "a button for another type -> 422")):
         status, body = approve(sid, **bad)
-        check(f"correct: {why}", status == 422 and body["code"] == errors.ERRORS["INVALID_BUTTON_ID"].wire_code
+        check(f"correct: {why}", status == 422
+              and body["code"] == errors.ERRORS["INVALID_BUTTON_ID"].wire_code
               and row(sid)["review_status"] == "PENDING", body)
-    for bad, field in (({"button_id": "TV_POWER", "new_button": {}}, "new_button"),
-                       ({"add_device_type": True}, "add_device_type"),
-                       ({"add_device_type": "yes", "button_id": "TV_POWER"}, "add_device_type"),
-                       ({"new_button": "x"}, "new_button"),
-                       ({"new_button": {"device_types": ["TV"]}}, "new_button.display_name"),
-                       ({"new_button": {"display_name": "P", "device_types": []}},
-                        "new_button.device_types"),
-                       ({"new_button": {"display_name": "P", "device_types": ["TV1"]}},
-                        "new_button.device_types"),
-                       ({"new_button": {"display_name": "P", "device_types": ["AC"]}},
-                        "new_button.device_types"),
-                       ({"button_id": "a*b"}, "button_id")):
+    for bad in ({"new_button": {"display_name": "X", "device_types": ["TV"]}},
+                {"add_device_type": True}):
+        field = next(iter(bad))
         status, body = approve(sid, **bad)
-        check(f"approve refuses {bad} -> 400 on {field}",
+        check(f"approve refuses unsupported {field} -> 400 on {field}",
               status == 400 and body["details"].get("field") == field, body)
+    status, body = approve(sid, button_name="a*b")
+    check("approve refuses malformed button_name -> 400",
+          status == 400 and body["details"].get("field") == "button_name", body)
 
-    # Correct to an existing button: code goes in under it, alias remembered.
-    status, body = approve(sid, button_id="tv_power")
-    check("correct PWR -> TV_POWER: approved under the corrected button",
+    # Correct to a mapped button: the code is saved under it.
+    status, body = approve(sid, button_name="tv_power")
+    check("correct PWR -> TV_POWER: approved under the mapped button",
           status == 200 and body["data"]["button_name"] == "TV_POWER"
-          and body["data"]["operation_id"] == 1 and body["data"]["learned_button_name"] == "PWR"
+          and body["data"]["button_id"] == 35
           and body["data"]["button_decision"] == "CORRECTED"
           and body["data"]["master_action"] == "INSERTED", body)
-    check("the master holds it at TV_POWER with operation_id 1",
-          master("TV_POWER", "BT-1")["operation_id"] == 1
-          and master("PWR", "BT-1") is None and served_buttons("BT-1") == {"TV_POWER": 1})
-    check("the corrected submission row is deleted",
-          row(sid) is None)
-    alias = button_row(dictionary.ALIAS_PREFIX + "PWR")
-    check("an alias PWR -> TV_POWER is recorded",
-          alias and alias["target_button_id"] == "TV_POWER"
-          and alias["created_by"] == "reviewer-1" and alias["created_from_submission"] == sid,
-          alias)
+    check("the master holds it at TV_POWER with button_id 35",
+          master("TV_POWER", "BT-1")["button_id"] == 35
+          and master("PWR", "BT-1") is None and served_buttons("BT-1") == {"TV_POWER": 35})
+    check("the corrected submission row is deleted", row(sid) is None)
     check("the approval audit records the correction",
           any(a["details"].get("submission_id") == sid
-              and a["details"].get("learned_button_name") == "PWR"
               and a["details"].get("button_name") == "TV_POWER"
               and a["details"].get("button_decision") == "CORRECTED"
               for a in audits("APPROVED")))
 
-    # The next learn of PWR maps itself.
-    found = dictionary.classify("PWR", "TV")
-    check("after the correction, PWR classifies KNOWN as TV_POWER via the alias",
-          found == {"button_id": "TV_POWER", "operation_id": 1, "status": "KNOWN",
-                    "via_alias": True, "legacy_code": 35}, found)
-    sid2 = btn_learn("btn-u2", "bt000002", "BT-2", "PWR")
-    check("a later PWR learn is KNOWN and stored under TV_POWER",
-          row(sid2)["button_id"] == "TV_POWER" and row(sid2)["learned_button_id"] == "PWR"
-          and row(sid2)["button_status"] == "KNOWN")
+    # A mapped name approves with AS_LEARNED.
+    sid2 = btn_learn("btn-u2", "bt000002", "BT-2", "TV_SOURCE")
     status, body = approve(sid2)
-    check("it approves without a decision (decision CORRECTED by alias)",
-          status == 200 and body["data"]["button_decision"] == "CORRECTED"
-          and master("TV_POWER", "BT-2") is not None, body)
-    check("the alias is scoped to the button's device type (TV_POWER is TV-only)",
-          dictionary.classify("PWR", "TV")["status"] == "KNOWN"
-          and dictionary.classify("PWR", "AC")["status"] == "NEW_BUTTON")
+    check("a mapped button approves without a decision (AS_LEARNED)",
+          status == 200 and body["data"]["button_decision"] == "AS_LEARNED"
+          and body["data"]["button_id"] == 39
+          and master("TV_SOURCE", "BT-2") is not None, body)
 
-    # A conflicting master at the corrected button is still caught.
-    clash = btn_learn("btn-u3", "bt0000ff", "BT-1", "POWER BUTTON")
-    status, body = approve(clash, button_id="TV_POWER")
-    check("correcting onto a button with a different master -> 409 MASTER_CODE_EXISTS",
-          status == 409 and body["code"] == errors.ERRORS["MASTER_CODE_EXISTS"].wire_code
-          and row(clash)["button_id"] == "POWER_BUTTON"
-          and button_row(dictionary.ALIAS_PREFIX + "POWER_BUTTON") is None, body)
+    # An unmapped pending row can be rejected.
+    sid3 = btn_learn("btn-u3", "bt000003", "BT-3", "MYSTERY KEY")
+    status, body = reject(sid3, reason="not a mapped button")
+    check("an unmapped submission can be rejected",
+          status == 200 and body["data"]["review_status"] == "REJECTED" and row(sid3), body)
 
-    # Approve as a new button.
-    sid3 = btn_learn("btn-u4", "bt000003", "BT-3", "Hotstar")
-    status, body = approve(sid3, new_button={"display_name": "Hotstar",
-                                             "device_types": ["tv", "DTH"]})
-    check("approve as a new button -> HOTSTAR gets the first review operation_id",
-          status == 200 and body["data"]["button_name"] == "HOTSTAR"
-          and body["data"]["operation_id"] == REVIEW_OPERATION_ID_BASE
-          and body["data"]["button_decision"] == "NEW_BUTTON_CREATED", body)
-    nb = button_row("HOTSTAR")
-    check("the dictionary row is active, marked REVIEW, for the chosen types",
-          nb and nb["origin"] == "REVIEW" and nb["is_active"] is True
-          and nb["applicable_device_types"] == ["DTH", "TV"] and nb["display_name"] == "Hotstar"
-          and nb["created_by"] == "reviewer-1" and nb["created_from_submission"] == sid3, nb)
-    check("no alias when the name is unchanged",
-          button_row(dictionary.ALIAS_PREFIX + "HOTSTAR") is None)
-    check("the code downloads with the new operation_id",
-          served_buttons("BT-3") == {"HOTSTAR": REVIEW_OPERATION_ID_BASE})
-    dictionary.forget_cache()
-    stb_buttons = dictionary.for_device_type("DTH")
-    check("the dictionary offers HOTSTAR for DTH",
-          any(b["button_name"] == "HOTSTAR" for b in stb_buttons), stb_buttons)
-    check("the next HOTSTAR learn is KNOWN", dictionary.classify("hotstar".upper(), "DTH")
-          ["status"] == "KNOWN")
-
-    sid4 = btn_learn("btn-u5", "bt000004", "BT-4", "ZEE FIVE")
-    status, body = approve(sid4, new_button={"button_id": "zee 5",
-                                             "display_name": "ZEE5",
-                                             "device_types": ["TV"]})
-    check("a new button can be renamed: ZEE_FIVE -> ZEE_5, next id, alias kept",
-          status == 200 and body["data"]["button_name"] == "ZEE_5"
-          and body["data"]["operation_id"] == REVIEW_OPERATION_ID_BASE + 1
-          and button_row(dictionary.ALIAS_PREFIX + "ZEE_FIVE")["target_button_id"]
-          == "ZEE_5", body)
-
-    sid5 = btn_learn("btn-u6", "bt000005", "BT-5", "HOTSTAR", device_type="AC")
-    status, body = approve(sid5, new_button={"display_name": "Hotstar", "device_types": ["AC"]})
-    check("adding a name that already exists -> 409 BUTTON_ALREADY_EXISTS",
-          status == 409 and body["code"] == errors.ERRORS["BUTTON_ALREADY_EXISTS"].wire_code
-          and row(sid5)["review_status"] == "PENDING", body)
-    status, body = approve(sid5, button_id="HOTSTAR")
-    check("correcting to a button not for this type, without add_device_type -> 422",
-          status == 422 and body["code"] == errors.ERRORS["INVALID_BUTTON_ID"].wire_code, body)
-    status, body = approve(sid5, button_id="HOTSTAR", add_device_type=True)
-    check("add_device_type extends HOTSTAR to AC and approves",
-          status == 200 and body["data"]["button_decision"] == "DEVICE_TYPE_ADDED"
-          and button_row("HOTSTAR")["applicable_device_types"] == ["DTH", "TV", "AC"]
-          and button_row("HOTSTAR")["operation_id"] == REVIEW_OPERATION_ID_BASE, body)
-
-    # Bulk skips submissions that need a button decision.
-    pending_new = btn_learn("btn-u7", "bt000006", "BT-6", "MYSTERY KEY")
-    plain = btn_learn("btn-u8", "bt000007", "BT-6", "TV_POWER")
+    # Bulk approve: an unmapped row fails with BUTTON_DECISION_REQUIRED, a mapped one approves.
+    pending_unknown = btn_learn("btn-u4", "bt000004", "BT-4", "MYSTERY KEY")
+    plain = btn_learn("btn-u5", "bt000005", "BT-4", "TV_POWER")
     status, body = call("POST", "/api/v1/ir/submissions/bulk",
-                        body={"action": "approve", "submission_ids": [pending_new, plain]})
+                        body={"action": "approve", "submission_ids": [pending_unknown, plain]})
     by_sid = {r["submission_id"]: r for r in body["data"]["results"]}
-    check("bulk approve: NEW_BUTTON -> BUTTON_DECISION_REQUIRED, the known one approves",
-          status == 200 and by_sid[pending_new]["code"] == errors.ERRORS["BUTTON_DECISION_REQUIRED"].wire_code
-          and by_sid[plain]["ok"] and row(pending_new)["review_status"] == "PENDING"
+    check("bulk approve: unmapped -> BUTTON_DECISION_REQUIRED, mapped approves",
+          status == 200 and by_sid[pending_unknown]["code"] == errors.ERRORS["BUTTON_DECISION_REQUIRED"].wire_code
+          and by_sid[plain]["ok"] and row(pending_unknown)["review_status"] == "PENDING"
           and row(plain) is None, body)
-    for field, value in (("button_id", "TV_POWER"), ("new_button", {"display_name": "x"}),
+    for field, value in (("button_name", "TV_POWER"), ("new_button", {"display_name": "x"}),
                          ("add_device_type", True)):
         status, body = call("POST", "/api/v1/ir/submissions/bulk",
-                            body={"action": "approve", "submission_ids": [pending_new],
+                            body={"action": "approve", "submission_ids": [pending_unknown],
                                   field: value})
         check(f"bulk refuses {field}", status == 400
               and body["details"]["field"] == field, body)
-
-    # Two reviewers adding buttons at once: the counter guards the id.
-    a_btn = btn_learn("btn-u9", "bt000008", "BT-7", "RACE ONE")
-    b_btn = btn_learn("btn-u10", "bt000009", "BT-7", "RACE TWO")
-    res.Table("buttons").update_item(
-        Key={"button_id": dictionary.COUNTER_PK}, UpdateExpression="SET next_operation_id = :n",
-        ExpressionAttributeValues={":n": REVIEW_OPERATION_ID_BASE + 2})
-    original = dictionary.new_button_writes
-
-    def stale(*args, **kw):
-        op_id, writes = original(*args, **kw)
-        res.Table("buttons").update_item(
-            Key={"button_id": dictionary.COUNTER_PK},
-            UpdateExpression="SET next_operation_id = :n",
-            ExpressionAttributeValues={":n": op_id + 1})
-        return op_id, writes
-
-    dictionary.new_button_writes = stale
-    status, body = approve(a_btn, new_button={"display_name": "Race one", "device_types": ["TV"]})
-    dictionary.new_button_writes = original
-    check("a lost operation_id race -> 503, nothing written",
-          status == 503 and row(a_btn)["review_status"] == "PENDING"
-          and button_row("RACE_ONE") is None and master("RACE_ONE", "BT-7") is None, body)
-    status, body = approve(a_btn, new_button={"display_name": "Race one", "device_types": ["TV"]})
-    status2, body2 = approve(b_btn, new_button={"display_name": "Race two", "device_types": ["TV"]})
-    check("retries take distinct ids",
-          status == 200 and status2 == 200
-          and body["data"]["operation_id"] != body2["data"]["operation_id"], (body, body2))
+    res.Table("submissions").delete_item(Key={"submission_id": pending_unknown})
 
     # ══ approval-time field corrections ═══════════════════════════════════
     corr_sid = learn("corr-u1", "cc000001", model="RM-COR")["submission_id"]
     status, body = approve(corr_sid, manufacturer="Corp", device_type="PROJECTOR",
                            model_number="PROJ-100", namespace="beta",
-                           button_id="PROJECTOR_POWER")
+                           button_name="PROJECTOR_POWER")
     check("approve applies manufacturer/device_type/model_number/namespace corrections",
-          status == 200 and body["data"]["manufacturer"] == "Corp"
+          status == 200 and body["data"]["manufacturer"] == "CORP"
           and body["data"]["device_type"] == "PROJECTOR"
           and body["data"]["model_number"] == "PROJ-100"
           and body["data"]["namespace"] == "BETA", body)
     corr_master = repo.get_code("Corp", "PROJECTOR", "PROJ-100", "PROJECTOR_POWER")
     check("corrections write the master at the corrected target, not the original",
           corr_master is not None
-          and corr_master["manufacturer"] == "Corp"
-          and corr_master["device_type"] == "PROJECTOR"
+          and corr_master["manufacturer"] == repo.ensure_manufacturer("Corp")
+          and corr_master["brand"] == "CORP"
+          and corr_master["device_type"] == 103
           and corr_master["model_number"] == "PROJ-100"
           and corr_master["created_by_user_id"] == "corr-u1"
           and corr_master["button_code"]["data"] == "cc000001"
@@ -1229,7 +1094,7 @@ with mock_aws():
                   if a.get("details", {}).get("submission_id") == corr_sid]
     check("audit keeps original values alongside the corrections",
           corr_audit and corr_audit[-1]["details"].get("corrections") == {
-              "manufacturer": {"from": "Acme", "to": "Corp"},
+              "manufacturer": {"from": "ACME", "to": "Corp"},
               "device_type": {"from": "TV", "to": "PROJECTOR"},
               "model_number": {"from": "RM-COR", "to": "PROJ-100"},
           }, corr_audit[-1] if corr_audit else None)
@@ -1319,14 +1184,14 @@ with mock_aws():
     check("stats overview embeds the pending drill-down tree",
           overview_tree.get("view") == "pending"
           and overview_tree.get("total") == kpis_data.get("pending_total")
-          and any(m.get("name") == "Acme"
+          and any(m.get("name") == "ACME"
                   for m in overview_tree.get("manufacturers", [])),
           overview_tree.get("total"))
 
     status, body = call("GET", "/api/v1/ir/stats", query={"view": "pending"})
     tree = body.get("data") or {}
     acme_mfr = next((m for m in tree.get("manufacturers", [])
-                     if m.get("name") == "Acme"), None)
+                     if m.get("name") == "ACME"), None)
     check("stats pending tree: manufacturers in one response",
           status == 200 and tree.get("view") == "pending"
           and acme_mfr is not None and acme_mfr.get("count", 0) > 0, body)
@@ -1362,22 +1227,22 @@ with mock_aws():
     check("integer learn payload resolves manufacturer id, endpoint and button id",
           validated["manufacturer"] == "ACME"
           and validated["device_type"] == "TV"
-          and validated["button_id"] == "TV_POWER", validated)
+          and validated["button_name"] == "TV_POWER", validated)
     validated = validators.validate_learn(
         learn_payload(device_type=102, button_id=77))
     check("integer learn payload resolves Amplifier endpoint and irCodeValue",
           validated["device_type"] == "AMPLIFIER"
-          and validated["button_id"] == "AMPLIFIER_POWER_ON", validated)
+          and validated["button_name"] == "AMPLIFIER_POWER_ON", validated)
     ac = validators.validate_learn(
         learn_payload(device_type=100, button_id=1))
     fan = validators.validate_learn(
         learn_payload(device_type=104, button_id=1))
     check("shared irCodeValue 1 resolves per device type (AC vs FAN)",
-          ac["button_id"] == "AC_TURN_OFF" and fan["button_id"] == "FAN_POWER",
+          ac["button_name"] == "AC_TURN_OFF" and fan["button_name"] == "FAN_POWER",
           (ac, fan))
     check("integer learn payload resolves DTH endpoint and irCodeValue",
           validators.validate_learn(
-              learn_payload(device_type=105, button_id=40))["button_id"] == "DTH_POWER")
+              learn_payload(device_type=105, button_id=40))["button_name"] == "DTH_POWER")
 
     def learn_error(**overrides):
         try:

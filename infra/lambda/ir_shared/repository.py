@@ -41,7 +41,6 @@ from . import applog, device_types, ir_code
 
 REGION = os.environ.get("AWS_REGION", "ap-south-1")
 CODES_TABLE = os.environ["CODES_TABLE"]
-BUTTONS_TABLE = os.environ["BUTTONS_TABLE"]
 CONFLICTS_TABLE = os.environ.get("CONFLICTS_TABLE", "")
 MANUFACTURERS_TABLE = os.environ.get("MANUFACTURERS_TABLE", "")
 
@@ -63,8 +62,7 @@ _UPDATE_EXPR = (
     " device_type = if_not_exists(device_type, :dt),"
     " brand = if_not_exists(brand, :b),"
     " model_number = if_not_exists(model_number, :mn),"
-    " button_id = if_not_exists(button_id, :bid),"
-    " operation_id = if_not_exists(operation_id, :oid),"
+    " button_name = if_not_exists(button_name, :bn),"
     " last_learned_by = :c, updated_at = :t,"
     " submission_count = if_not_exists(submission_count, :zero) + :one,"
     " last_request_id = :rid"
@@ -73,10 +71,6 @@ _UPDATE_EXPR = (
 
 def codes_table():
     return _ddb.Table(CODES_TABLE)
-
-
-def buttons_table():
-    return _ddb.Table(BUTTONS_TABLE)
 
 
 def conflicts_table():
@@ -126,9 +120,9 @@ def normalize(value: str) -> str:
 _BUTTON_SAFE = re.compile(r"[^A-Z0-9_]")
 
 
-def normalize_button(button_id: str) -> str:
-    """Button IDs are validated to [A-Z][A-Z0-9_]*, so no escaping is needed."""
-    return _BUTTON_SAFE.sub("", (button_id or "").strip().upper())
+def normalize_button(button_name: str) -> str:
+    """Button names are validated to [A-Z][A-Z0-9_]*, so no escaping is needed."""
+    return _BUTTON_SAFE.sub("", (button_name or "").strip().upper())
 
 
 # CAT-06: a single device-type vocabulary. The platform uses both "TV" and
@@ -143,8 +137,8 @@ def catalog_key(manufacturer: str, device_type: str, model_number: str) -> str:
     return _SEP.join((normalize(manufacturer), canonical_device_type(device_type), normalize(model_number)))
 
 
-def item_sk(button_id: str) -> str:
-    return "BUTTON" + _SEP + normalize_button(button_id)
+def item_sk(button_name: str) -> str:
+    return "BUTTON" + _SEP + normalize_button(button_name)
 
 
 # ── code identity ─────────────────────────────────────────────────────────────
@@ -184,7 +178,7 @@ def code_hash(button_code) -> str:
 
 
 def request_hash(manufacturer: str, device_type: str, model_number: str,
-                 button_id: str, button_code) -> str:
+                 button_name: str, button_code) -> str:
     """Hash of the semantic learning request (LRN-06).
 
     Deliberately independent of the stored representation: an idempotency
@@ -192,7 +186,7 @@ def request_hash(manufacturer: str, device_type: str, model_number: str,
     """
     envelope = "|".join((
         normalize(manufacturer), normalize(device_type),
-        normalize(model_number), normalize(button_id),
+        normalize(model_number), normalize(button_name),
     )) + "|" + canonical_code(button_code)
     return hashlib.sha256(envelope.encode("utf-8")).hexdigest()
 
@@ -221,8 +215,8 @@ def _now() -> str:
 
 def upsert_code_with_completion(controller_id: str, request_id: str,
                                 manufacturer: str, device_type: str,
-                                model_number: str, button_id: str,
-                                button_code, operation_id: int,
+                                model_number: str, button_name: str,
+                                button_code, button_id: int | None = None,
                                 completion_item: dict | None = None) -> dict:
     """#3: atomically write the code and the idempotency completion.
 
@@ -235,16 +229,16 @@ def upsert_code_with_completion(controller_id: str, request_id: str,
     result = upsert_code(
         controller_id=controller_id, request_id=request_id,
         manufacturer=manufacturer, device_type=device_type,
-        model_number=model_number, button_id=button_id,
-        button_code=button_code, operation_id=operation_id,
+        model_number=model_number, button_name=button_name,
+        button_code=button_code, button_id=button_id,
         completion_item=completion_item,
     )
     return result
 
 
 def upsert_code(controller_id: str, request_id: str, manufacturer: str,
-                device_type: str, model_number: str, button_id: str,
-                button_code, operation_id: int,
+                device_type: str, model_number: str, button_name: str,
+                button_code, button_id: int | None = None,
                 idem: dict | None = None) -> dict:
     """Conditional upsert with atomic idempotency completion (#2).
 
@@ -258,17 +252,19 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
     only here is the outcome known.
     """
     ck = catalog_key(manufacturer, device_type, model_number)
-    sk = item_sk(button_id)
+    sk = item_sk(button_name)
     incoming = code_hash(button_code)
     now = _now()
+    manufacturer_id = ensure_manufacturer(manufacturer)
+    device_type_name = canonical_device_type(device_type)
+    device_type_code = device_types.endpoint_type(device_type_name)
 
     values = _ddb_number({
-        "manufacturer": manufacturer,
-        "device_type": canonical_device_type(device_type),
+        "manufacturer": int(manufacturer_id),
+        "device_type": int(device_type_code),
         "brand": normalize(manufacturer),
         "model_number": model_number,
-        "button_id": button_id,
-        "operation_id": operation_id,
+        "button_name": button_name,
         "code_hash": incoming,
         "button_code": button_code if isinstance(button_code, dict) else {
             "format": "LEGACY", "data": str(button_code)},
@@ -279,17 +275,20 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "submission_count": 1,
         "last_request_id": request_id,
     })
+    if button_id is not None:
+        values["button_id"] = int(button_id)
 
     # ── Path 1: INSERT ────────────────────────────────────────────────────
     written = _transact_code_write(
         manufacturer, device_type, model_number, sk,
+        manufacturer_id=manufacturer_id,
         put_item=values, update=None, condition="attribute_not_exists(catalog_key)",
         outcome=("INSERTED", 201, "IR_CODE_INSERTED"),
         idem=idem, base=values,
     )
     if written is not None:
         note_manufacturer(manufacturer)
-        return {"action": "INSERTED", "operation_id": operation_id,
+        return {"action": "INSERTED",
                 "catalog_maintained": True, "completion_recorded": idem is not None}
 
     existing = codes_table().get_item(
@@ -306,7 +305,7 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         # ── Path 3: CONFLICT ──────────────────────────────────────────────
         return _record_conflict(ck, sk, controller_id, request_id, incoming,
                                 manufacturer, device_type, model_number,
-                                button_id, operation_id, button_code, idem=idem)
+                                button_name, button_id, button_code, idem=idem)
 
     # ── Path 2: UPDATE ────────────────────────────────────────────────────
     # Equivalent payloads (same whole-object hash) only refresh the counters.
@@ -315,15 +314,16 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         "ConditionExpression": "code_hash = :h",
         "ExpressionAttributeNames": {"#m": "manufacturer"},
         "ExpressionAttributeValues": {
-            ":m": manufacturer, ":dt": canonical_device_type(device_type),
+            ":m": int(manufacturer_id), ":dt": int(device_type_code),
             ":b": normalize(manufacturer), ":mn": model_number,
-            ":bid": button_id, ":oid": operation_id, ":h": incoming,
+            ":bn": button_name, ":h": incoming,
             ":c": controller_id, ":t": now, ":zero": 0, ":one": 1,
             ":rid": request_id,
         },
     }
     updated = _transact_code_write(
         manufacturer, device_type, model_number, sk,
+        manufacturer_id=manufacturer_id,
         put_item=None, update=update_expr, condition=None,
         outcome=("UPDATED", 200, "IR_CODE_UPDATED"),
         idem=idem, base={**values, "submission_count": 0},
@@ -331,10 +331,10 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
     if updated is None:
         return _record_conflict(ck, sk, controller_id, request_id, incoming,
                                 manufacturer, device_type, model_number,
-                                button_id, operation_id, button_code, idem=idem)
+                                button_name, button_id, button_code, idem=idem)
 
     try:
-        _ensure_catalog(manufacturer, device_type, model_number)
+        _ensure_catalog(manufacturer, device_type, model_number, manufacturer_id)
     except ClientError as exc:
         applog.error("catalog marker repair failed", model=model_number,
                      error=str(exc))
@@ -342,12 +342,12 @@ def upsert_code(controller_id: str, request_id: str, manufacturer: str,
         metrics.emit("CatalogMarkerFailure", 1, Route="learn")
 
     note_manufacturer(manufacturer)
-    return {"action": "UPDATED", "operation_id": operation_id,
+    return {"action": "UPDATED",
             "catalog_maintained": True, "completion_recorded": idem is not None}
 
 
 def _transact_code_write(manufacturer, device_type, model_number, sk, *,
-                         put_item, update, condition, outcome, idem, base):
+                         manufacturer_id, put_item, update, condition, outcome, idem, base):
     """One transaction containing the business effect and, when supplied, the
     idempotency completion record for `outcome`."""
     ck = catalog_key(manufacturer, device_type, model_number)
@@ -358,8 +358,10 @@ def _transact_code_write(manufacturer, device_type, model_number, sk, *,
         items.append({"Put": {"TableName": CODES_TABLE,
                               "Item": {**key, **put_item},
                               "ConditionExpression": condition}})
+        device_type_name = canonical_device_type(device_type)
         for marker_key, marker_item in _catalog_markers(
-                manufacturer, device_type, model_number):
+                manufacturer_id, normalize(manufacturer), device_type_name,
+                device_types.endpoint_type(device_type_name), model_number):
             items.append({"Put": {"TableName": CODES_TABLE,
                                   "Item": {**marker_key, **marker_item}}})
     else:
@@ -395,32 +397,32 @@ def _transact_code_write(manufacturer, device_type, model_number, sk, *,
 
 def _public_base(base, manufacturer, device_type, model_number, sk):
     return {
-        "manufacturer": base.get("manufacturer", manufacturer),
-        "device_type": base.get("device_type", canonical_device_type(device_type)),
+        "manufacturer": base.get("brand", normalize(manufacturer)),
+        "device_type": canonical_device_type(device_type),
         "model_number": base.get("model_number", model_number),
-        "button_id": base.get("button_id", ""),
-        "operation_id": base.get("operation_id", 0),
+        "button_name": base.get("button_name", ""),
+        "button_id": base.get("button_id"),
     }
 
 
 def _target(base) -> str:
-    return "/".join((normalize(base.get("manufacturer", "")),
-                     normalize(base.get("device_type", "")),
+    return "/".join((normalize(str(base.get("brand") or base.get("manufacturer", ""))),
+                     normalize(str(base.get("device_type", ""))),
                      normalize(base.get("model_number", "")),
-                     normalize(base.get("button_id", ""))))
+                     normalize(base.get("button_name", ""))))
 
 
-def _catalog_markers(manufacturer: str, device_type: str, model_number: str):
-    """The three marker items that make a model discoverable."""
-    b = normalize(manufacturer)
-    d = canonical_device_type(device_type)
+def _catalog_markers(manufacturer_id: int, brand: str, device_type_name: str,
+                     device_type_code: int, model_number: str):
+    """The four marker items that make a model discoverable."""
+    b = normalize(brand)
+    d = canonical_device_type(device_type_name)
     m = normalize(model_number)
     base = {
-        "manufacturer": manufacturer,
-        "device_type": d,
+        "manufacturer": int(manufacturer_id),
+        "device_type": int(device_type_code),
         "model_number": model_number,
         "brand": b,
-        "entry_type": "CATALOG",
     }
     return [
         ({"catalog_key": f"{CATALOG_ROOT}#MANUFACTURERS", "sk": f"M#{b}"}, dict(base)),
@@ -430,17 +432,23 @@ def _catalog_markers(manufacturer: str, device_type: str, model_number: str):
     ]
 
 
-def _ensure_catalog(manufacturer: str, device_type: str, model_number: str) -> None:
+def _ensure_catalog(manufacturer: str, device_type: str, model_number: str,
+                    manufacturer_id: int | None = None) -> None:
     """Idempotently write catalog markers. Only called on a first insert."""
+    device_type_name = canonical_device_type(device_type)
+    if manufacturer_id is None:
+        manufacturer_id = ensure_manufacturer(manufacturer)
     table = codes_table()
-    for key, item in _catalog_markers(manufacturer, device_type, model_number):
+    for key, item in _catalog_markers(
+            int(manufacturer_id), normalize(manufacturer), device_type_name,
+            device_types.endpoint_type(device_type_name), model_number):
         # Unconditional: marker content is derived from the identifiers, so a
         # repeat write is identical. A condition here makes repair impossible.
         table.put_item(Item={**key, **item})
 
 
 def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
-                     device_type, model_number, button_id, operation_id,
+                     device_type, model_number, button_name, button_id,
                      button_code, idem: dict | None = None) -> dict:
     """Record a rejected conflicting upload atomically with its completion.
 
@@ -478,8 +486,8 @@ def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
         "manufacturer": manufacturer,
         "device_type": canonical_device_type(device_type),
         "model_number": model_number,
+        "button_name": button_name,
         "button_id": button_id,
-        "operation_id": operation_id,
         "existing_code": current.get("button_code"),
         "existing_code_hash": current.get("code_hash"),
         "existing_controller_id": current.get("first_learned_by"),
@@ -492,12 +500,12 @@ def _record_conflict(ck, sk, controller_id, request_id, incoming, manufacturer,
     payload = {"status": 409, "code": "IR_CODE_CONFLICT",
                "data": {"manufacturer": manufacturer,
                         "device_type": canonical_device_type(device_type),
-                        "model_number": model_number, "button_id": button_id,
-                        "operation_id": operation_id, "action": "REJECTED",
+                        "model_number": model_number, "button_name": button_name,
+                        "button_id": button_id, "action": "REJECTED",
                         "severity": "RED", "conflict_id": conflict_id},
                "target": f"{normalize(manufacturer)}/"
                          f"{canonical_device_type(device_type)}/"
-                         f"{normalize(model_number)}/{normalize(button_id)}"}
+                         f"{normalize(model_number)}/{normalize(button_name)}"}
 
     # ── First sighting: insert conflict + completion together ─────────────
     items = [{"Put": {
@@ -568,20 +576,20 @@ def _query_all(pk: str, begins: str = None, limit: int = None,
 
 
 def get_code(manufacturer: str, device_type: str, model_number: str,
-             button_id: str) -> dict | None:
+             button_name: str) -> dict | None:
     """REP-08: exact retrieval via GetItem — a prefix query would return
     POWER_ON when POWER was requested."""
     ck = catalog_key(manufacturer, device_type, model_number)
     return codes_table().get_item(
-        Key={"catalog_key": ck, "sk": item_sk(button_id)}, ConsistentRead=True
+        Key={"catalog_key": ck, "sk": item_sk(button_name)}, ConsistentRead=True
     ).get("Item")
 
 
 def list_codes(manufacturer: str, device_type: str, model_number: str,
-               button_id: str | None = None) -> list[dict]:
+               button_name: str | None = None) -> list[dict]:
     ck = catalog_key(manufacturer, device_type, model_number)
-    if button_id:
-        item = get_code(manufacturer, device_type, model_number, button_id)
+    if button_name:
+        item = get_code(manufacturer, device_type, model_number, button_name)
         return [item] if item else []
     items, start = _query_all(ck, "BUTTON#")
     while start:
@@ -738,7 +746,12 @@ def manufacturer_ids(names: list[str]) -> dict:
 
 def list_device_types(manufacturer: str, limit: int = 50, start: dict = None):
     items, next_key = _query_all(f"{CATALOG_ROOT}#{normalize(manufacturer)}", "D#", limit, start)
-    return [i["device_type"] for i in items], next_key
+    names = []
+    for i in items:
+        value = i["device_type"]
+        name = device_types.from_endpoint_code(value) if isinstance(value, int) or str(value).isdigit() else str(value)
+        names.append(device_types.canonical(name))
+    return names, next_key
 
 
 def list_models(manufacturer: str, device_type: str, limit: int = 50, start: dict = None):
@@ -770,15 +783,18 @@ def reconcile_catalog(limit: int = 100, start: dict = None) -> dict:
     while True:
         resp = table.scan(**kwargs)
         for item in resp.get("Items", []):
-            if item.get("entry_type") == "CATALOG":
-                continue
             if not str(item.get("sk", "")).startswith("BUTTON#"):
                 continue
             scanned += 1
             try:
-                _ensure_catalog(item["manufacturer"],
-                                item["device_type"],
-                                item["model_number"])
+                code = item.get("device_type")
+                device_name = (device_types.from_endpoint_code(code)
+                               if isinstance(code, int) or str(code).isdigit()
+                               else canonical_device_type(code))
+                _ensure_catalog(item.get("brand") or str(item.get("manufacturer")),
+                                device_name,
+                                item["model_number"],
+                                item.get("manufacturer"))
                 repaired += 1
             except ClientError as exc:
                 applog.error("catalog reconcile failed", key=item.get("catalog_key"),

@@ -72,7 +72,7 @@ def parse(out):
 LEARN_PATH = "/api/v1/ir/codes/learn"
 DOWNLOAD_PATH = "/api/v1/ir/codes/download"
 LEARN = {"manufacturer": "Sony", "device_type": "TV", "model_number": "Bravia",
-         "button_id": "TV_POWER", "device_id": "dev-1",
+         "button_name": "TV_POWER", "device_id": "dev-1",
          "button_code": {"format": "DECODED", "protocol": "SAMSUNG32",
                          "frequency_hz": 38000, "bit_length": 32, "data": "e0e040bf"}}
 
@@ -83,7 +83,6 @@ with mock_aws():
         ("audit", [("record_type", "HASH"), ("sk", "RANGE")]),
         ("idem", [("pk", "HASH"), ("sk", "RANGE")]),
         ("rate", [("pk", "HASH"), ("sk", "RANGE")]),
-        ("buttons", [("button_id", "HASH")]),
         ("subs", [("controllerId", "HASH")]),
         ("ir-manufacturers", [("pk", "HASH"), ("sk", "RANGE")]),
         ("codes", [("catalog_key", "HASH"), ("sk", "RANGE")]),
@@ -97,12 +96,12 @@ with mock_aws():
         TableName="submissions",
         KeySchema=[{"AttributeName": "submission_id", "KeyType": "HASH"}],
         AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
-                              for a in ("submission_id", "review_status", "queued_at",
+                              for a in ("submission_id", "review_status", "last_submitted_at",
                                         "user_id", "catalog_key")],
         GlobalSecondaryIndexes=[
-            {"IndexName": "status-index", "KeySchema": [
+            {"IndexName": "status-index-v2", "KeySchema": [
                 {"AttributeName": "review_status", "KeyType": "HASH"},
-                {"AttributeName": "queued_at", "KeyType": "RANGE"}],
+                {"AttributeName": "last_submitted_at", "KeyType": "RANGE"}],
              "Projection": {"ProjectionType": "ALL"}},
             {"IndexName": "user-index", "KeySchema": [
                 {"AttributeName": "user_id", "KeyType": "HASH"},
@@ -119,12 +118,6 @@ with mock_aws():
     import ir_shared.submissions as submissions
     repo = importlib.reload(repo)
     submissions = importlib.reload(submissions)
-
-    from ir_shared.button_dictionary import seed_records
-    with res.Table("buttons").batch_writer() as bw:
-        for record in seed_records(2):
-            bw.put_item(Item=record)
-    res.Table("buttons").put_item(Item={"button_id": "~DICTIONARY~", "applied_version": 2})
 
     import codes.handler as codes_h
     import learn.handler as learn_h
@@ -199,7 +192,7 @@ with mock_aws():
     check("master records the user id and nothing is raw-signature",
           master and master["created_by_user_id"] == "user-2"
           and master["last_learned_by"] == "user-2"
-          and master["created_by_device_id"] == "dev-1"
+          and "created_by_device_id" not in master
           and "raw_signature" not in master, master)
 
     status, body = parse(learn(cognito("POST", LEARN_PATH,
@@ -220,18 +213,20 @@ with mock_aws():
           status == 208 and body["code"] == "IR_CODE_ALREADY_APPROVED", (status, body))
 
     # ══ download selection rules ═══════════════════════════════════════════
-    def put_master(model, button, data, namespace="GENERAL", last_user=None,
-                   operation_id=1):
+    from ir_shared import button_dictionary as bd
+
+    def put_master(model, button, data, namespace="GENERAL", last_user=None):
         item = {
             "catalog_key": repo.catalog_key("Sony", "TV", model),
             "sk": repo.item_sk(button),
             "manufacturer": "Sony", "device_type": "TV", "brand": "SONY",
-            "model_number": model, "button_id": button,
-            "operation_id": operation_id,
+            "model_number": model, "button_name": button,
             "button_code": {"format": "DECODED", "data": data},
             "code_hash": repo.code_hash({"format": "DECODED", "data": data}),
             "namespace": namespace,
         }
+        if bd.BUTTON_IDS.get(button) is not None:
+            item["button_id"] = int(bd.BUTTON_IDS[button])
         if last_user:
             item["last_learned_by"] = last_user
         res.Table("codes").put_item(Item=item)
@@ -251,9 +246,9 @@ with mock_aws():
         return status, body
 
     # D1: GENERAL + caller's CUSTOM present -> return both (no transaction lookup).
-    put_master("D1", "TV_POWER", "11110001", operation_id=1)
+    put_master("D1", "TV_POWER", "11110001")
     put_master("D1", "TV_SOURCE", "11110002", namespace="ACME",
-               last_user="user-a", operation_id=2)
+               last_user="user-a")
     status, body = get_codes("D1", "user-a")
     check("D1: caller with a custom master gets GENERAL + CUSTOM",
           status == 200
@@ -265,11 +260,11 @@ with mock_aws():
           and [c["button_name"] for c in body["data"]["codes"]] == ["TV_POWER"], body)
 
     # D2: GENERAL exists, caller has no custom master; caller has a PENDING row.
-    put_master("D2", "TV_POWER", "22220001", operation_id=1)
+    put_master("D2", "TV_POWER", "22220001")
     submissions.record(user_id="user-b", manufacturer="Sony", device_type="TV",
-                       model_number="D2", button_id="TV_SOURCE",
+                       model_number="D2", button_name="TV_SOURCE",
                        button_code={"format": "DECODED", "data": "22220002"},
-                       operation_id=2, namespace="ACME", device_id="dev-b")
+                       namespace="ACME", device_id="dev-b")
     status, body = get_codes("D2", "user-b")
     check("D2: GENERAL + the caller's PENDING code are returned together",
           status == 200
@@ -286,9 +281,9 @@ with mock_aws():
 
     # A REJECTED row is never returned by the fallback.
     rej = submissions.record(user_id="user-r", manufacturer="Sony", device_type="TV",
-                             model_number="D2", button_id="TV_MUTE",
+                             model_number="D2", button_name="TV_MUTE",
                              button_code={"format": "DECODED", "data": "22220003"},
-                             operation_id=3, device_id="dev-r")
+                             device_id="dev-r")
     submissions.reject(rej["submission_id"], {"principal": "reviewer-1",
                                               "username": "reviewer-1"}, "nope")
     status, body = get_codes("D2", "user-r")
@@ -298,9 +293,9 @@ with mock_aws():
 
     # D3: no master; caller has a PENDING row -> returned; another user -> empty.
     submissions.record(user_id="user-b", manufacturer="Sony", device_type="TV",
-                       model_number="D3", button_id="TV_POWER",
+                       model_number="D3", button_name="TV_POWER",
                        button_code={"format": "DECODED", "data": "33330001"},
-                       operation_id=1, device_id="dev-b")
+                       device_id="dev-b")
     status, body = get_codes("D3", "user-b")
     check("D3: no master -> the caller's PENDING code is returned",
           status == 200 and body["data"]["total_codes"] == 1
@@ -313,24 +308,24 @@ with mock_aws():
 
     # D4: a stale pending row for a button that exists on master is not doubled.
     submissions.record(user_id="user-b", manufacturer="Sony", device_type="TV",
-                       model_number="D4", button_id="TV_POWER",
+                       model_number="D4", button_name="TV_POWER",
                        button_code={"format": "DECODED", "data": "44440001"},
-                       operation_id=1, device_id="dev-b")
-    put_master("D4", "TV_POWER", "44440002", operation_id=1)
+                       device_id="dev-b")
+    put_master("D4", "TV_POWER", "44440002")
     status, body = get_codes("D4", "user-b")
     check("D4: a pending row whose button is on master is not returned twice",
           status == 200
           and [c["button_code"]["data"] for c in body["data"]["codes"]] == ["44440002"],
           body)
 
-    # A pending NEW_BUTTON row (no operation_id) is served with null.
+    # A pending unknown-button row is served with button_id null.
     submissions.record(user_id="user-n", manufacturer="Sony", device_type="TV",
-                       model_number="D5", button_id="MYSTERY",
+                       model_number="D5", button_name="MYSTERY",
                        button_code={"format": "DECODED", "data": "55550001"},
-                       operation_id=None, device_id="dev-n")
+                       device_id="dev-n")
     status, body = get_codes("D5", "user-n")
-    check("D5: a pending NEW_BUTTON is returned with operation_id null",
-          status == 200 and body["data"]["codes"][0]["operation_id"] is None
+    check("D5: a pending unknown button is returned with button_id null",
+          status == 200 and body["data"]["codes"][0]["button_id"] is None
           and body["data"]["codes"][0]["button_name"] == "MYSTERY", body)
 
     # D2's approved master is still served to everyone as GENERAL.

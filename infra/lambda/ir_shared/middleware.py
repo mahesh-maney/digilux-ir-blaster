@@ -207,8 +207,6 @@ def _fail(event, rid, identity, route_class, exc: errors.AppError, started):
                      target=target, request_id=rid, details=exc.details)
     elif exc.status == 429:
         metrics.emit("RateLimited", 1, Route=route_class)
-        audit.record("SECURITY", route_class, "RATE_LIMITED", actor=actor,
-                     target=target, request_id=rid)
     elif exc.status == 422 or exc.status == 400:
         metrics.emit("ValidationFailed", 1, Route=route_class)
 

@@ -27,14 +27,14 @@ ERRORS: dict[str, ErrorSpec] = {
     "SUBMISSION_ALREADY_REVIEWED": ErrorSpec(409, "This submission has already been reviewed", wire_code="DGIR203"),
     "MASTER_CODE_EXISTS": ErrorSpec(409, "A different master code already exists for this button", wire_code="DGIR204"),
     "BUTTON_DECISION_REQUIRED": ErrorSpec(409, "This button is not in the dictionary; approve with "
-                                               "button_id (an existing button) or new_button",
+                                               "button_name of a mapped button",
                                           wire_code="DGIR205"),
     "BUTTON_ALREADY_EXISTS": ErrorSpec(409, "A button with this name is already in the dictionary", wire_code="DGIR206"),
     "IR_CODE_CONFLICT": ErrorSpec(409, "A conflicting authoritative code already exists", wire_code="DGIR207"),
     "IDEMPOTENCY_KEY_CONFLICT": ErrorSpec(409, "Idempotency-Key reused with a different payload", wire_code="DGIR208"),
     "PAYLOAD_TOO_LARGE": ErrorSpec(413, "Request payload exceeds the permitted size", wire_code="DGIR004"),
     "UNSUPPORTED_MEDIA_TYPE": ErrorSpec(415, "Content-Type must be application/json", wire_code="DGIR005"),
-    "INVALID_BUTTON_ID": ErrorSpec(422, "button_id is not in the permitted dictionary", wire_code="DGIR003"),
+    "INVALID_BUTTON_ID": ErrorSpec(422, "button_id or button_name is not in the permitted dictionary", wire_code="DGIR003"),
     "INVALID_BUTTON_CODE": ErrorSpec(422, "button_code is malformed or unsupported", wire_code="DGIR002"),
     # A device type outside the fixed vocabulary. Its own code so the message
     # can say what actually went wrong instead of the generic DGIR001 text.

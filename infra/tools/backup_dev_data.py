@@ -20,7 +20,6 @@ CONFIG = json.load(open(os.path.join(INFRA, "config", "dev.json")))
 REGION = CONFIG["region"]
 PREFIX = CONFIG["namePrefix"]
 TABLES = [
-    f"{PREFIX}-buttons",
     f"{PREFIX}-manufacturers",
     f"{PREFIX}-codes",
     f"{PREFIX}-submissions",

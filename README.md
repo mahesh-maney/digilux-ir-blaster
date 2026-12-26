@@ -36,7 +36,7 @@ Flutter app ──learn (opaque code)──▶ submissions table (PENDING)
 | Path | What |
 |---|---|
 | `infra/` | Python AWS CDK project: stacks, Lambda handlers, tests, Postman collection, tools, OpenAPI spec |
-| `infra/lambda/` | Handlers: `catalog`, `codes`, `learn`, `review`, `bootstrap_dictionary`, shared `ir_shared` |
+| `infra/lambda/` | Handlers: `catalog`, `codes`, `learn`, `review`, shared `ir_shared` |
 | `infra/stacks/` | CDK stacks: `storage`, `lambda`, `api`, `alarms`, `review_ui` |
 | `infra/openapi/openapi.json` | OpenAPI 3.1 contract (embedded into the `/docs` Swagger UI at synth time) |
 | `infra/tests/` | Contract, stack, handler and moto integration suites (`run_all.py`) |

@@ -48,9 +48,9 @@ def build(config):
     kw = dict(config=config, env=env)
     storage = StorageStack(app, "s", **kw)
     lambdas = LambdaStack(app, "l", codes_table=storage.codes,
-                          buttons_table=storage.buttons,
+                         
                           manufacturers_table=storage.manufacturers,
-                          submissions_table=storage.submissions,
+                         
                           audit_table=storage.audit,
                           rate_limit_table=storage.rate_limit,
                           idempotency_table=storage.idempotency,

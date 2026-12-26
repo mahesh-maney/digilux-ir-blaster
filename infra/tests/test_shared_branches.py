@@ -107,22 +107,22 @@ check("oversized body rejected",
 check("missing button_code rejected",
       code_of(lambda: validators.validate_learn({"manufacturer": "S", "device_type": "TV",
                                                  "model_number": "M",
-                                                 "button_id": "POWER_ON"}))
+                                                 "button_name": "TV_POWER"}))
       == "INVALID_REQUEST")
 check("non-object code rejected",
       code_of(lambda: validators.validate_learn({
           "manufacturer": "S", "device_type": "TV", "model_number": "M",
-          "button_id": "POWER_ON", "button_code": [1, 2]}))
+          "button_name": "TV_POWER", "button_code": [1, 2]}))
       == "INVALID_REQUEST")
 check("empty object code rejected",
       code_of(lambda: validators.validate_learn({
           "manufacturer": "S", "device_type": "TV", "model_number": "M",
-          "button_id": "POWER_ON", "button_code": {}}))
+          "button_name": "TV_POWER", "button_code": {}}))
       == "INVALID_REQUEST")
 check("any non-empty object passes validation unchanged",
       validators.validate_learn({
           "manufacturer": "S", "device_type": "TV", "model_number": "M",
-          "button_id": "POWER_ON",
+          "button_name": "TV_POWER",
           "button_code": {"format": "WAT", "data": "x", "metadata": {"a": [1]}}}
       )["button_code"] == {"format": "WAT", "data": "x", "metadata": {"a": [1]}})
 

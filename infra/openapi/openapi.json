@@ -218,14 +218,13 @@
           "manufacturer",
           "device_type",
           "model_number",
-          "button_id",
           "button_code"
         ],
         "properties": {
           "device_id": {
             "type": "string",
             "maxLength": 128,
-            "example": "0f0e1d2c-\u2026"
+            "example": "0f0e1d2c-…"
           },
           "manufacturer": {
             "type": "integer",
@@ -243,7 +242,7 @@
           },
           "button_id": {
             "type": "integer",
-            "description": "Button id (the firmware SA irCodeValue) for the device type, from the final button mapping; the same integer returned by /buttons.",
+            "description": "Button id (the firmware SA irCodeValue) for the device type, from the final button mapping; the same integer returned by /buttons. Give either button_id or button_name; not both.",
             "example": 35
           },
           "namespace": {
@@ -253,8 +252,25 @@
           },
           "button_code": {
             "$ref": "#/components/schemas/ButtonCode"
+          },
+          "button_name": {
+            "type": "string",
+            "description": "Canonical button_name of a mapped button for the device type. Give either button_id (integer, from the final mapping) or button_name; not both.",
+            "pattern": "^[A-Z0-9][A-Z0-9_]{0,63}$"
           }
-        }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "button_id"
+            ]
+          },
+          {
+            "required": [
+              "button_name"
+            ]
+          }
+        ]
       },
       "Code": {
         "type": "object",
@@ -268,13 +284,6 @@
               "null"
             ],
             "description": "Integer SA irCodeValue from the final mapping; null for review-added buttons."
-          },
-          "operation_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "description": "null for a pending NEW_BUTTON code (no operation_id yet)"
           },
           "button_code": {
             "$ref": "#/components/schemas/ButtonCode"
@@ -318,18 +327,6 @@
             ],
             "description": "Integer SA irCodeValue from the final mapping; null for review-added buttons."
           },
-          "operation_id": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "button_status": {
-            "enum": [
-              "KNOWN",
-              "NEW_BUTTON"
-            ]
-          },
           "namespace": {
             "type": "string"
           },
@@ -355,23 +352,11 @@
           "last_submitted_at": {
             "type": "string"
           },
-          "queued_at": {
-            "type": "string"
-          },
-          "device_count": {
-            "type": "integer"
-          },
           "user_id": {
             "type": "string"
           },
           "last_submitted_by": {
             "type": "string"
-          },
-          "devices_sample": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           }
         },
         "description": "One row per user per model+button. Approved rows are deleted from the transactional table; statuses are PENDING and REJECTED only."
@@ -650,7 +635,18 @@
             "name": "button_id",
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "integer"
+            },
+            "description": "Optional integer button_id (SA irCodeValue) filter, resolved within device_type."
+          },
+          {
+            "name": "button_name",
+            "in": "query",
+            "required": false,
+            "description": "Optional canonical button_name filter (use this for review-added buttons). Mutually exclusive with button_id.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9][A-Z0-9_]{0,63}$"
             }
           }
         ],
@@ -675,7 +671,7 @@
     "/api/v1/ir/codes/learn": {
       "post": {
         "summary": "Learn a code (submission)",
-        "description": "Records a submission for review on behalf of the signed-in user (Cognito access token; user id = sub). button_code is opaque. Same user + manufacturer + device_type + model_number + button_id overwrites that user's existing row (a REJECTED row reopens to PENDING); a different user gets a separate row. If the master already has a code for model+button the learn is ignored: 208 IR_CODE_ALREADY_APPROVED with a success envelope and data null. Learn never writes the master table.",
+        "description": "Records a submission for review on behalf of the signed-in user (Cognito access token; user id = sub). button_code is opaque. Give button_id (integer, from the final mapping) or button_name (mapped canonical name); both must resolve to one of the 232 mapped buttons for the device type. Same user + manufacturer + device_type + model_number + button overwrites that user's existing row (a REJECTED row reopens to PENDING); a different user gets a separate row. If the master already has a code for model+button the learn is ignored: 208 IR_CODE_ALREADY_APPROVED with a success envelope and data null. Learn never writes the master table.",
         "operationId": "learnCode",
         "x-scopes": [
           "smarthome_server/write"
@@ -699,7 +695,7 @@
                 "$ref": "#/components/schemas/LearnedCode"
               },
               "example": {
-                "device_id": "0f0e1d2c-\u2026",
+                "device_id": "0f0e1d2c-…",
                 "manufacturer": 1,
                 "device_type": 101,
                 "model_number": "UA43AU7700",
@@ -731,17 +727,14 @@
                   "code": "IR_CODE_SUBMITTED",
                   "message": "IR code received and awaiting review",
                   "data": {
-                    "submission_id": "\u2026",
+                    "submission_id": "…",
                     "review_status": "PENDING",
                     "button_name": "TV_POWER",
-                    "operation_id": 1,
-                    "button_status": "KNOWN",
-                    "device_id": "0f0e1d2c-\u2026",
+                    "device_id": "0f0e1d2c-…",
                     "device_verified": true,
-                    "submitted_by_user_id": "\u2026",
+                    "submitted_by_user_id": "…",
                     "action": "SUBMITTED",
-                    "button_id": 35,
-                    "learned_button_name": "TV_POWER"
+                    "button_id": 35
                   }
                 }
               }
@@ -819,10 +812,16 @@
                     "type": "string"
                   },
                   "button_id": {
-                    "type": "string"
+                    "type": "integer",
+                    "description": "Optional integer button_id filter."
                   },
-                  "after_operation_id": {
-                    "type": "integer"
+                  "button_name": {
+                    "type": "string",
+                    "description": "Optional canonical button_name filter. Mutually exclusive with button_id."
+                  },
+                  "after_button_id": {
+                    "type": "integer",
+                    "description": "Optional cursor: return only codes with a button_id greater than this value (review-added buttons without a button_id are only on the first page)."
                   }
                 }
               }
@@ -831,7 +830,7 @@
         },
         "responses": {
           "200": {
-            "description": "Codes in operation_id order (pending rows may have operation_id null)",
+            "description": "Codes in button_id order (review-added buttons with no button_id last)",
             "content": {
               "application/json": {
                 "schema": {
@@ -961,15 +960,6 @@
                   "namespace": {
                     "type": "string"
                   },
-                  "button_id": {
-                    "type": "string"
-                  },
-                  "add_device_type": {
-                    "type": "boolean"
-                  },
-                  "new_button": {
-                    "type": "object"
-                  },
                   "manufacturer": {
                     "type": "string",
                     "description": "Optional approval-time correction of the manufacturer (original value is kept in the audit log)."
@@ -981,6 +971,10 @@
                   "model_number": {
                     "type": "string",
                     "description": "Optional approval-time correction of the model number (original value is kept in the audit log)."
+                  },
+                  "button_name": {
+                    "type": "string",
+                    "description": "Mapped button_name (one of the 232) to correct this submission to; must be applicable to the device type."
                   }
                 }
               }
