@@ -23,6 +23,7 @@ from constructs import Construct
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from review_ui.render import logo_data_uri, render, render_docs  # noqa: E402
+from stacks.features import resolve_features  # noqa: E402
 
 PAGE_KEY = "review/index.html"
 DOCS_KEY = "docs/index.html"
@@ -36,23 +37,33 @@ class ReviewUiStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, *, config: dict, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
+        features = resolve_features(config)
+        if not (features["review"] or features["docs"]):
+            raise ValueError(
+                "ReviewUiStack is not needed when review and docs are disabled")
+
         client_id = config.get("reviewUiCognitoClientId")
         if not client_id:
             raise ValueError("reviewUiCognitoClientId must be set to deploy the review page")
-        html, self.content_security_policy = render({
-            "authMode": "cognito",
-            "region": config["region"],
-            "clientId": client_id,
-            "cognitoDomain": config.get("cognitoDomain", "https://auth.digilux.co.in"),
-            "reviewerGroup": config.get("reviewerGroup", "admin"),
-            "logo": logo_data_uri(config.get("reviewUiLogoFile")),
-            "logoAlt": config.get("reviewUiLogoAlt", "Digilux"),
-        })
         self.page_key = PAGE_KEY
-        docs_html, self.docs_content_security_policy, redirect_html = render_docs(
-            SPEC_PATH, client_id)
         self.docs_key = DOCS_KEY
         self.docs_redirect_key = DOCS_REDIRECT_KEY
+        html = docs_html = redirect_html = None
+        self.content_security_policy = None
+        self.docs_content_security_policy = None
+        if features["review"]:
+            html, self.content_security_policy = render({
+                "authMode": "cognito",
+                "region": config["region"],
+                "clientId": client_id,
+                "cognitoDomain": config.get("cognitoDomain", ""),
+                "reviewerGroup": config.get("reviewerGroup", "admin"),
+                "logo": logo_data_uri(config.get("reviewUiLogoFile")),
+                "logoAlt": config.get("reviewUiLogoAlt", config["namePrefix"]),
+            })
+        if features["docs"]:
+            docs_html, self.docs_content_security_policy, redirect_html = render_docs(
+                SPEC_PATH, client_id)
 
         self.bucket = s3.Bucket(
             self, "ReviewUiBucket",
@@ -67,25 +78,27 @@ class ReviewUiStack(Stack):
             auto_delete_objects=True,
         )
 
-        s3deploy.BucketDeployment(
-            self, "ReviewUiPage",
-            destination_bucket=self.bucket,
-            sources=[s3deploy.Source.data(PAGE_KEY, html)],
-            content_type="text/html; charset=utf-8",
-            cache_control=[s3deploy.CacheControl.from_string("no-cache")],
-            # Served by the API as the Content-Security-Policy header.
-            metadata={"csp": self.content_security_policy},
-            prune=False,
-        )
+        if features["review"]:
+            s3deploy.BucketDeployment(
+                self, "ReviewUiPage",
+                destination_bucket=self.bucket,
+                sources=[s3deploy.Source.data(PAGE_KEY, html)],
+                content_type="text/html; charset=utf-8",
+                cache_control=[s3deploy.CacheControl.from_string("no-cache")],
+                # Served by the API as the Content-Security-Policy header.
+                metadata={"csp": self.content_security_policy},
+                prune=False,
+            )
 
         # Swagger UI for the API contract. Same private bucket, served at /docs.
-        s3deploy.BucketDeployment(
-            self, "ApiDocsPage",
-            destination_bucket=self.bucket,
-            sources=[s3deploy.Source.data(DOCS_KEY, docs_html),
-                     s3deploy.Source.data(DOCS_REDIRECT_KEY, redirect_html)],
-            content_type="text/html; charset=utf-8",
-            cache_control=[s3deploy.CacheControl.from_string("no-cache")],
-            metadata={"csp": self.docs_content_security_policy},
-            prune=False,
-        )
+        if features["docs"]:
+            s3deploy.BucketDeployment(
+                self, "ApiDocsPage",
+                destination_bucket=self.bucket,
+                sources=[s3deploy.Source.data(DOCS_KEY, docs_html),
+                         s3deploy.Source.data(DOCS_REDIRECT_KEY, redirect_html)],
+                content_type="text/html; charset=utf-8",
+                cache_control=[s3deploy.CacheControl.from_string("no-cache")],
+                metadata={"csp": self.docs_content_security_policy},
+                prune=False,
+            )

@@ -47,6 +47,8 @@ CLIENT_CONFIG = {
     "cognitoDomain": "https://auth.example.com",
     "reviewUiCognitoClientId": "client-id-123",
     "paginationSecret": "client-ir-pagination",
+    "deviceDataTable": "client_device_data",
+    "deviceInventoryTable": "client_device_inventory",
     "alertEmails": [],
 }
 BASE = ROOT + "/config/dev.json"
@@ -351,6 +353,8 @@ class FakeCfn:
         self.fail_on = fail_on
         self.no_updates = set()
         self.api_outputs = [
+            {"OutputKey": "ApiBaseUrl",
+             "OutputValue": "https://api123.execute-api.ap-south-1.amazonaws.com/prod/"},
             {"OutputKey": "ReviewPageUrl",
              "OutputValue": "https://api123.execute-api.ap-south-1.amazonaws.com/prod/review"},
             {"OutputKey": "ApiDocsUrl",

@@ -28,7 +28,7 @@ class AlarmsStack(Stack):
         learn_fn: lambda_.Function,
         codes_fn: lambda_.Function,
         catalog_fn: lambda_.Function,
-        review_fn: lambda_.Function,
+        review_fn: lambda_.Function | None = None,
         alerts_topic=None,
         **kwargs,
     ) -> None:
@@ -62,6 +62,8 @@ class AlarmsStack(Stack):
 
         for label, fn in (("Learn", learn_fn), ("Codes", codes_fn),
                           ("Catalog", catalog_fn), ("Review", review_fn)):
+            if fn is None:
+                continue
             alarm(f"{label}ErrorsAlarm", f"{label.lower()}-errors",
                   fn.metric_errors(period=Duration.minutes(5), statistic="Sum"),
                   description=f"{label} Lambda errors")

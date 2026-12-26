@@ -344,10 +344,10 @@ def stack_outputs(cfn_client, stack_name: str) -> dict:
 
 
 def update_app_client_callbacks(cognito_client, config: dict,
-                                review_url: str, docs_url: str) -> dict:
+                                review_url: str | None, docs_url: str | None) -> dict:
     pool = config["cognitoUserPoolId"]
     client_id = config["reviewUiCognitoClientId"]
-    docs_redirect = docs_url.rstrip("/") + "/oauth2-redirect.html"
+    docs_redirect = docs_url.rstrip("/") + "/oauth2-redirect.html" if docs_url else None
     try:
         data = cognito_client.describe_user_pool_client(
             UserPoolId=pool, ClientId=client_id).get("UserPoolClient", {})
@@ -356,7 +356,7 @@ def update_app_client_callbacks(cognito_client, config: dict,
             f"could not describe app client {client_id}: "
             f"{_error_code(exc)} {_error_message(exc)}")
     existing = list(data.get("CallbackURLs") or [])
-    wanted = [review_url, docs_redirect]
+    wanted = [url for url in (review_url, docs_redirect) if url]
     missing = [url for url in wanted if url not in existing]
     if not missing:
         return {"changed": False, "callbacks": existing,
@@ -406,17 +406,22 @@ def default_http_get(url: str, timeout: float = 20):
         return exc.code, content_type
 
 
-def run_smoke_checks(api_base: str, review_url: str, docs_url: str, *,
+def run_smoke_checks(api_base: str, review_url: str | None = None,
+                     docs_url: str | None = None, *,
                      http_get=default_http_get, sleep=time.sleep,
                      attempts: int = 5, retry_delay: float = 2) -> list[dict]:
     checks = [
         ("unauthenticated API is protected", api_base + "api/v1/ir/manufacturers",
          lambda status, ctype: status == 401),
-        ("review page", review_url,
-         lambda status, ctype: status == 200 and "text/html" in (ctype or "").lower()),
-        ("docs page", docs_url,
-         lambda status, ctype: status == 200 and "text/html" in (ctype or "").lower()),
     ]
+    if review_url:
+        checks.append(("review page", review_url,
+                       lambda status, ctype: status == 200
+                       and "text/html" in (ctype or "").lower()))
+    if docs_url:
+        checks.append(("docs page", docs_url,
+                       lambda status, ctype: status == 200
+                       and "text/html" in (ctype or "").lower()))
     results = []
     for name, url, predicate in checks:
         last = None
@@ -536,24 +541,36 @@ def run_deploy(bundle_dir, *, mode="dry-run", config_path=None,
                 + (f" ({result['status']})" if result.get("status") else ""))
 
         api_stack = f"{config['namePrefix']}-api"
-        outputs = stack_outputs(clients["cfn"], api_stack)
-        review_url = outputs.get("ReviewPageUrl")
-        docs_url = outputs.get("ApiDocsUrl")
-        if not review_url or not docs_url:
+        stack_outputs_map = stack_outputs(clients["cfn"], api_stack)
+        review_url = stack_outputs_map.get("ReviewPageUrl")
+        docs_url = stack_outputs_map.get("ApiDocsUrl")
+        api_base = stack_outputs_map.get("ApiBaseUrl")
+        if not api_base:
+            # Older bundles derive the base from the page URLs.
+            for candidate in (review_url, docs_url):
+                if candidate:
+                    api_base = candidate.rsplit("/", 1)[0].rstrip("/") + "/"
+                    break
+        if not api_base:
             raise DeployError(
-                f"API stack outputs missing ReviewPageUrl/ApiDocsUrl: {sorted(outputs)}")
-        api_base = docs_url.rsplit("/docs", 1)[0].rstrip("/") + "/"
+                f"API stack outputs missing ApiBaseUrl: {sorted(stack_outputs_map)}")
         steps.append({"step": "stack-outputs", "status": "ok",
                       "api_base": api_base, "review_url": review_url,
                       "docs_url": docs_url})
         log(f"API base {api_base}")
 
-        callback_result = update_app_client_callbacks(
-            clients["cognito"], config, review_url, docs_url)
-        steps.append({"step": "update-app-client-callbacks", "status": "ok",
-                      **callback_result})
-        log("app client callbacks " + ("updated" if callback_result["changed"]
-                                      else "already current"))
+        if review_url or docs_url:
+            callback_result = update_app_client_callbacks(
+                clients["cognito"], config, review_url, docs_url)
+            steps.append({"step": "update-app-client-callbacks", "status": "ok",
+                          **callback_result})
+            log("app client callbacks " + ("updated" if callback_result["changed"]
+                                          else "already current"))
+        else:
+            callback_result = {"changed": False, "callbacks": [], "skipped": True}
+            steps.append({"step": "update-app-client-callbacks", "status": "skipped",
+                          "reason": "review and docs are disabled"})
+            log("app client callbacks not needed (review and docs disabled)")
 
         index_status = wait_for_index(
             clients["ddb"], f"{config['namePrefix']}-submissions", "user-index",
@@ -580,13 +597,20 @@ def run_deploy(bundle_dir, *, mode="dry-run", config_path=None,
                 "permission_report": permission_result["report_path"]}
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    report_outputs = {"api_base": api_base}
+    if review_url:
+        report_outputs["review_url"] = review_url
+    if docs_url:
+        report_outputs["docs_url"] = docs_url
+    if callback_result.get("docs_redirect"):
+        report_outputs["docs_redirect_url"] = callback_result["docs_redirect"]
+    if stack_outputs_map.get("PlatformApiBaseUrl"):
+        report_outputs["platform_api_base"] = stack_outputs_map["PlatformApiBaseUrl"]
     report = {
         "ok": True,
         "bundle": {"name": bundle["name"], "created_at": bundle.get("created_at"),
                    "source_commit": bundle.get("source_commit")},
-        "outputs": {"api_base": api_base, "review_url": review_url,
-                    "docs_url": docs_url,
-                    "docs_redirect_url": callback_result.get("docs_redirect")},
+        "outputs": report_outputs,
         "steps": steps,
         "smoke": smoke,
         "logs": logs,

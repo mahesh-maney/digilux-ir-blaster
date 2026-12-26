@@ -47,6 +47,8 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from stacks.features import resolve_features
+
 
 class ApiStack(Stack):
     def __init__(
@@ -58,7 +60,7 @@ class ApiStack(Stack):
         catalog_fn: lambda_.Function,
         codes_fn: lambda_.Function,
         learn_fn: lambda_.Function,
-        review_fn: lambda_.Function,
+        review_fn: lambda_.Function | None = None,
         review_ui_bucket: s3.IBucket | None = None,
         review_ui_key: str = "review/index.html",
         docs_key: str = "docs/index.html",
@@ -68,12 +70,14 @@ class ApiStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         prefix = config["namePrefix"]
+        features = resolve_features(config)
 
         self.rest_api = apigw.RestApi(
             self,
             "IrApi",
             rest_api_name=f"{prefix}-api",
-            description="Digilux IR code repository API",
+            description=config.get("apiDescription")
+                        or f"IR code repository API ({prefix})",
             endpoint_types=[apigw.EndpointType.REGIONAL],
             deploy_options=apigw.StageOptions(
                 stage_name=config.get("apiStageName", "dev"),
@@ -85,8 +89,8 @@ class ApiStack(Stack):
                 # Declaring it would overwrite the platform's setting, and a
                 # rollback would not restore it. Metrics and X-Ray tracing are
                 # per-stage and safe; detailed access logs are not.
-                metrics_enabled=True,
-                tracing_enabled=True,
+                metrics_enabled=features["metrics"],
+                tracing_enabled=features["metrics"],
                 method_options={
                     "/api/v1/ir/codes/learn/POST": apigw.MethodDeploymentOptions(
                         throttling_rate_limit=config.get("rateLimits", {}).get(
@@ -127,16 +131,18 @@ class ApiStack(Stack):
         download, learn = routes["download"], routes["learn"]
         # Review dashboard aggregates live on the dedicated IR API only (the
         # review page is served by it); the shared platform mirror is unchanged.
-        routes["ir"].add_resource("stats").add_method(
-            "GET", routes["review_integration"],
-            authorization_type=apigw.AuthorizationType.COGNITO,
-            authorizer=authorizer,
-            authorization_scopes=[config.get("readScope", "smarthome_server/read")],
-        )
+        if features["review"] and routes.get("review_integration") is not None:
+            routes["ir"].add_resource("stats").add_method(
+                "GET", routes["review_integration"],
+                authorization_type=apigw.AuthorizationType.COGNITO,
+                authorizer=authorizer,
+                authorization_scopes=[config.get("readScope", "smarthome_server/read")],
+            )
 
-        # ── the review web page (private S3, same origin as the API) ───────
-        if review_ui_bucket is not None:
+        # ── the review web page / docs page (private S3, same origin) ─────
+        if review_ui_bucket is not None and features["review"]:
             self._review_page(review_ui_bucket, review_ui_key)
+        if review_ui_bucket is not None and features["docs"]:
             self._docs_page(review_ui_bucket, docs_key, docs_redirect_key)
 
         platform = config.get("platformApi")
@@ -153,7 +159,7 @@ class ApiStack(Stack):
             )
 
         review_domain = config.get("reviewDomain")
-        if review_domain:
+        if review_domain and (features["review"] or features["docs"]):
             certificate = acm.Certificate.from_certificate_arn(
                 self, "ReviewDomainCertificate",
                 review_domain["certificateArn"],
@@ -174,19 +180,25 @@ class ApiStack(Stack):
                 value=domain.node.default_child.attr_regional_domain_name,
                 description="DNS target (CNAME) for the review custom domain",
             )
-            CfnOutput(
-                self, "CustomReviewPageUrl",
-                value=f"https://{review_domain['domainName']}/review",
-                description="Review web page on the custom domain",
-            )
-            CfnOutput(
-                self, "CustomApiDocsUrl",
-                value=f"https://{review_domain['domainName']}/docs",
-                description="Swagger UI on the custom domain",
-            )
+            if features["review"]:
+                CfnOutput(
+                    self, "CustomReviewPageUrl",
+                    value=f"https://{review_domain['domainName']}/review",
+                    description="Review web page on the custom domain",
+                )
+            if features["docs"]:
+                CfnOutput(
+                    self, "CustomApiDocsUrl",
+                    value=f"https://{review_domain['domainName']}/docs",
+                    description="Swagger UI on the custom domain",
+                )
 
-        CfnOutput(self, "ReviewPageUrl", value=f"{self.rest_api.url}review",
-                  description="Review web page (HTTPS, served from the private S3 bucket)")
+        # Stable API base URL used by the deployer for smoke checks/outputs.
+        CfnOutput(self, "ApiBaseUrl", value=self.rest_api.url,
+                  description="IR API base URL (authenticated /api/v1/ir routes)")
+        if features["review"]:
+            CfnOutput(self, "ReviewPageUrl", value=f"{self.rest_api.url}review",
+                      description="Review web page (HTTPS, served from the private S3 bucket)")
 
     def _ir_route_tree(self, v1, *, authorizer, catalog_fn, codes_fn,
                        learn_fn, review_fn, read_scope, write_scope):
@@ -237,16 +249,18 @@ class ApiStack(Stack):
         method(codes, "GET", codes_integration, **auth_kwargs)
 
         # ── review of learned codes (reviewer group, checked in the Lambda) ─
-        review_integration = apigw.LambdaIntegration(review_fn, proxy=True)
-        submissions = resource(ir, "submissions")
-        method(submissions, "GET", review_integration, **auth_kwargs)
-        submission = resource(submissions, "{submission_id}")
-        method(submission, "GET", review_integration, **auth_kwargs)
-        method(resource(submission, "approve"), "POST", review_integration, **write_kwargs)
-        method(resource(submission, "reject"), "POST", review_integration, **write_kwargs)
-        # A static segment outranks {submission_id}, so /submissions/bulk
-        # never reaches the per-submission routes.
-        method(resource(submissions, "bulk"), "POST", review_integration, **write_kwargs)
+        review_integration = None
+        if review_fn is not None:
+            review_integration = apigw.LambdaIntegration(review_fn, proxy=True)
+            submissions = resource(ir, "submissions")
+            method(submissions, "GET", review_integration, **auth_kwargs)
+            submission = resource(submissions, "{submission_id}")
+            method(submission, "GET", review_integration, **auth_kwargs)
+            method(resource(submission, "approve"), "POST", review_integration, **write_kwargs)
+            method(resource(submission, "reject"), "POST", review_integration, **write_kwargs)
+            # A static segment outranks {submission_id}, so /submissions/bulk
+            # never reaches the per-submission routes.
+            method(resource(submissions, "bulk"), "POST", review_integration, **write_kwargs)
 
         # ── app learn/download (Cognito access token) ─────────────────────
         # The Flutter app invokes both; the controller role below is retained
@@ -315,7 +329,7 @@ class ApiStack(Stack):
             self, "PlatformApiDeployment",
             rest_api_id=rest_api_id,
             stage_name=platform["stageName"],
-            description=f"digilux-ir routes v1 ({digest})",
+            description=f"{config['namePrefix']} routes v1 ({digest})",
         )
         for construct in routes["constructs"]:
             deployment.add_resource_dependency(construct.node.default_child)

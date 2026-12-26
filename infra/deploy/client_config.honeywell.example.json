@@ -1,0 +1,27 @@
+{
+  "account": "123456789012",
+  "region": "ap-south-1",
+  "namePrefix": "honeywell-ir",
+  "apiStageName": "prod",
+  "features": {
+    "review": false,
+    "docs": false,
+    "alarms": false,
+    "metrics": false
+  },
+  "cognitoUserPoolId": "ap-south-1_XXXXXXXXX",
+  "readScope": "smarthome_server/read",
+  "writeScope": "smarthome_server/write",
+  "deviceDataTable": "honeywell_device_data",
+  "deviceInventoryTable": "honeywell_device_inventory",
+  "paginationSecret": "honeywell-ir-pagination",
+  "platformApi": {
+    "domainName": "api.honeywell.example.com",
+    "basePath": "smarthome",
+    "restApiId": "xxxxxxxxxx",
+    "rootResourceId": "xxxxxxxxxx",
+    "v1ResourceId": "xxxxxxxxxx",
+    "stageName": "smarthome"
+  },
+  "alertEmails": []
+}

@@ -35,11 +35,48 @@ HERE = Path(__file__).resolve().parent
 INFRA = HERE.parent
 DEFAULT_BASE_CONFIG = INFRA / "config" / "dev.json"
 STACK_ORDER = ("storage", "lambda", "review-ui", "api", "alarms")
+FEATURE_NAMES = ("review", "docs", "alarms", "metrics")
 REQUIRED_CLIENT_KEYS = (
-    "account", "region", "namePrefix", "cognitoUserPoolId", "cognitoDomain",
-    "reviewUiCognitoClientId", "paginationSecret",
+    "account", "region", "namePrefix", "cognitoUserPoolId",
+    "deviceDataTable", "deviceInventoryTable", "paginationSecret",
 )
+# The review page and the docs page are the only consumers of the app client
+# and the Cognito hosted-domain URL, so both are needed only when either
+# page is enabled.
+UI_REQUIRED_CLIENT_KEYS = ("cognitoDomain", "reviewUiCognitoClientId")
 BUNDLE_FILES = ("deploy.py", "check_permissions.py", "permissions.json")
+
+
+def resolve_features(config: dict) -> dict:
+    """Same feature switches as infra/stacks/features.py (self-contained copy:
+    this script runs in the repo, the others ship inside the bundle)."""
+    raw = config.get("features")
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError("features must be an object")
+    unknown = sorted(set(raw) - set(FEATURE_NAMES))
+    if unknown:
+        raise ValueError(f"unknown feature(s) in features: {', '.join(unknown)}")
+    resolved = {}
+    for name in FEATURE_NAMES:
+        value = raw.get(name, True)
+        if not isinstance(value, bool):
+            raise ValueError(f"features.{name} must be true or false, got {value!r}")
+        resolved[name] = value
+    return resolved
+
+
+def stack_order(config: dict) -> tuple:
+    """Stacks synthesized for this config, in dependency order."""
+    features = resolve_features(config)
+    order = ["storage", "lambda"]
+    if features["review"] or features["docs"]:
+        order.append("review-ui")
+    order.append("api")
+    if features["alarms"]:
+        order.append("alarms")
+    return tuple(order)
 
 
 def sha256_file(path: Path) -> str:
@@ -55,7 +92,11 @@ def assets_bucket_name(config: dict) -> str:
 
 
 def validate_config(config: dict) -> None:
-    missing = [k for k in REQUIRED_CLIENT_KEYS if not config.get(k)]
+    features = resolve_features(config)
+    required = list(REQUIRED_CLIENT_KEYS)
+    if features["review"] or features["docs"]:
+        required += list(UI_REQUIRED_CLIENT_KEYS)
+    missing = [k for k in required if not config.get(k)]
     if missing:
         raise ValueError(f"config is missing required key(s): {', '.join(missing)}")
     if not re.match(r"^\d{12}$", str(config["account"])):
@@ -68,7 +109,7 @@ def validate_config(config: dict) -> None:
     if len(bucket) > 63:
         raise ValueError(f"assets bucket name is too long ({len(bucket)} > 63): {bucket}")
     for key in ("paginationSecret", "cognitoUserPoolId", "reviewUiCognitoClientId"):
-        if not re.match(r"^[A-Za-z0-9_.:/=+@-]{1,256}$", str(config[key])):
+        if config.get(key) and not re.match(r"^[A-Za-z0-9_.:/=+@-]{1,256}$", str(config[key])):
             raise ValueError(f"{key} contains unsupported characters")
     if not isinstance(config.get("endpointTypes"), dict) or not config["endpointTypes"]:
         raise ValueError("endpointTypes must be a non-empty object")
@@ -115,6 +156,14 @@ def merge_config(client_config: dict, base_path=DEFAULT_BASE_CONFIG) -> dict:
     for key in ("platformApi", "reviewDomain"):
         if key not in client_config:
             merged.pop(key, None)
+    # When neither page is enabled, drop the dev-only login settings the
+    # client did not supply (client id, hosted-domain URL, Digilux logo).
+    features = resolve_features(merged)
+    if not (features["review"] or features["docs"]):
+        for key in ("reviewUiCognitoClientId", "cognitoDomain",
+                    "reviewUiLogoFile", "reviewUiLogoAlt"):
+            if key not in client_config:
+                merged.pop(key, None)
     validate_config(merged)
     return merged
 
@@ -221,7 +270,7 @@ def build_bundle_from_synth(merged_config: dict, synth_dir, out_dir,
 
     templates = []
     all_assets = {}
-    for suffix in STACK_ORDER:
+    for suffix in stack_order(config):
         stack_name = f"{prefix}-{suffix}"
         template_path = synth_dir / f"{stack_name}.template.json"
         if not template_path.exists():
@@ -266,6 +315,7 @@ def build_bundle_from_synth(merged_config: dict, synth_dir, out_dir,
         "account": account,
         "region": region,
         "api_stage": config.get("apiStageName", "dev"),
+        "features": resolve_features(config),
         "assets_bucket": assets_bucket,
         "client_config": "client_config.json",
         "stacks": templates,

@@ -14,6 +14,8 @@ from . import applog
 
 NAMESPACE = "DigiluxIR"
 ENVIRONMENT = os.environ.get("METRICS_ENVIRONMENT", "ir")
+ENABLED = os.environ.get("METRICS_ENABLED", "true").strip().lower() not in (
+    "0", "false", "no", "off")
 
 METRIC_NAMES = {
     "RequestsCount": "Count",
@@ -50,6 +52,8 @@ def emit(name: str, value: float = 1, *, unit: str | None = None, **dimensions) 
     """Emit one EMF metric line. Dimensions stay within Environment + Route."""
     if name not in METRIC_NAMES:
         raise ValueError(f"Unknown metric: {name}")
+    if not ENABLED:
+        return
     dims = {"Environment": ENVIRONMENT}
     dims.update({k: str(v) for k, v in dimensions.items() if v is not None})
     dim_names = list(dims.keys())

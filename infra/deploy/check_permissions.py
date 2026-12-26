@@ -38,15 +38,46 @@ MAX_ACTIONS_PER_SIMULATION = 50
 
 REQUIRED_CONFIG_KEYS = (
     "account", "region", "namePrefix", "paginationSecret",
-    "cognitoUserPoolId", "reviewUiCognitoClientId",
+    "cognitoUserPoolId", "deviceDataTable", "deviceInventoryTable",
 )
+UI_REQUIRED_CONFIG_KEYS = ("reviewUiCognitoClientId",)
+FEATURE_NAMES = ("review", "docs", "alarms", "metrics")
 PLACEHOLDER_DEFAULTS = {
     "readScope": "smarthome_server/read",
     "writeScope": "smarthome_server/write",
-    "deviceDataTable": "digilux_device_data",
-    "deviceInventoryTable": "digilux_device_inventory",
 }
 STACK_SUFFIXES = ("storage", "lambda", "review-ui", "api", "alarms")
+
+
+def resolve_features(config: dict) -> dict:
+    """Same feature switches as infra/stacks/features.py (self-contained copy:
+    this file ships inside the bundle)."""
+    raw = config.get("features")
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError("features must be an object")
+    unknown = sorted(set(raw) - set(FEATURE_NAMES))
+    if unknown:
+        raise ValueError(f"unknown feature(s) in features: {', '.join(unknown)}")
+    resolved = {}
+    for name in FEATURE_NAMES:
+        value = raw.get(name, True)
+        if not isinstance(value, bool):
+            raise ValueError(f"features.{name} must be true or false, got {value!r}")
+        resolved[name] = value
+    return resolved
+
+
+def stack_suffixes(config: dict) -> tuple:
+    features = resolve_features(config)
+    suffixes = ["storage", "lambda"]
+    if features["review"] or features["docs"]:
+        suffixes.append("review-ui")
+    suffixes.append("api")
+    if features["alarms"]:
+        suffixes.append("alarms")
+    return tuple(suffixes)
 
 
 # ── manifest / config ─────────────────────────────────────────────────────────
@@ -71,7 +102,11 @@ def load_manifest(path=DEFAULT_MANIFEST) -> dict:
 def load_config(path) -> dict:
     with open(path) as fh:
         config = json.load(fh)
-    missing = [k for k in REQUIRED_CONFIG_KEYS if not config.get(k)]
+    features = resolve_features(config)
+    required = list(REQUIRED_CONFIG_KEYS)
+    if features["review"] or features["docs"]:
+        required += list(UI_REQUIRED_CONFIG_KEYS)
+    missing = [k for k in required if not config.get(k)]
     if missing:
         raise ValueError(f"config is missing required key(s): {', '.join(missing)}")
     return config
@@ -80,7 +115,9 @@ def load_config(path) -> dict:
 def config_values(config: dict) -> dict:
     values = {k: str(config[k]) for k in
               ("account", "region", "paginationSecret", "cognitoUserPoolId",
-               "reviewUiCognitoClientId")}
+               "deviceDataTable", "deviceInventoryTable")}
+    if config.get("reviewUiCognitoClientId"):
+        values["reviewUiCognitoClientId"] = str(config["reviewUiCognitoClientId"])
     values["prefix"] = str(config["namePrefix"])
     for key, default in PLACEHOLDER_DEFAULTS.items():
         values[key] = str(config.get(key) or default)
@@ -95,11 +132,22 @@ def _expand(template: str, values: dict) -> str:
 
 
 def expand_manifest(manifest: dict, config: dict) -> list[dict]:
-    """Flatten the manifest into entries with expanded resource/probe ARNs."""
+    """Flatten the manifest into entries with expanded resource/probe ARNs.
+
+    Groups/entries may declare `requires_any_features`: they apply only when at
+    least one of the named features is enabled (e.g. alarms, review UI).
+    """
     values = config_values(config)
+    features = resolve_features(config)
     entries = []
     for group in manifest["groups"]:
+        required_group = group.get("requires_any_features")
+        if required_group and not any(features.get(name) for name in required_group):
+            continue
         for index, entry in enumerate(group["entries"]):
+            required_entry = entry.get("requires_any_features")
+            if required_entry and not any(features.get(name) for name in required_entry):
+                continue
             resources = [_expand(r, values) for r in entry["resources"]]
             probes = entry.get("probes") or [
                 r.replace("*", "probe") for r in entry["resources"]]
@@ -218,26 +266,28 @@ def check_prerequisites(config: dict, clients: dict, identity: dict) -> list[dic
             f"cannot list resource servers on pool {pool} ({code})",
             "Needs cognito-idp:ListResourceServers.", fatal=True)
 
-    client_id = values["reviewUiCognitoClientId"]
-    try:
-        data = clients["cognito"].describe_user_pool_client(
-            UserPoolId=pool, ClientId=client_id).get("UserPoolClient", {})
-        callbacks = data.get("CallbackURLs") or []
-        add("Cognito app client", "ok",
-            f"client {client_id} found; callback URLs: {', '.join(callbacks) or 'none'}",
-            "Review/docs callback URLs are added after the API URL is known.")
-    except ClientError as exc:
-        code = _error_code(exc)
-        if _is_access_denied(code):
-            add("Cognito app client", "error",
-                f"cannot describe client {client_id} on pool {pool} ({code})",
-                "Needs cognito-idp:DescribeUserPoolClient; review UI OAuth login depends on it.",
-                fatal=True)
-        else:
-            add("Cognito app client", "error",
-                f"client {client_id} not found on pool {pool} ({code})",
-                "Set reviewUiCognitoClientId in the config to the existing app client.",
-                fatal=True)
+    features = resolve_features(config)
+    if features["review"] or features["docs"]:
+        client_id = config.get("reviewUiCognitoClientId")
+        try:
+            data = clients["cognito"].describe_user_pool_client(
+                UserPoolId=pool, ClientId=client_id).get("UserPoolClient", {})
+            callbacks = data.get("CallbackURLs") or []
+            add("Cognito app client", "ok",
+                f"client {client_id} found; callback URLs: {', '.join(callbacks) or 'none'}",
+                "Review/docs callback URLs are added after the API URL is known.")
+        except ClientError as exc:
+            code = _error_code(exc)
+            if _is_access_denied(code):
+                add("Cognito app client", "error",
+                    f"cannot describe client {client_id} on pool {pool} ({code})",
+                    "Needs cognito-idp:DescribeUserPoolClient; review UI OAuth login depends on it.",
+                    fatal=True)
+            else:
+                add("Cognito app client", "error",
+                    f"client {client_id} not found on pool {pool} ({code})",
+                    "Set reviewUiCognitoClientId in the config to the existing app client.",
+                    fatal=True)
 
     for label, name_key, default in (
             ("Platform device-data table", "deviceDataTable", "digilux_device_data"),
@@ -270,7 +320,7 @@ def check_prerequisites(config: dict, clients: dict, identity: dict) -> list[dic
                 f"secret {secret} not found",
                 "The deploy script will create it (random key) during deployment.")
 
-    for suffix in STACK_SUFFIXES:
+    for suffix in stack_suffixes(config):
         stack_name = f"{values['prefix']}-{suffix}"
         try:
             clients["cfn"].describe_stacks(StackName=stack_name)

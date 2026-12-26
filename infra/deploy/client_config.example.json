@@ -1,8 +1,14 @@
 {
   "account": "123456789012",
   "region": "ap-south-1",
-  "namePrefix": "digilux-ir",
+  "namePrefix": "ir-client",
   "apiStageName": "prod",
+  "features": {
+    "review": true,
+    "docs": true,
+    "alarms": true,
+    "metrics": true
+  },
   "cognitoUserPoolId": "ap-south-1_XXXXXXXXX",
   "cognitoDomain": "https://auth.example.com",
   "reviewUiCognitoClientId": "xxxxxxxxxxxxxxxxxxxxxxxxxx",
@@ -10,8 +16,8 @@
   "writeScope": "smarthome_server/write",
   "reviewerGroup": "admin",
   "reviewViewers": [],
-  "deviceDataTable": "digilux_device_data",
-  "deviceInventoryTable": "digilux_device_inventory",
-  "paginationSecret": "digilux-ir-pagination",
+  "deviceDataTable": "client_device_data",
+  "deviceInventoryTable": "client_device_inventory",
+  "paginationSecret": "ir-client-pagination",
   "alertEmails": []
 }

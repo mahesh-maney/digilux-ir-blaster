@@ -1,7 +1,7 @@
 {
   "version": 1,
   "target": "prebuilt-cloudformation-bundle",
-  "description": "Permissions required by the client engineer's identity to deploy the IR Blaster prebuilt CloudFormation bundle (five stacks), create the pagination secret and finish post-deploy configuration. Resource templates use {account}, {region}, {prefix}, {paginationSecret}, {cognitoUserPoolId}, {deviceDataTable}, {deviceInventoryTable}.",
+  "description": "Permissions required by the client engineer's identity to deploy the IR Blaster prebuilt CloudFormation bundle (storage, lambda, api and the optional review-ui/alarms stacks), create the pagination secret and finish post-deploy configuration. Resource templates use {account}, {region}, {prefix}, {paginationSecret}, {cognitoUserPoolId}, {deviceDataTable}, {deviceInventoryTable}.",
   "groups": [
     {
       "id": "cloudformation",
@@ -36,13 +36,13 @@
             "arn:aws:cloudformation:{region}:{account}:stack/{prefix}-api/*",
             "arn:aws:cloudformation:{region}:{account}:stack/{prefix}-alarms/*"
           ],
-          "why": "Create or update the five digilux-ir stacks (storage, lambda, review-ui, api, alarms) and inspect their state."
+          "why": "Create or update the enabled IR Blaster stacks (storage, lambda, optional review-ui and alarms, api) and inspect their state."
         }
       ]
     },
     {
       "id": "s3",
-      "title": "S3 - deployment assets and review UI bucket",
+      "title": "S3 - deployment assets (and review UI bucket)",
       "stage": "deploy",
       "cfn_types": [
         "AWS::S3::Bucket",
@@ -74,9 +74,9 @@
             "arn:aws:s3:::{prefix}-*"
           ],
           "probes": [
-            "arn:aws:s3:::{prefix}-review-ui-probe"
+            "arn:aws:s3:::{prefix}-probe-bucket"
           ],
-          "why": "Create/configure the private review-UI bucket and the staging bucket for release assets."
+          "why": "Create/configure the staging bucket for release assets (and the private review-UI bucket when the review or docs feature is enabled)."
         },
         {
           "actions": [
@@ -90,9 +90,9 @@
             "arn:aws:s3:::{prefix}-*/*"
           ],
           "probes": [
-            "arn:aws:s3:::{prefix}-review-ui-probe/probe"
+            "arn:aws:s3:::{prefix}-probe-bucket/probe"
           ],
-          "why": "Upload the review page/docs/Lambda assets and delete old objects during deployment."
+          "why": "Upload release assets (and the review/docs pages when enabled) and delete old objects during deployment."
         }
       ]
     },
@@ -197,7 +197,11 @@
           "probes": [
             "arn:aws:lambda:{region}:{account}:layer:{prefix}-probe"
           ],
-          "why": "The review-UI stack creates the AWS-CLI layer used by its bucket-deployment custom resource."
+          "why": "The review-UI stack creates the AWS-CLI layer used by its bucket-deployment custom resource.",
+          "requires_any_features": [
+            "review",
+            "docs"
+          ]
         }
       ]
     },
@@ -251,7 +255,11 @@
             "arn:aws:apigateway:{region}::/domainnames/probe",
             "arn:aws:apigateway:{region}::/domainnames/probe/basepathmappings"
           ],
-          "why": "Create the optional review custom domain and its root base path mapping to the IR API stage."
+          "why": "Create the optional review custom domain and its root base path mapping to the IR API stage.",
+          "requires_any_features": [
+            "review",
+            "docs"
+          ]
         }
       ]
     },
@@ -285,7 +293,7 @@
             "arn:aws:dynamodb:{region}:{account}:table/{prefix}-codes",
             "arn:aws:dynamodb:{region}:{account}:table/{prefix}-submissions/index/user-index"
           ],
-          "why": "Create/update the seven IR tables (buttons, manufacturers, codes, submissions with both GSIs, audit, idempotency, rate limit) with PITR and TTL."
+          "why": "Create/update the six IR tables (manufacturers, codes, submissions with both GSIs, audit, idempotency, rate limit) with PITR and TTL."
         }
       ]
     },
@@ -355,6 +363,9 @@
           ],
           "why": "Create/update the alarms stack (throttles, errors, p99 latency)."
         }
+      ],
+      "requires_any_features": [
+        "alarms"
       ]
     },
     {
@@ -408,6 +419,9 @@
           ],
           "why": "Create the alerts topic and its email subscription (the address still has to confirm the email)."
         }
+      ],
+      "requires_any_features": [
+        "alarms"
       ]
     },
     {
@@ -433,8 +447,6 @@
         {
           "actions": [
             "cognito-idp:DescribeUserPool",
-            "cognito-idp:DescribeUserPoolClient",
-            "cognito-idp:UpdateUserPoolClient",
             "cognito-idp:ListResourceServers",
             "cognito-idp:DescribeResourceServer"
           ],
@@ -444,7 +456,24 @@
           "probes": [
             "arn:aws:cognito-idp:{region}:{account}:userpool/{cognitoUserPoolId}"
           ],
-          "why": "Verify the platform pool/client/scopes and add the /review and /docs/oauth2-redirect.html callback URLs to the existing app client after the API URL is known."
+          "why": "Verify the platform pool and OAuth resource-server scopes."
+        },
+        {
+          "actions": [
+            "cognito-idp:DescribeUserPoolClient",
+            "cognito-idp:UpdateUserPoolClient"
+          ],
+          "resources": [
+            "arn:aws:cognito-idp:{region}:{account}:userpool/{cognitoUserPoolId}"
+          ],
+          "probes": [
+            "arn:aws:cognito-idp:{region}:{account}:userpool/{cognitoUserPoolId}"
+          ],
+          "requires_any_features": [
+            "review",
+            "docs"
+          ],
+          "why": "Add the /review and /docs/oauth2-redirect.html callback URLs to the existing app client after the API URL is known."
         }
       ]
     },

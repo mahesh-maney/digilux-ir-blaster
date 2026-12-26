@@ -81,11 +81,12 @@ cd infra
 ./.venv/bin/python tests/run_all.py
 ```
 
-All 17 suites run in separate processes (853 checks, covering the final
+All 17 suites run in separate processes (830 checks, covering the final
 232-button mapping): validation, handlers, middleware, idempotency, moto
 integration for DynamoDB transactions and review, submitter-label resolution,
 CDK/IAM guarantees, platform-API route mirror, OpenAPI drift, deployment
-permission manifest, bundle/deployer tests and failure paths.
+permission manifest, bundle/deployer tests, failure paths and the app-only
+client profile (review/docs/alarms/metrics disabled).
 
 Dev end-to-end (Postman collection against the deployed dev API):
 
@@ -153,6 +154,15 @@ python deploy.py --apply --output-dir ir-deploy-report     # deploy + post-check
 ```
 
 See `infra/deploy/RUNBOOK.md` (also copied into the bundle as `README.md`).
+
+**Feature profiles.** A `features` block in the config switches `review`,
+`docs`, `alarms` and `metrics` per deployment (omitted = enabled, so
+`config/dev.json` keeps the full Digilux profile with 5 stacks). The
+app-only client profile (Honeywell) sets all four to `false`: 3 stacks
+(`storage`, `lambda`, `api`), catalog/codes/learn Lambdas and routes only, no
+review workflow/page, no `/docs`, no alarms/SNS, no custom metrics/tracing.
+See `infra/deploy/client_config.honeywell.example.json` and
+`deploy/client_config.example.json`.
 
 Configuration lives in `infra/config/dev.json`. The final button mapping is
 `infra/lambda/ir_shared/button_mapping.json` (232 entries across AC, TV,

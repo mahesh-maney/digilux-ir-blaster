@@ -31,6 +31,8 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from stacks.features import resolve_features
+
 # Pinned so a deploy never depends on the build machine's architecture.
 # The functions are pure Python with no packaged dependencies.
 ARCHITECTURE = lambda_.Architecture.X86_64
@@ -97,6 +99,7 @@ class LambdaStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         prefix = config["namePrefix"]
+        features = resolve_features(config)
         # Submissions table referenced by physical name/ARN (no cross-stack
         # export lock-in).
         submissions_table_name = f"{prefix}-submissions"
@@ -162,7 +165,8 @@ class LambdaStack(Stack):
             "MANUFACTURERS_TABLE": manufacturers_table.table_name,
             "SUBMISSIONS_TABLE": submissions_table_name,
             "REVIEWER_GROUP": config.get("reviewerGroup", "admin"),
-            "REVIEW_VIEWERS": ",".join(_review_viewer_subs(config)),
+            "REVIEW_VIEWERS": (",".join(_review_viewer_subs(config))
+                               if features["review"] else ""),
             "SUBMISSION_RETENTION_DAYS": json.dumps(
                 config.get("submissionRetentionDays")
                 or {"REJECTED": 90}),
@@ -174,6 +178,7 @@ class LambdaStack(Stack):
                                                  "digilux_device_inventory"),
             "IDEMPOTENCY_TTL_SECONDS": str(config.get("idempotencyTtlSeconds", 86400)),
             "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
+            "METRICS_ENABLED": str(features["metrics"]).lower(),
             "LOG_LEVEL": config.get("logLevel", "INFO"),
             "IDEMPOTENCY_LEASE_SECONDS": str(config.get("idempotencyLeaseSeconds", 15)),
             "AUDIT_ENABLED": str(config.get("auditEnabled", True)).lower(),
@@ -187,14 +192,16 @@ class LambdaStack(Stack):
             "PAGINATION_SECRET": config.get("paginationSecret", ""),
         }
 
-        self.alerts_topic = sns.Topic(self, "IrAlerts", topic_name=f"{prefix}-alerts")
-        # Alert email recipients are optional (client bundles may deploy
-        # without an email subscription so no manual confirmation is needed).
-        recipients = config.get("alertEmails") or []
-        if config.get("alertEmail"):
-            recipients = [*recipients, config["alertEmail"]]
-        for address in sorted(set(recipients)):
-            self.alerts_topic.add_subscription(subs.EmailSubscription(address))
+        self.alerts_topic = None
+        if features["alarms"]:
+            self.alerts_topic = sns.Topic(self, "IrAlerts", topic_name=f"{prefix}-alerts")
+            # Alert email recipients are optional (client bundles may deploy
+            # without an email subscription so no manual confirmation is needed).
+            recipients = config.get("alertEmails") or []
+            if config.get("alertEmail"):
+                recipients = [*recipients, config["alertEmail"]]
+            for address in sorted(set(recipients)):
+                self.alerts_topic.add_subscription(subs.EmailSubscription(address))
 
         def log_group(name: str) -> logs.LogGroup:
             return logs.LogGroup(self, f"{name}Logs", retention=retention)
@@ -294,7 +301,8 @@ class LambdaStack(Stack):
                 memory_size=memory,
                 environment=fn_env,
                 log_group=log_group(name),
-                tracing=lambda_.Tracing.ACTIVE,
+                tracing=(lambda_.Tracing.ACTIVE if features["metrics"]
+                         else lambda_.Tracing.DISABLED),
                 **kwargs,
             )
             # INF-11: publish an immutable version and point a stable alias at
@@ -382,6 +390,11 @@ class LambdaStack(Stack):
         ))
 
         # ── review role: the only writer of the master table ──────────────
+        # Not synthesized when the review feature is disabled (client
+        # deployments where masters are shipped as contract data).
+        self.review_fn = None
+        if not features["review"]:
+            return
         review_role = iam.Role(self, "ReviewRole",
                                assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"))
         codes_table.grant_read_write_data(review_role)

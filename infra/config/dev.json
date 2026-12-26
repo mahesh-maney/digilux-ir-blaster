@@ -2,6 +2,12 @@
   "account": "986906626244",
   "region": "ap-south-1",
   "namePrefix": "digilux-ir",
+  "features": {
+    "review": true,
+    "docs": true,
+    "alarms": true,
+    "metrics": true
+  },
   "cognitoUserPoolId": "ap-south-1_h1o8s7257",
   "cognitoDomain": "https://auth.digilux.co.in",
   "readScope": "smarthome_server/read",

@@ -20,6 +20,7 @@ from stacks.lambda_stack import LambdaStack
 from stacks.api_stack import ApiStack
 from stacks.alarms_stack import AlarmsStack
 from stacks.review_ui_stack import ReviewUiStack
+from stacks.features import resolve_features
 
 CONFIG_DIR = os.path.join(os.path.dirname(__file__), "config")
 
@@ -102,6 +103,10 @@ else:
 validate_rate_limits(config)
 validate_platform_api(config)
 validate_review_domain(config)
+features = resolve_features(config)
+if config.get("reviewDomain") and not (features["review"] or features["docs"]):
+    raise ValueError(
+        "reviewDomain is only meaningful when the review or docs feature is enabled")
 
 prefix = config["namePrefix"]
 cdk_env = cdk.Environment(account=config["account"], region=config["region"])
@@ -124,9 +129,11 @@ lambdas = LambdaStack(
     **stack_kwargs,
 )
 
-review_ui = ReviewUiStack(
-    app, f"{prefix}-review-ui", stack_name=f"{prefix}-review-ui", **stack_kwargs
-)
+review_ui = None
+if features["review"] or features["docs"]:
+    review_ui = ReviewUiStack(
+        app, f"{prefix}-review-ui", stack_name=f"{prefix}-review-ui", **stack_kwargs
+    )
 
 api = ApiStack(
     app,
@@ -136,24 +143,26 @@ api = ApiStack(
     codes_fn=lambdas.codes_fn,
     learn_fn=lambdas.learn_fn,
     review_fn=lambdas.review_fn,
-    review_ui_bucket=review_ui.bucket,
-    review_ui_key=review_ui.page_key,
-    docs_key=review_ui.docs_key,
-    docs_redirect_key=review_ui.docs_redirect_key,
+    review_ui_bucket=review_ui.bucket if review_ui is not None else None,
+    review_ui_key=review_ui.page_key if review_ui is not None else "review/index.html",
+    docs_key=review_ui.docs_key if review_ui is not None else "docs/index.html",
+    docs_redirect_key=(review_ui.docs_redirect_key if review_ui is not None
+                       else "docs/oauth2-redirect.html"),
     **stack_kwargs,
 )
 
-AlarmsStack(
-    app,
-    f"{prefix}-alarms",
-    stack_name=f"{prefix}-alarms",
-    rest_api=api.rest_api,
-    learn_fn=lambdas.learn_fn,
-    codes_fn=lambdas.codes_fn,
-    catalog_fn=lambdas.catalog_fn,
-    review_fn=lambdas.review_fn,
-    alerts_topic=lambdas.alerts_topic,
-    **stack_kwargs,
-)
+if features["alarms"]:
+    AlarmsStack(
+        app,
+        f"{prefix}-alarms",
+        stack_name=f"{prefix}-alarms",
+        rest_api=api.rest_api,
+        learn_fn=lambdas.learn_fn,
+        codes_fn=lambdas.codes_fn,
+        catalog_fn=lambdas.catalog_fn,
+        review_fn=lambdas.review_fn,
+        alerts_topic=lambdas.alerts_topic,
+        **stack_kwargs,
+    )
 
 app.synth()
