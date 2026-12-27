@@ -32,7 +32,7 @@ The full profile (all four `true`, the default when `features` is omitted)
 adds the review-ui and alarms stacks (5 stacks total), the review Lambda/RBAC,
 `/review` + `/docs`, callback URLs, alarms/SNS and metrics.
 
-## Before the call (Digilux + client)
+## Before the call (vendor + client)
 
 1. Client config values collected (non-secret):
    - account, region, prefix, Cognito user pool id, resource server scopes
@@ -47,7 +47,7 @@ adds the review-ui and alarms stacks (5 stacks total), the review Lambda/RBAC,
    - full profile only: Cognito hosted domain, existing app client id
      (`reviewUiCognitoClientId`, public PKCE client), reviewer group, reviewer
      logo/alt (`reviewUiLogoFile`, `reviewUiLogoAlt`), optional alert emails.
-     The Digilux side builds the bundle with:
+     The release side builds the bundle with:
    `python deploy/build_release.py --config client.json --out ir-blast-bundle`
    (see `client_config.honeywell.example.json` / `client_config.example.json`).
 2. Client IAM admin:

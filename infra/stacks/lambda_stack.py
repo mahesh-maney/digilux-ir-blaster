@@ -173,11 +173,11 @@ class LambdaStack(Stack):
             "AUDIT_TABLE": audit_table.table_name,
             "RATE_LIMIT_TABLE": rate_limit_table.table_name,
             "IDEMPOTENCY_TABLE": idempotency_table.table_name,
-            "DEVICE_DATA_TABLE": config.get("deviceDataTable", "digilux_device_data"),
-            "DEVICE_INVENTORY_TABLE": config.get("deviceInventoryTable",
-                                                 "digilux_device_inventory"),
+            "DEVICE_DATA_TABLE": config.get("deviceDataTable", ""),
+            "DEVICE_INVENTORY_TABLE": config.get("deviceInventoryTable", ""),
             "IDEMPOTENCY_TTL_SECONDS": str(config.get("idempotencyTtlSeconds", 86400)),
             "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
+            "METRICS_NAMESPACE": config.get("metricsNamespace", "IRMetrics"),
             "METRICS_ENABLED": str(features["metrics"]).lower(),
             "LOG_LEVEL": config.get("logLevel", "INFO"),
             "IDEMPOTENCY_LEASE_SECONDS": str(config.get("idempotencyLeaseSeconds", 15)),
@@ -378,8 +378,8 @@ class LambdaStack(Stack):
         # App-invoked learns verify device ownership against the platform's
         # device tables (read-only; the tables are platform-owned).
         device_tables = [name for name in (
-            config.get("deviceDataTable", "digilux_device_data"),
-            config.get("deviceInventoryTable", "digilux_device_inventory")) if name]
+            config.get("deviceDataTable", ""),
+            config.get("deviceInventoryTable", "")) if name]
         write_role.add_to_policy(iam.PolicyStatement(
             actions=["dynamodb:GetItem", "dynamodb:Query",
                      "dynamodb:DescribeTable"],

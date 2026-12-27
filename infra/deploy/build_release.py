@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a self-contained client deployment bundle from a client config.
 
-Usage (on the Digilux side, at release time):
+Usage (on the release side, at release time):
     python deploy/build_release.py --config deploy/client_config.example.json \
         --out dist/ir-blast-client
 
@@ -153,7 +153,7 @@ def merge_config(client_config: dict, base_path=DEFAULT_BASE_CONFIG) -> dict:
     # a client bundle mirrors routes onto a platform API only if it supplies
     # its own platformApi block. The reviewDomain cert/domain are account
     # specific for the same reason.
-    for key in ("platformApi", "reviewDomain"):
+    for key in ("platformApi", "reviewDomain", "metricsNamespace"):
         if key not in client_config:
             merged.pop(key, None)
     # When neither page is enabled, drop the dev-only login settings the

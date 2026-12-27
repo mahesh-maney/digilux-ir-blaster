@@ -127,6 +127,21 @@ check("bundle client config carries no Digilux dev-only settings",
       all(k not in client_cfg for k in ("reviewUiCognitoClientId", "cognitoDomain",
                                         "reviewUiLogoFile", "reviewUiLogoAlt"))
       and client_cfg.get("alertEmails") == [], client_cfg.keys())
+import zipfile  # noqa: E402
+digilux_hits = []
+for path in sorted(bundle_dir.rglob("*")):
+    if not path.is_file():
+        continue
+    rel = path.relative_to(bundle_dir).as_posix()
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            for member in archive.namelist():
+                if b"digilux" in archive.read(member).lower():
+                    digilux_hits.append(f"{rel}!{member}")
+    elif b"digilux" in path.read_bytes().lower():
+        digilux_hits.append(rel)
+check("no Digilux mention anywhere in the client bundle (files or Lambda zip)",
+      not digilux_hits, digilux_hits)
 
 lambda_tpl = json.loads((bundle_dir / "templates" / "lambda.json").read_text())
 fn_resources = {k: v for k, v in lambda_tpl["Resources"].items()

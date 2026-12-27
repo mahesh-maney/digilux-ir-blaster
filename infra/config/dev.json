@@ -66,6 +66,7 @@
   ],
   "logLevel": "INFO",
   "metricsEnvironment": "ir",
+  "metricsNamespace": "DigiluxIR",
   "lambdaSettings": {
     "learn": {
       "memory": 256,

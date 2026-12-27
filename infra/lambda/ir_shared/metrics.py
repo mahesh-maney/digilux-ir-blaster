@@ -6,13 +6,13 @@ on the request path and no added latency or IAM action.
 
 Dimensions are intentionally low-cardinality (Environment, Route). Business
 metrics (accepted inserts/updates, conflicts) and security metrics (auth
-denials, throttles) share the namespace `DigiluxIR`.
+denials, throttles) share the configured namespace (`METRICS_NAMESPACE`).
 """
 import os
 
 from . import applog
 
-NAMESPACE = "DigiluxIR"
+NAMESPACE = os.environ.get("METRICS_NAMESPACE", "IRMetrics")
 ENVIRONMENT = os.environ.get("METRICS_ENVIRONMENT", "ir")
 ENABLED = os.environ.get("METRICS_ENABLED", "true").strip().lower() not in (
     "0", "false", "no", "off")

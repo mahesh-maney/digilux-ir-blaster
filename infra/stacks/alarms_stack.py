@@ -14,7 +14,7 @@ from aws_cdk import (
 )
 from constructs import Construct
 
-NAMESPACE = "DigiluxIR"
+DEFAULT_NAMESPACE = "IRMetrics"
 
 
 class AlarmsStack(Stack):
@@ -35,6 +35,7 @@ class AlarmsStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         prefix = config["namePrefix"]
+        namespace = config.get("metricsNamespace", DEFAULT_NAMESPACE)
 
         def alarm(cid, name, metric, threshold=5, comparison=None, description=""):
             alarm_obj = cloudwatch.Alarm(
@@ -71,7 +72,7 @@ class AlarmsStack(Stack):
         # Security/business metric alarms from EMF (COM-12).
         def emf(metric_name: str) -> cloudwatch.Metric:
             return cloudwatch.Metric(
-                namespace=NAMESPACE,
+                namespace=namespace,
                 metric_name=metric_name,
                 dimensions_map={"Environment": config.get("metricsEnvironment", "ir")},
                 period=Duration.minutes(5),

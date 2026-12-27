@@ -289,10 +289,10 @@ def check_prerequisites(config: dict, clients: dict, identity: dict) -> list[dic
                     "Set reviewUiCognitoClientId in the config to the existing app client.",
                     fatal=True)
 
-    for label, name_key, default in (
-            ("Platform device-data table", "deviceDataTable", "digilux_device_data"),
-            ("Platform device-inventory table", "deviceInventoryTable", "digilux_device_inventory")):
-        name = config.get(name_key) or default
+    for label, name_key in (
+            ("Platform device-data table", "deviceDataTable"),
+            ("Platform device-inventory table", "deviceInventoryTable")):
+        name = values[name_key]
         try:
             clients["ddb"].describe_table(TableName=name)
             add(label, "ok", f"table {name} found")

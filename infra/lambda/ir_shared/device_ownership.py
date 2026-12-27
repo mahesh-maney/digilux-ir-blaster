@@ -4,7 +4,8 @@ The Flutter app sends a `device_id`; the user is proven by the Cognito token.
 Ownership is a best-effort lookup against the platform's device table and is
 recorded, never used to reject a learn.
 
-Source of truth: `digilux_device_data` — PK `deviceId`, GSI `userId-index`.
+Source of truth: the platform device table (`DEVICE_DATA_TABLE`) — PK
+`deviceId`, GSI `userId-index`.
 The GSI is queried with the user's Cognito `sub` (which is the platform
 `userId`), and the claimed deviceId is matched against the result.
 """
@@ -17,9 +18,9 @@ from . import applog
 
 _ddb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
 
-DEVICE_DATA_TABLE = os.environ.get("DEVICE_DATA_TABLE", "digilux_device_data")
+DEVICE_DATA_TABLE = os.environ.get("DEVICE_DATA_TABLE", "device_data")
 DEVICE_INVENTORY_TABLE = os.environ.get("DEVICE_INVENTORY_TABLE",
-                                        "digilux_device_inventory")
+                                        "device_inventory")
 
 
 def verify(user_id: str, device_id: str) -> dict:
