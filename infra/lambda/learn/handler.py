@@ -8,7 +8,7 @@ Flow:
   1 authenticate      Cognito access token; user id = sub           (LRN-04)
   2 rate limiting     middleware, per identity and route class
   3 payload validation top-level fields only; button_code is opaque  (LRN-10/16/17)
-  4 idempotency       durable, fingerprint-compared                 (LRN-05…08)
+  4 idempotency       optional; used only when Idempotency-Key is sent
   5 dictionary        classify the learned button name: KNOWN or NEW_BUTTON.
                       Never refused: a reviewer corrects/adds at approval
   6 already approved  if the master has a code for model+button, ignore the
@@ -71,21 +71,22 @@ def _dispatch(request):
     if is_user:
         ownership = device_ownership.verify(request.actor, device_id)
 
-    claimed = idempotency.claim(request.actor, ROUTE, idem_key, fingerprint)
-    if claimed["state"] == "REPLAY":
-        outcome = claimed["outcome"]
-        # R3-07: a stored 409 must replay as a 409 with the conflict error code,
-        # not be smuggled through the success envelope.
-        stored_status = outcome.get("status", 200)
-        if stored_status >= 400:
-            raise errors.AppError(
-                outcome.get("code", "IR_CODE_CONFLICT"),
-                details=outcome.get("data") or {},
-            )
-        return (outcome.get("data"),
-                outcome.get("code", "IR_CODE_UPDATED"),
-                outcome.get("message") or "Idempotent replay of the original request",
-                stored_status)
+    if idem_key:
+        claimed = idempotency.claim(request.actor, ROUTE, idem_key, fingerprint)
+        if claimed["state"] == "REPLAY":
+            outcome = claimed["outcome"]
+            # R3-07: a stored 409 must replay as a 409 with the conflict error code,
+            # not be smuggled through the success envelope.
+            stored_status = outcome.get("status", 200)
+            if stored_status >= 400:
+                raise errors.AppError(
+                    outcome.get("code", "IR_CODE_CONFLICT"),
+                    details=outcome.get("data") or {},
+                )
+            return (outcome.get("data"),
+                    outcome.get("code", "IR_CODE_UPDATED"),
+                    outcome.get("message") or "Idempotent replay of the original request",
+                    stored_status)
 
     target = "/".join((repository.normalize(fields["manufacturer"]),
                        repository.normalize(fields["device_type"]),
@@ -98,7 +99,8 @@ def _dispatch(request):
     }
 
     def already_approved():
-        idempotency.complete(request.actor, ROUTE, idem_key, already_approved_outcome)
+        if idem_key:
+            idempotency.complete(request.actor, ROUTE, idem_key, already_approved_outcome)
         metrics.emit("CodeAlreadyApproved", 1, Route=ROUTE)
         applog.info("learn ignored: master already exists",
                     request_id=request.request_id, target=target,
@@ -134,10 +136,12 @@ def _dispatch(request):
                 "data": response_data(result), "target": target}
 
     # Learn never writes the master table: the code waits in the submissions
-    # table until a reviewer approves it. The submission and the idempotency
-    # completion are written in one transaction.
-    idem_ctx = {"principal": request.actor, "route": ROUTE, "key": idem_key,
-                "fingerprint": fingerprint}
+    # table until a reviewer approves it. When an Idempotency-Key is present,
+    # the submission and the idempotency completion are written in one
+    # transaction. Without a key, a later learn of the same button overwrites
+    # the row (including a REJECTED row) and increments submission_count.
+    idem_ctx = ({"principal": request.actor, "route": ROUTE, "key": idem_key,
+                 "fingerprint": fingerprint} if idem_key else None)
     try:
         result = submissions.record(
             user_id=user_id,
@@ -153,11 +157,12 @@ def _dispatch(request):
             device_verified=ownership["verified"],
             device_thing_name=ownership["thing_name"],
             idem=idem_ctx,
-            completion=completion,
+            completion=completion if idem_key else None,
         )
     except Exception:
         # Nothing was recorded; release the claim so a retry can succeed.
-        idempotency.fail(request.actor, ROUTE, idem_key)
+        if idem_key:
+            idempotency.fail(request.actor, ROUTE, idem_key)
         raise
     if result.get("already_approved"):
         return already_approved()
@@ -179,7 +184,7 @@ def _dispatch(request):
                 user_id=user_id,
                 review_status=result["review_status"], reopened=result["reopened"],
                 submission_count=result["submission_count"])
-    if not result.get("completion_recorded"):
+    if idem_key and not result.get("completion_recorded"):
         idempotency.complete(request.actor, ROUTE, idem_key, completion(result))
 
     return (response_data(result), "IR_CODE_SUBMITTED",

@@ -16,7 +16,7 @@ In scope:
 
 - **App user (any signed-in Cognito user):**
   - read the catalog (`/manufacturers`, `/device-types`, `/models`, `/buttons`)
-  - learn a code (`POST /codes/learn`) with an `Idempotency-Key` and `device_id`
+  - learn a code (`POST /codes/learn`) with `device_id`; `Idempotency-Key` is optional
   - read/download codes for a model (`GET /codes`, `POST /codes/download`)
 - **Reviewer (Cognito group `admin`):** list/open learned submissions, approve
   or reject them (single and bulk), with a web UI at `/review`.
@@ -202,8 +202,8 @@ matching is "any of"):
 ### 4.3 Button dictionary (code-bundled, no DynamoDB table)
 
 - **232 buttons** in the final SA mapping
-  (`infra/lambda/ir_shared/button_mapping.json`): AC=34, TV=50, Amplifier=83,
-  Projector=24, Fan=11, DTH=30. Every button is scoped to its device type;
+  (`infra/lambda/ir_shared/button_mapping.json`): AC=34, TV=50, AMPLIFIER=83,
+  PROJECTOR=24, FAN=11, DTH=30. Every button is scoped to its device type;
   `irCodeValue` is unique within each device type (AC and Fan intentionally
   share values 1–6).
 - `button_name` is the permanent canonical uppercase string key; `button_id`
@@ -234,7 +234,7 @@ matching is "any of"):
 
 ## 5. Learn (`POST /api/v1/ir/codes/learn`)
 
-Request: `Idempotency-Key` header (8–128 `A-Za-z0-9._:-`), body with integer
+Request: optional `Idempotency-Key` header (8–128 `A-Za-z0-9._:-` when sent), body with integer
 `manufacturer` (id from `/manufacturers`), integer `device_type` (endpoint
 code 100–105), `model_number`, **either** integer `button_id` (SA `irCodeValue`
 for that device type, from `button_mapping.json`) **or** string `button_name`
@@ -256,10 +256,12 @@ Validation applied:
 
 Flow:
 
-1. Read `Idempotency-Key` and short-circuit idempotent replays (stored outcome
-   replays with its original status/code/data/message; same key + different
-   payload → 409 `DGIR208`). Fingerprint includes the whole `button_code` and
-   the namespace tag.
+1. If `Idempotency-Key` is present, short-circuit idempotent replays (stored
+   outcome replays with its original status/code/data/message; same key +
+   different payload → 409 `DGIR208`). Fingerprint includes the whole
+   `button_code` and the namespace tag. If the header is omitted, the learn
+   is accepted as a new write: the same user's row is overwritten and
+   `submission_count` increases.
 2. Resolve the button against the bundled 232-button mapping: its canonical
    `button_name` and integer `button_id`. Unmapped names are refused (422).
 3. **Already-approved check:** if the master has a row for the resolved
@@ -283,8 +285,8 @@ Flow:
    - Transaction includes a `ConditionCheck` on the master row
      (`attribute_not_exists(catalog_key)`) so an approval racing the learn
      cancels the learn transaction; the learn then re-checks and returns 208.
-   - The idempotency completion is written in the same transaction as the
-     submission.
+   - When an `Idempotency-Key` is present, the idempotency completion is
+     written in the same transaction as the submission.
 5. Response **202 `IR_CODE_SUBMITTED`**, `review_status: "PENDING"`, with
    `submission_id`, `button_name`, integer `button_id` (null when unknown),
    `namespace`, `device_id`, `submitted_by_user_id`, `device_verified`,

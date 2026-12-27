@@ -3,6 +3,7 @@
 Run: ./.venv/bin/python tests/test_dictionary.py
 No AWS calls: the DynamoDB table and the migration are exercised with fakes.
 """
+import json
 import os
 import sys
 
@@ -79,6 +80,18 @@ check("row metadata carries button_id and no legacy/operation fields",
 check("device vocabulary follows the mapping (6 endpoint types)",
       set(dt.CATEGORIES) == {"AC", "TV", "AMPLIFIER", "PROJECTOR", "FAN", "DTH"}
       and dt.endpoint_type("AMPLIFIER") == 102 and dt.endpoint_type("DTH") == 105)
+_mapping = json.load(open(os.path.join(ROOT, "lambda", "ir_shared", "button_mapping.json"),
+                          encoding="utf-8"))
+check("mapping deviceType values are the canonical API names",
+      {device["deviceType"] for device in _mapping["deviceTypes"]}
+      == set(dt.CATEGORIES))
+check("mapping stores the canonical button_name for every entry",
+      all(button.get("button_name") in bd.BUTTONS
+          and bd.BUTTON_META[button["button_name"]]["local_id"] == button["id"]
+          and bd.BUTTON_META[button["button_name"]]["device_type"] == device["deviceType"]
+          for device in _mapping["deviceTypes"]
+          for button in device["buttons"])
+      and sum(len(device["buttons"]) for device in _mapping["deviceTypes"]) == 232)
 
 check("TV button not applicable to AC", not dt.applicable("TV", "AC"))
 check("COMMON button applicable to AC", dt.applicable("COMMON", "AC"))

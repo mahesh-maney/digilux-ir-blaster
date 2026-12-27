@@ -530,7 +530,7 @@
           ]
         },
         {
-          "name": "Missing Idempotency-Key  [expect 400]",
+          "name": "Missing Idempotency-Key  [accepted]",
           "request": {
             "method": "POST",
             "header": [
@@ -576,7 +576,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('key required', () => pm.response.to.have.status(400));"
+                  "pm.test('learn without Idempotency-Key is accepted', () => pm.expect(pm.response.code).to.be.oneOf([202, 208]));"
                 ]
               }
             }

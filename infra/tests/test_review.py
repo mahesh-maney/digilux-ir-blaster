@@ -471,7 +471,8 @@ with mock_aws():
           and again["reopened"] is True
           and r["review_status"] == "PENDING" and "expires_at" not in r
           and "reviewed_by" not in r
-          and r["button_code"]["data"] == "44dd44dd", r)
+          and r["button_code"]["data"] == "44dd44dd"
+          and int(r["submission_count"]) >= 2, r)
     check("the earlier rejection stays visible",
           r["last_rejection"]["reason"] == "captured the wrong remote", r)
     status, body = call("GET", "/api/v1/ir/submissions", query={"status": "REJECTED"})

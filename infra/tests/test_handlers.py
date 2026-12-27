@@ -491,9 +491,14 @@ with mock_aws():
                                   headers={"Idempotency-Key": "learn-key-bad"},
                                   body={**good, "namespace": bad}), None)
         check(f"learn refuses namespace {bad!r}", r["statusCode"] == 400, r["body"])
+    before = [i for i in res.Table("submissions").scan()["Items"] if "review_status" in i]
+    before_count = int(before[0]["submission_count"]) if before else 0
     r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               body=good), None)
-    check("learn without an idempotency key is 400", r["statusCode"] == 400)
+    after = [i for i in res.Table("submissions").scan()["Items"] if "review_status" in i]
+    check("learn without an idempotency key is accepted", r["statusCode"] == 202, r["statusCode"])
+    check("learn without a key overwrites and increments submission_count",
+          after and int(after[0]["submission_count"]) == before_count + 1, after)
     r = as_caller(learn_h)(event(method="POST", resource="/api/v1/ir/codes/learn",
                               groups="ir:read", body={**good, "device_id": "dev-1"},
                               headers={"Idempotency-Key": "learn-key-2"}), None)

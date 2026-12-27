@@ -7,6 +7,7 @@
         {
           "id": "off",
           "buttonName": "TURN OFF",
+          "button_name": "AC_TURN_OFF",
           "label": "OFF",
           "irCodeValue": 1,
           "icon": "power_off",
@@ -15,6 +16,7 @@
         {
           "id": "temp_16",
           "buttonName": "TEMP 16°C",
+          "button_name": "AC_TEMP_16C",
           "label": "16°C",
           "irCodeValue": 2,
           "icon": "thermostat",
@@ -23,6 +25,7 @@
         {
           "id": "temp_17",
           "buttonName": "TEMP 17°C",
+          "button_name": "AC_TEMP_17C",
           "label": "17°C",
           "irCodeValue": 3,
           "icon": "thermostat",
@@ -31,6 +34,7 @@
         {
           "id": "temp_18",
           "buttonName": "TEMP 18°C",
+          "button_name": "AC_TEMP_18C",
           "label": "18°C",
           "irCodeValue": 4,
           "icon": "thermostat",
@@ -39,6 +43,7 @@
         {
           "id": "temp_19",
           "buttonName": "TEMP 19°C",
+          "button_name": "AC_TEMP_19C",
           "label": "19°C",
           "irCodeValue": 5,
           "icon": "thermostat",
@@ -47,6 +52,7 @@
         {
           "id": "temp_20",
           "buttonName": "TEMP 20°C",
+          "button_name": "AC_TEMP_20C",
           "label": "20°C",
           "irCodeValue": 6,
           "icon": "thermostat",
@@ -55,6 +61,7 @@
         {
           "id": "temp_21",
           "buttonName": "TEMP 21°C",
+          "button_name": "AC_TEMP_21C",
           "label": "21°C",
           "irCodeValue": 7,
           "icon": "thermostat",
@@ -63,6 +70,7 @@
         {
           "id": "temp_22",
           "buttonName": "TEMP 22°C",
+          "button_name": "AC_TEMP_22C",
           "label": "22°C",
           "irCodeValue": 8,
           "icon": "thermostat",
@@ -71,6 +79,7 @@
         {
           "id": "temp_23",
           "buttonName": "TEMP 23°C",
+          "button_name": "AC_TEMP_23C",
           "label": "23°C",
           "irCodeValue": 9,
           "icon": "thermostat",
@@ -79,6 +88,7 @@
         {
           "id": "temp_24",
           "buttonName": "TEMP 24°C",
+          "button_name": "AC_TEMP_24C",
           "label": "24°C",
           "irCodeValue": 10,
           "icon": "thermostat",
@@ -87,6 +97,7 @@
         {
           "id": "temp_25",
           "buttonName": "TEMP 25°C",
+          "button_name": "AC_TEMP_25C",
           "label": "25°C",
           "irCodeValue": 11,
           "icon": "thermostat",
@@ -95,6 +106,7 @@
         {
           "id": "temp_26",
           "buttonName": "TEMP 26°C",
+          "button_name": "AC_TEMP_26C",
           "label": "26°C",
           "irCodeValue": 12,
           "icon": "thermostat",
@@ -103,6 +115,7 @@
         {
           "id": "temp_27",
           "buttonName": "TEMP 27°C",
+          "button_name": "AC_TEMP_27C",
           "label": "27°C",
           "irCodeValue": 13,
           "icon": "thermostat",
@@ -111,6 +124,7 @@
         {
           "id": "temp_28",
           "buttonName": "TEMP 28°C",
+          "button_name": "AC_TEMP_28C",
           "label": "28°C",
           "irCodeValue": 14,
           "icon": "thermostat",
@@ -119,6 +133,7 @@
         {
           "id": "fan_1",
           "buttonName": "FAN SPEED 1",
+          "button_name": "AC_FAN_SPEED_1",
           "label": "FAN 1",
           "irCodeValue": 15,
           "icon": "air",
@@ -127,6 +142,7 @@
         {
           "id": "fan_2",
           "buttonName": "FAN SPEED 2",
+          "button_name": "AC_FAN_SPEED_2",
           "label": "FAN 2",
           "irCodeValue": 16,
           "icon": "air",
@@ -135,6 +151,7 @@
         {
           "id": "fan_3",
           "buttonName": "FAN SPEED 3",
+          "button_name": "AC_FAN_SPEED_3",
           "label": "FAN 3",
           "irCodeValue": 17,
           "icon": "air",
@@ -143,6 +160,7 @@
         {
           "id": "fan_4",
           "buttonName": "FAN SPEED 4",
+          "button_name": "AC_FAN_SPEED_4",
           "label": "FAN 4",
           "irCodeValue": 18,
           "icon": "air",
@@ -151,6 +169,7 @@
         {
           "id": "fan_auto",
           "buttonName": "FAN SPEED AUTO",
+          "button_name": "AC_FAN_SPEED_AUTO",
           "label": "FAN AUTO",
           "irCodeValue": 19,
           "icon": "air",
@@ -159,6 +178,7 @@
         {
           "id": "mode_auto",
           "buttonName": "MODE AUTO",
+          "button_name": "AC_MODE_AUTO",
           "label": "AUTO",
           "irCodeValue": 20,
           "icon": "autorenew",
@@ -167,6 +187,7 @@
         {
           "id": "mode_cool",
           "buttonName": "MODE COOL",
+          "button_name": "AC_MODE_COOL",
           "label": "COOL",
           "irCodeValue": 21,
           "icon": "ac_unit",
@@ -175,6 +196,7 @@
         {
           "id": "quiet",
           "buttonName": "MODE QUITE",
+          "button_name": "AC_MODE_QUITE",
           "label": "QUIET",
           "irCodeValue": 22,
           "icon": "volume_mute",
@@ -183,6 +205,7 @@
         {
           "id": "mode_clean",
           "buttonName": "MODE CLEAN",
+          "button_name": "AC_MODE_CLEAN",
           "label": "CLEAN",
           "irCodeValue": 23,
           "icon": "cleaning_services",
@@ -191,6 +214,7 @@
         {
           "id": "turbo",
           "buttonName": "TURBO ON",
+          "button_name": "AC_TURBO_ON",
           "label": "TURBO",
           "irCodeValue": 24,
           "icon": "bolt",
@@ -199,6 +223,7 @@
         {
           "id": "turbo_off",
           "buttonName": "TURBO OFF",
+          "button_name": "AC_TURBO_OFF",
           "label": "TURBO OFF",
           "irCodeValue": 25,
           "icon": "bolt",
@@ -207,6 +232,7 @@
         {
           "id": "swing_on",
           "buttonName": "SWING ON",
+          "button_name": "AC_SWING_ON",
           "label": "SWING ON",
           "irCodeValue": 26,
           "icon": "swap_vert",
@@ -215,6 +241,7 @@
         {
           "id": "swing_off",
           "buttonName": "SWING OFF",
+          "button_name": "AC_SWING_OFF",
           "label": "SWING OFF",
           "irCodeValue": 27,
           "icon": "swap_vert",
@@ -223,6 +250,7 @@
         {
           "id": "timer_on",
           "buttonName": "TIMER ON",
+          "button_name": "AC_TIMER_ON",
           "label": "TIMER ON",
           "irCodeValue": 28,
           "icon": "timer",
@@ -231,6 +259,7 @@
         {
           "id": "timer_off",
           "buttonName": "TIMER OFF",
+          "button_name": "AC_TIMER_OFF",
           "label": "TIMER OFF",
           "irCodeValue": 29,
           "icon": "timer_off",
@@ -239,6 +268,7 @@
         {
           "id": "custom_1",
           "buttonName": "Custom1",
+          "button_name": "AC_CUSTOM1",
           "label": "Custom1",
           "irCodeValue": 30,
           "icon": "radio_button_checked",
@@ -247,6 +277,7 @@
         {
           "id": "custom_2",
           "buttonName": "Custom2",
+          "button_name": "AC_CUSTOM2",
           "label": "Custom2",
           "irCodeValue": 31,
           "icon": "radio_button_checked",
@@ -255,6 +286,7 @@
         {
           "id": "custom_3",
           "buttonName": "Custom3",
+          "button_name": "AC_CUSTOM3",
           "label": "Custom3",
           "irCodeValue": 32,
           "icon": "radio_button_checked",
@@ -263,6 +295,7 @@
         {
           "id": "custom_4",
           "buttonName": "Custom4",
+          "button_name": "AC_CUSTOM4",
           "label": "Custom4",
           "irCodeValue": 33,
           "icon": "radio_button_checked",
@@ -271,6 +304,7 @@
         {
           "id": "custom_5",
           "buttonName": "Custom5",
+          "button_name": "AC_CUSTOM5",
           "label": "Custom5",
           "irCodeValue": 34,
           "icon": "radio_button_checked",
@@ -285,6 +319,7 @@
         {
           "id": "power",
           "buttonName": "TV POWER",
+          "button_name": "TV_POWER",
           "label": "Power",
           "irCodeValue": 35,
           "icon": "power_settings_new",
@@ -293,6 +328,7 @@
         {
           "id": "vol_down",
           "buttonName": "TV Volume -",
+          "button_name": "TV_VOLUME_DOWN",
           "label": "VOL -",
           "irCodeValue": 36,
           "icon": "volume_down",
@@ -301,6 +337,7 @@
         {
           "id": "vol_up",
           "buttonName": "TV Volume +",
+          "button_name": "TV_VOLUME_UP",
           "label": "VOL +",
           "irCodeValue": 37,
           "icon": "volume_up",
@@ -309,6 +346,7 @@
         {
           "id": "mute",
           "buttonName": "TV Mute",
+          "button_name": "TV_MUTE",
           "label": "Mute",
           "irCodeValue": 38,
           "icon": "volume_off",
@@ -317,6 +355,7 @@
         {
           "id": "input",
           "buttonName": "TV Source",
+          "button_name": "TV_SOURCE",
           "label": "Input",
           "irCodeValue": 39,
           "icon": "input",
@@ -325,6 +364,7 @@
         {
           "id": "ch_up",
           "buttonName": "TV Channel +",
+          "button_name": "TV_CHANNEL_UP",
           "label": "CH +",
           "irCodeValue": 219,
           "icon": "add",
@@ -333,6 +373,7 @@
         {
           "id": "ch_down",
           "buttonName": "TV Channel -",
+          "button_name": "TV_CHANNEL_DOWN",
           "label": "CH -",
           "irCodeValue": 220,
           "icon": "remove",
@@ -341,6 +382,7 @@
         {
           "id": "up",
           "buttonName": "TV OK Up Arrow",
+          "button_name": "TV_OK_UP_ARROW",
           "label": "Up",
           "irCodeValue": 221,
           "icon": "keyboard_arrow_up",
@@ -349,6 +391,7 @@
         {
           "id": "down",
           "buttonName": "TV OK Down Arrow",
+          "button_name": "TV_OK_DOWN_ARROW",
           "label": "Down",
           "irCodeValue": 222,
           "icon": "keyboard_arrow_down",
@@ -357,6 +400,7 @@
         {
           "id": "left",
           "buttonName": "TV OK Left Arrow",
+          "button_name": "TV_OK_LEFT_ARROW",
           "label": "Left",
           "irCodeValue": 223,
           "icon": "keyboard_arrow_left",
@@ -365,6 +409,7 @@
         {
           "id": "right",
           "buttonName": "TV OK Right Arrow",
+          "button_name": "TV_OK_RIGHT_ARROW",
           "label": "Right",
           "irCodeValue": 224,
           "icon": "keyboard_arrow_right",
@@ -373,6 +418,7 @@
         {
           "id": "ok",
           "buttonName": "TV OK button",
+          "button_name": "TV_OK_BUTTON",
           "label": "OK",
           "irCodeValue": 225,
           "icon": "radio_button_checked",
@@ -381,6 +427,7 @@
         {
           "id": "menu",
           "buttonName": "TV Menu",
+          "button_name": "TV_MENU",
           "label": "Menu",
           "irCodeValue": 226,
           "icon": "menu",
@@ -389,6 +436,7 @@
         {
           "id": "home",
           "buttonName": "TV Home",
+          "button_name": "TV_HOME",
           "label": "Home",
           "irCodeValue": 227,
           "icon": "home",
@@ -397,6 +445,7 @@
         {
           "id": "back",
           "buttonName": "TV Back",
+          "button_name": "TV_BACK",
           "label": "Back",
           "irCodeValue": 228,
           "icon": "arrow_back",
@@ -405,6 +454,7 @@
         {
           "id": "exit",
           "buttonName": "TV Exit",
+          "button_name": "TV_EXIT",
           "label": "Exit",
           "irCodeValue": 229,
           "icon": "close",
@@ -413,6 +463,7 @@
         {
           "id": "guide",
           "buttonName": "TV Guide",
+          "button_name": "TV_GUIDE",
           "label": "Guide",
           "irCodeValue": 230,
           "icon": "menu_book",
@@ -421,6 +472,7 @@
         {
           "id": "info",
           "buttonName": "TV Info",
+          "button_name": "TV_INFO",
           "label": "Info",
           "irCodeValue": 231,
           "icon": "info",
@@ -429,6 +481,7 @@
         {
           "id": "settings",
           "buttonName": "TV Settings",
+          "button_name": "TV_SETTINGS",
           "label": "Settings",
           "irCodeValue": 232,
           "icon": "settings",
@@ -437,6 +490,7 @@
         {
           "id": "favourite",
           "buttonName": "TV Favorite",
+          "button_name": "TV_FAVORITE",
           "label": "Fav",
           "irCodeValue": 233,
           "icon": "favorite",
@@ -445,6 +499,7 @@
         {
           "id": "last_channel",
           "buttonName": "TV Last Channel",
+          "button_name": "TV_LAST_CHANNEL",
           "label": "Last CH",
           "irCodeValue": 234,
           "icon": "replay",
@@ -453,6 +508,7 @@
         {
           "id": "num_0",
           "buttonName": "TV BUTTON 0",
+          "button_name": "TV_BUTTON_0",
           "label": "0",
           "irCodeValue": 235,
           "icon": "filter_0",
@@ -461,6 +517,7 @@
         {
           "id": "num_1",
           "buttonName": "TV BUTTON 1",
+          "button_name": "TV_BUTTON_1",
           "label": "1",
           "irCodeValue": 236,
           "icon": "looks_one",
@@ -469,6 +526,7 @@
         {
           "id": "num_2",
           "buttonName": "TV BUTTON 2",
+          "button_name": "TV_BUTTON_2",
           "label": "2",
           "irCodeValue": 237,
           "icon": "looks_two",
@@ -477,6 +535,7 @@
         {
           "id": "num_3",
           "buttonName": "TV BUTTON 3",
+          "button_name": "TV_BUTTON_3",
           "label": "3",
           "irCodeValue": 238,
           "icon": "looks_3",
@@ -485,6 +544,7 @@
         {
           "id": "num_4",
           "buttonName": "TV BUTTON 4",
+          "button_name": "TV_BUTTON_4",
           "label": "4",
           "irCodeValue": 239,
           "icon": "looks_4",
@@ -493,6 +553,7 @@
         {
           "id": "num_5",
           "buttonName": "TV BUTTON 5",
+          "button_name": "TV_BUTTON_5",
           "label": "5",
           "irCodeValue": 240,
           "icon": "looks_5",
@@ -501,6 +562,7 @@
         {
           "id": "num_6",
           "buttonName": "TV BUTTON 6",
+          "button_name": "TV_BUTTON_6",
           "label": "6",
           "irCodeValue": 241,
           "icon": "looks_6",
@@ -509,6 +571,7 @@
         {
           "id": "num_7",
           "buttonName": "TV BUTTON 7",
+          "button_name": "TV_BUTTON_7",
           "label": "7",
           "irCodeValue": 242,
           "icon": "filter_7",
@@ -517,6 +580,7 @@
         {
           "id": "num_8",
           "buttonName": "TV BUTTON 8",
+          "button_name": "TV_BUTTON_8",
           "label": "8",
           "irCodeValue": 243,
           "icon": "filter_8",
@@ -525,6 +589,7 @@
         {
           "id": "num_9",
           "buttonName": "TV BUTTON 9",
+          "button_name": "TV_BUTTON_9",
           "label": "9",
           "irCodeValue": 244,
           "icon": "filter_9",
@@ -533,6 +598,7 @@
         {
           "id": "play",
           "buttonName": "TV Play",
+          "button_name": "TV_PLAY",
           "label": "Play",
           "irCodeValue": 245,
           "icon": "play_arrow",
@@ -541,6 +607,7 @@
         {
           "id": "pause",
           "buttonName": "TV Pause",
+          "button_name": "TV_PAUSE",
           "label": "Pause",
           "irCodeValue": 246,
           "icon": "pause",
@@ -549,6 +616,7 @@
         {
           "id": "stop",
           "buttonName": "TV Stop",
+          "button_name": "TV_STOP",
           "label": "Stop",
           "irCodeValue": 247,
           "icon": "stop",
@@ -557,6 +625,7 @@
         {
           "id": "rewind",
           "buttonName": "TV Fast Rewind",
+          "button_name": "TV_FAST_REWIND",
           "label": "Rewind",
           "irCodeValue": 248,
           "icon": "fast_rewind",
@@ -565,6 +634,7 @@
         {
           "id": "forward",
           "buttonName": "TV Fast Forward",
+          "button_name": "TV_FAST_FORWARD",
           "label": "Forward",
           "irCodeValue": 249,
           "icon": "fast_forward",
@@ -573,6 +643,7 @@
         {
           "id": "record",
           "buttonName": "TV Record",
+          "button_name": "TV_RECORD",
           "label": "Record",
           "irCodeValue": 250,
           "icon": "fiber_manual_record",
@@ -581,6 +652,7 @@
         {
           "id": "subtitle",
           "buttonName": "TV Subtitle",
+          "button_name": "TV_SUBTITLE",
           "label": "Subtitle",
           "irCodeValue": 251,
           "icon": "subtitles",
@@ -589,6 +661,7 @@
         {
           "id": "audio",
           "buttonName": "TV Audio",
+          "button_name": "TV_AUDIO",
           "label": "Audio",
           "irCodeValue": 252,
           "icon": "audiotrack",
@@ -597,6 +670,7 @@
         {
           "id": "sleep",
           "buttonName": "TV Sleep",
+          "button_name": "TV_SLEEP",
           "label": "Sleep",
           "irCodeValue": 253,
           "icon": "bedtime",
@@ -605,6 +679,7 @@
         {
           "id": "aspect",
           "buttonName": "TV Aspect",
+          "button_name": "TV_ASPECT",
           "label": "Aspect",
           "irCodeValue": 254,
           "icon": "aspect_ratio",
@@ -613,6 +688,7 @@
         {
           "id": "red",
           "buttonName": "TV Red",
+          "button_name": "TV_RED",
           "label": "Red",
           "irCodeValue": 255,
           "icon": "circle",
@@ -621,6 +697,7 @@
         {
           "id": "green",
           "buttonName": "TV Green",
+          "button_name": "TV_GREEN",
           "label": "Green",
           "irCodeValue": 256,
           "icon": "circle",
@@ -629,6 +706,7 @@
         {
           "id": "yellow",
           "buttonName": "TV Yellow",
+          "button_name": "TV_YELLOW",
           "label": "Yellow",
           "irCodeValue": 257,
           "icon": "circle",
@@ -637,6 +715,7 @@
         {
           "id": "blue",
           "buttonName": "TV Blue",
+          "button_name": "TV_BLUE",
           "label": "Blue",
           "irCodeValue": 258,
           "icon": "circle",
@@ -645,6 +724,7 @@
         {
           "id": "custom_1",
           "buttonName": "Custom1",
+          "button_name": "TV_CUSTOM1",
           "label": "Custom1",
           "irCodeValue": 259,
           "icon": "radio_button_checked",
@@ -653,6 +733,7 @@
         {
           "id": "custom_2",
           "buttonName": "Custom2",
+          "button_name": "TV_CUSTOM2",
           "label": "Custom2",
           "irCodeValue": 260,
           "icon": "radio_button_checked",
@@ -661,6 +742,7 @@
         {
           "id": "custom_3",
           "buttonName": "Custom3",
+          "button_name": "TV_CUSTOM3",
           "label": "Custom3",
           "irCodeValue": 261,
           "icon": "radio_button_checked",
@@ -669,6 +751,7 @@
         {
           "id": "custom_4",
           "buttonName": "Custom4",
+          "button_name": "TV_CUSTOM4",
           "label": "Custom4",
           "irCodeValue": 262,
           "icon": "radio_button_checked",
@@ -677,6 +760,7 @@
         {
           "id": "custom_5",
           "buttonName": "Custom5",
+          "button_name": "TV_CUSTOM5",
           "label": "Custom5",
           "irCodeValue": 263,
           "icon": "radio_button_checked",
@@ -686,11 +770,12 @@
     },
     {
       "deviceTypeId": 102,
-      "deviceType": "Amplifier",
+      "deviceType": "AMPLIFIER",
       "buttons": [
         {
           "id": "power_on",
           "buttonName": "Amplifier Power ON",
+          "button_name": "AMPLIFIER_POWER_ON",
           "label": "ON",
           "irCodeValue": 77,
           "icon": "power_settings_new",
@@ -699,6 +784,7 @@
         {
           "id": "power_off",
           "buttonName": "Amplifier Power OFF",
+          "button_name": "AMPLIFIER_POWER_OFF",
           "label": "OFF",
           "irCodeValue": 78,
           "icon": "power_off",
@@ -707,6 +793,7 @@
         {
           "id": "vol_up",
           "buttonName": "Amplifier Volume +",
+          "button_name": "AMPLIFIER_VOLUME_UP",
           "label": "VOL +",
           "irCodeValue": 79,
           "icon": "volume_up",
@@ -715,6 +802,7 @@
         {
           "id": "vol_down",
           "buttonName": "Amplifier Volume -",
+          "button_name": "AMPLIFIER_VOLUME_DOWN",
           "label": "VOL -",
           "irCodeValue": 80,
           "icon": "volume_down",
@@ -723,6 +811,7 @@
         {
           "id": "mute",
           "buttonName": "Amplifier Mute",
+          "button_name": "AMPLIFIER_MUTE",
           "label": "Mute",
           "irCodeValue": 81,
           "icon": "volume_off",
@@ -731,6 +820,7 @@
         {
           "id": "echo",
           "buttonName": "Amplifier Echo",
+          "button_name": "AMPLIFIER_ECHO",
           "label": "Echo",
           "irCodeValue": 82,
           "icon": "graphic_eq",
@@ -739,6 +829,7 @@
         {
           "id": "movie",
           "buttonName": "Amplifier Movie",
+          "button_name": "AMPLIFIER_MOVIE",
           "label": "Movie",
           "irCodeValue": 83,
           "icon": "movie",
@@ -747,6 +838,7 @@
         {
           "id": "music",
           "buttonName": "Amplifier Music",
+          "button_name": "AMPLIFIER_MUSIC",
           "label": "Music",
           "irCodeValue": 84,
           "icon": "music_note",
@@ -755,6 +847,7 @@
         {
           "id": "game",
           "buttonName": "Amplifier Game",
+          "button_name": "AMPLIFIER_GAME",
           "label": "Game",
           "irCodeValue": 85,
           "icon": "sports_esports",
@@ -763,6 +856,7 @@
         {
           "id": "pure",
           "buttonName": "Amplifier Pure",
+          "button_name": "AMPLIFIER_PURE",
           "label": "Pure",
           "irCodeValue": 86,
           "icon": "spa",
@@ -771,6 +865,7 @@
         {
           "id": "left",
           "buttonName": "Amplifier OK Left Arrow",
+          "button_name": "AMPLIFIER_OK_LEFT_ARROW",
           "label": "Left",
           "irCodeValue": 87,
           "icon": "keyboard_arrow_left",
@@ -779,6 +874,7 @@
         {
           "id": "right",
           "buttonName": "Amplifier OK Right Arrow",
+          "button_name": "AMPLIFIER_OK_RIGHT_ARROW",
           "label": "Right",
           "irCodeValue": 88,
           "icon": "keyboard_arrow_right",
@@ -787,6 +883,7 @@
         {
           "id": "up",
           "buttonName": "Amplifier OK Upward Arrow",
+          "button_name": "AMPLIFIER_OK_UPWARD_ARROW",
           "label": "Up",
           "irCodeValue": 89,
           "icon": "keyboard_arrow_up",
@@ -795,6 +892,7 @@
         {
           "id": "down",
           "buttonName": "Amplifier OK Downward Arrow",
+          "button_name": "AMPLIFIER_OK_DOWNWARD_ARROW",
           "label": "Down",
           "irCodeValue": 90,
           "icon": "keyboard_arrow_down",
@@ -803,6 +901,7 @@
         {
           "id": "ok",
           "buttonName": "Amplifier OK button",
+          "button_name": "AMPLIFIER_OK_BUTTON",
           "label": "OK",
           "irCodeValue": 91,
           "icon": "radio_button_checked",
@@ -811,6 +910,7 @@
         {
           "id": "info",
           "buttonName": "Amplifier Info",
+          "button_name": "AMPLIFIER_INFO",
           "label": "Info",
           "irCodeValue": 92,
           "icon": "info",
@@ -819,6 +919,7 @@
         {
           "id": "option",
           "buttonName": "Amplifier Option",
+          "button_name": "AMPLIFIER_OPTION",
           "label": "Option",
           "irCodeValue": 93,
           "icon": "tune",
@@ -827,6 +928,7 @@
         {
           "id": "back",
           "buttonName": "Amplifier Back",
+          "button_name": "AMPLIFIER_BACK",
           "label": "Back",
           "irCodeValue": 94,
           "icon": "arrow_back",
@@ -835,6 +937,7 @@
         {
           "id": "setup",
           "buttonName": "Amplifier Setup",
+          "button_name": "AMPLIFIER_SETUP",
           "label": "Setup",
           "irCodeValue": 95,
           "icon": "settings",
@@ -843,6 +946,7 @@
         {
           "id": "ch_up",
           "buttonName": "Amplifier Channel +",
+          "button_name": "AMPLIFIER_CHANNEL_UP",
           "label": "CH +",
           "irCodeValue": 96,
           "icon": "add",
@@ -851,6 +955,7 @@
         {
           "id": "ch_down",
           "buttonName": "Amplifier Channel -",
+          "button_name": "AMPLIFIER_CHANNEL_DOWN",
           "label": "CH -",
           "irCodeValue": 97,
           "icon": "remove",
@@ -859,6 +964,7 @@
         {
           "id": "page_up",
           "buttonName": "Amplifier Page Up",
+          "button_name": "AMPLIFIER_PAGE_UP",
           "label": "Page +",
           "irCodeValue": 98,
           "icon": "expand_less",
@@ -867,6 +973,7 @@
         {
           "id": "page_down",
           "buttonName": "Amplifier Page Down",
+          "button_name": "AMPLIFIER_PAGE_DOWN",
           "label": "Page -",
           "irCodeValue": 99,
           "icon": "expand_more",
@@ -875,6 +982,7 @@
         {
           "id": "tune_up",
           "buttonName": "Amplifier Tune +",
+          "button_name": "AMPLIFIER_TUNE_UP",
           "label": "Tune +",
           "irCodeValue": 100,
           "icon": "add",
@@ -883,6 +991,7 @@
         {
           "id": "tune_down",
           "buttonName": "Amplifier Tune -",
+          "button_name": "AMPLIFIER_TUNE_DOWN",
           "label": "Tune -",
           "irCodeValue": 101,
           "icon": "remove",
@@ -891,6 +1000,7 @@
         {
           "id": "menu",
           "buttonName": "Amplifier Menu",
+          "button_name": "AMPLIFIER_MENU",
           "label": "Menu",
           "irCodeValue": 102,
           "icon": "menu",
@@ -899,6 +1009,7 @@
         {
           "id": "popup",
           "buttonName": "Amplifier Sub Menu",
+          "button_name": "AMPLIFIER_SUB_MENU",
           "label": "Sub Menu",
           "irCodeValue": 103,
           "icon": "open_in_new",
@@ -907,6 +1018,7 @@
         {
           "id": "play",
           "buttonName": "Amplifier Play",
+          "button_name": "AMPLIFIER_PLAY",
           "label": "Play",
           "irCodeValue": 104,
           "icon": "play_arrow",
@@ -915,6 +1027,7 @@
         {
           "id": "pause",
           "buttonName": "Amplifier Pause",
+          "button_name": "AMPLIFIER_PAUSE",
           "label": "Pause",
           "irCodeValue": 105,
           "icon": "pause",
@@ -923,6 +1036,7 @@
         {
           "id": "stop",
           "buttonName": "Amplifier Stop",
+          "button_name": "AMPLIFIER_STOP",
           "label": "Stop",
           "irCodeValue": 106,
           "icon": "stop",
@@ -931,6 +1045,7 @@
         {
           "id": "return",
           "buttonName": "Amplifier Return",
+          "button_name": "AMPLIFIER_RETURN",
           "label": "Return",
           "irCodeValue": 107,
           "icon": "undo",
@@ -939,6 +1054,7 @@
         {
           "id": "zone2_on",
           "buttonName": "Amplifier Zone 2 Power ON",
+          "button_name": "AMPLIFIER_ZONE_2_POWER_ON",
           "label": "Z2 ON",
           "irCodeValue": 108,
           "icon": "power_settings_new",
@@ -947,6 +1063,7 @@
         {
           "id": "zone2_off",
           "buttonName": "Amplifier Zone 2 Power OFF",
+          "button_name": "AMPLIFIER_ZONE_2_POWER_OFF",
           "label": "Z2 OFF",
           "irCodeValue": 109,
           "icon": "power_off",
@@ -955,6 +1072,7 @@
         {
           "id": "zone2_vol_down",
           "buttonName": "Amplifier Zone 2 Volume -",
+          "button_name": "AMPLIFIER_ZONE_2_VOLUME_DOWN",
           "label": "Z2 VOL -",
           "irCodeValue": 110,
           "icon": "volume_down",
@@ -963,6 +1081,7 @@
         {
           "id": "zone2_vol_up",
           "buttonName": "Amplifier Zone 2 Volume +",
+          "button_name": "AMPLIFIER_ZONE_2_VOLUME_UP",
           "label": "Z2 VOL +",
           "irCodeValue": 111,
           "icon": "volume_up",
@@ -971,6 +1090,7 @@
         {
           "id": "zone2_source",
           "buttonName": "Amplifier Zone 2 Source",
+          "button_name": "AMPLIFIER_ZONE_2_SOURCE",
           "label": "Z2 SRC",
           "irCodeValue": 112,
           "icon": "input",
@@ -979,6 +1099,7 @@
         {
           "id": "src_cbl",
           "buttonName": "Amplifier CBL/SAT",
+          "button_name": "AMPLIFIER_CBL_SAT",
           "label": "CBL/SAT",
           "irCodeValue": 113,
           "icon": "settings_input_hdmi",
@@ -987,6 +1108,7 @@
         {
           "id": "src_dvd",
           "buttonName": "Amplifier DVD",
+          "button_name": "AMPLIFIER_DVD",
           "label": "DVD",
           "irCodeValue": 114,
           "icon": "album",
@@ -995,6 +1117,7 @@
         {
           "id": "src_bluray",
           "buttonName": "Amplifier Blu-ray",
+          "button_name": "AMPLIFIER_BLU_RAY",
           "label": "Blu-ray",
           "irCodeValue": 115,
           "icon": "album",
@@ -1003,6 +1126,7 @@
         {
           "id": "src_game",
           "buttonName": "Amplifier Game",
+          "button_name": "AMPLIFIER_SOURCE_GAME",
           "label": "Game",
           "irCodeValue": 116,
           "icon": "sports_esports",
@@ -1011,6 +1135,7 @@
         {
           "id": "src_aux",
           "buttonName": "Amplifier Aux",
+          "button_name": "AMPLIFIER_AUX",
           "label": "AUX",
           "irCodeValue": 117,
           "icon": "settings_input_component",
@@ -1019,6 +1144,7 @@
         {
           "id": "src_mp",
           "buttonName": "Amplifier Media Player",
+          "button_name": "AMPLIFIER_MEDIA_PLAYER",
           "label": "Media",
           "irCodeValue": 118,
           "icon": "perm_media",
@@ -1027,6 +1153,7 @@
         {
           "id": "src_ipod",
           "buttonName": "Amplifier iPod/USB",
+          "button_name": "AMPLIFIER_IPOD_USB",
           "label": "USB",
           "irCodeValue": 119,
           "icon": "usb",
@@ -1035,6 +1162,7 @@
         {
           "id": "src_tv",
           "buttonName": "Amplifier Tv Audio",
+          "button_name": "AMPLIFIER_TV_AUDIO",
           "label": "TV Audio",
           "irCodeValue": 120,
           "icon": "tv",
@@ -1043,6 +1171,7 @@
         {
           "id": "src_fm",
           "buttonName": "Amplifier FM",
+          "button_name": "AMPLIFIER_FM",
           "label": "FM",
           "irCodeValue": 121,
           "icon": "radio",
@@ -1051,6 +1180,7 @@
         {
           "id": "src_network",
           "buttonName": "Amplifier Network",
+          "button_name": "AMPLIFIER_NETWORK",
           "label": "Network",
           "irCodeValue": 122,
           "icon": "wifi",
@@ -1059,6 +1189,7 @@
         {
           "id": "src_empty",
           "buttonName": "Amplifier Blank Button",
+          "button_name": "AMPLIFIER_BLANK_BUTTON",
           "label": "Empty",
           "irCodeValue": 123,
           "icon": "crop_square",
@@ -1067,6 +1198,7 @@
         {
           "id": "src_iradio",
           "buttonName": "Amplifier Radio",
+          "button_name": "AMPLIFIER_RADIO",
           "label": "Radio",
           "irCodeValue": 124,
           "icon": "radio",
@@ -1075,6 +1207,7 @@
         {
           "id": "projector_on",
           "buttonName": "Projector ON",
+          "button_name": "PROJECTOR_ON",
           "label": "Proj ON",
           "irCodeValue": 125,
           "icon": "power_settings_new",
@@ -1083,6 +1216,7 @@
         {
           "id": "projector_off",
           "buttonName": "Projector OFF",
+          "button_name": "PROJECTOR_OFF",
           "label": "Proj OFF",
           "irCodeValue": 126,
           "icon": "power_off",
@@ -1091,6 +1225,7 @@
         {
           "id": "projector_hdmi1",
           "buttonName": "Projector HDMI1",
+          "button_name": "PROJECTOR_HDMI1",
           "label": "HDMI1",
           "irCodeValue": 127,
           "icon": "settings_input_hdmi",
@@ -1099,6 +1234,7 @@
         {
           "id": "projector_hdmi2",
           "buttonName": "Projector HDMI2",
+          "button_name": "PROJECTOR_HDMI2",
           "label": "HDMI2",
           "irCodeValue": 128,
           "icon": "settings_input_hdmi",
@@ -1107,6 +1243,7 @@
         {
           "id": "media_power_on",
           "buttonName": "Media Power ON",
+          "button_name": "MEDIA_POWER_ON",
           "label": "Media ON",
           "irCodeValue": 129,
           "icon": "power_settings_new",
@@ -1115,6 +1252,7 @@
         {
           "id": "media_power_off",
           "buttonName": "Media Power OFF",
+          "button_name": "MEDIA_POWER_OFF",
           "label": "Media OFF",
           "irCodeValue": 130,
           "icon": "power_off",
@@ -1123,6 +1261,7 @@
         {
           "id": "media_vol_down",
           "buttonName": "Media Volume -",
+          "button_name": "MEDIA_VOLUME_DOWN",
           "label": "M VOL -",
           "irCodeValue": 131,
           "icon": "volume_down",
@@ -1131,6 +1270,7 @@
         {
           "id": "media_vol_up",
           "buttonName": "Media Volume +",
+          "button_name": "MEDIA_VOLUME_UP",
           "label": "M VOL +",
           "irCodeValue": 132,
           "icon": "volume_up",
@@ -1139,6 +1279,7 @@
         {
           "id": "media_mute",
           "buttonName": "Media Mute",
+          "button_name": "MEDIA_MUTE",
           "label": "M Mute",
           "irCodeValue": 133,
           "icon": "volume_off",
@@ -1147,6 +1288,7 @@
         {
           "id": "media_left",
           "buttonName": "Media OK Left Arrow",
+          "button_name": "MEDIA_OK_LEFT_ARROW",
           "label": "M Left",
           "irCodeValue": 134,
           "icon": "keyboard_arrow_left",
@@ -1155,6 +1297,7 @@
         {
           "id": "media_right",
           "buttonName": "Media OK Right Arrow",
+          "button_name": "MEDIA_OK_RIGHT_ARROW",
           "label": "M Right",
           "irCodeValue": 135,
           "icon": "keyboard_arrow_right",
@@ -1163,6 +1306,7 @@
         {
           "id": "media_up",
           "buttonName": "Media OK Upward Arrow",
+          "button_name": "MEDIA_OK_UPWARD_ARROW",
           "label": "M Up",
           "irCodeValue": 136,
           "icon": "keyboard_arrow_up",
@@ -1171,6 +1315,7 @@
         {
           "id": "media_down",
           "buttonName": "Media OK Downward Arrow",
+          "button_name": "MEDIA_OK_DOWNWARD_ARROW",
           "label": "M Down",
           "irCodeValue": 137,
           "icon": "keyboard_arrow_down",
@@ -1179,6 +1324,7 @@
         {
           "id": "media_ok",
           "buttonName": "Media OK button",
+          "button_name": "MEDIA_OK_BUTTON",
           "label": "M OK",
           "irCodeValue": 138,
           "icon": "radio_button_checked",
@@ -1187,6 +1333,7 @@
         {
           "id": "media_info",
           "buttonName": "Media Info",
+          "button_name": "MEDIA_INFO",
           "label": "M Info",
           "irCodeValue": 139,
           "icon": "info",
@@ -1195,6 +1342,7 @@
         {
           "id": "media_option",
           "buttonName": "Media Option",
+          "button_name": "MEDIA_OPTION",
           "label": "M Option",
           "irCodeValue": 140,
           "icon": "tune",
@@ -1203,6 +1351,7 @@
         {
           "id": "media_back",
           "buttonName": "Media Back",
+          "button_name": "MEDIA_BACK",
           "label": "M Back",
           "irCodeValue": 141,
           "icon": "arrow_back",
@@ -1211,6 +1360,7 @@
         {
           "id": "media_setup",
           "buttonName": "Media Setup",
+          "button_name": "MEDIA_SETUP",
           "label": "M Setup",
           "irCodeValue": 142,
           "icon": "settings",
@@ -1219,6 +1369,7 @@
         {
           "id": "media_ch_down",
           "buttonName": "Media Channel -",
+          "button_name": "MEDIA_CHANNEL_DOWN",
           "label": "M CH -",
           "irCodeValue": 143,
           "icon": "remove",
@@ -1227,6 +1378,7 @@
         {
           "id": "media_ch_up",
           "buttonName": "Media Channel +",
+          "button_name": "MEDIA_CHANNEL_UP",
           "label": "M CH +",
           "irCodeValue": 144,
           "icon": "add",
@@ -1235,6 +1387,7 @@
         {
           "id": "media_page_up",
           "buttonName": "Media Page Up",
+          "button_name": "MEDIA_PAGE_UP",
           "label": "M Page +",
           "irCodeValue": 145,
           "icon": "expand_less",
@@ -1243,6 +1396,7 @@
         {
           "id": "media_page_down",
           "buttonName": "Media Page Down",
+          "button_name": "MEDIA_PAGE_DOWN",
           "label": "M Page -",
           "irCodeValue": 146,
           "icon": "expand_more",
@@ -1251,6 +1405,7 @@
         {
           "id": "media_tune_up",
           "buttonName": "Media Tune +",
+          "button_name": "MEDIA_TUNE_UP",
           "label": "M Tune +",
           "irCodeValue": 147,
           "icon": "add",
@@ -1259,6 +1414,7 @@
         {
           "id": "media_tune_down",
           "buttonName": "Media Tune -",
+          "button_name": "MEDIA_TUNE_DOWN",
           "label": "M Tune -",
           "irCodeValue": 148,
           "icon": "remove",
@@ -1267,6 +1423,7 @@
         {
           "id": "media_menu",
           "buttonName": "Media Menu",
+          "button_name": "MEDIA_MENU",
           "label": "M Menu",
           "irCodeValue": 149,
           "icon": "menu",
@@ -1275,6 +1432,7 @@
         {
           "id": "media_sub_menu",
           "buttonName": "Media Sub Menu",
+          "button_name": "MEDIA_SUB_MENU",
           "label": "M Sub",
           "irCodeValue": 150,
           "icon": "open_in_new",
@@ -1283,6 +1441,7 @@
         {
           "id": "media_play",
           "buttonName": "Media Play",
+          "button_name": "MEDIA_PLAY",
           "label": "M Play",
           "irCodeValue": 151,
           "icon": "play_arrow",
@@ -1291,6 +1450,7 @@
         {
           "id": "media_pause",
           "buttonName": "Media Pause",
+          "button_name": "MEDIA_PAUSE",
           "label": "M Pause",
           "irCodeValue": 152,
           "icon": "pause",
@@ -1299,6 +1459,7 @@
         {
           "id": "media_stop",
           "buttonName": "Media Stop",
+          "button_name": "MEDIA_STOP",
           "label": "M Stop",
           "irCodeValue": 153,
           "icon": "stop",
@@ -1307,6 +1468,7 @@
         {
           "id": "media_return",
           "buttonName": "Media Return",
+          "button_name": "MEDIA_RETURN",
           "label": "M Return",
           "irCodeValue": 154,
           "icon": "undo",
@@ -1315,6 +1477,7 @@
         {
           "id": "custom_1",
           "buttonName": "Custom1",
+          "button_name": "AMPLIFIER_CUSTOM1",
           "label": "Custom1",
           "irCodeValue": 155,
           "icon": "radio_button_checked",
@@ -1323,6 +1486,7 @@
         {
           "id": "custom_2",
           "buttonName": "Custom2",
+          "button_name": "AMPLIFIER_CUSTOM2",
           "label": "Custom2",
           "irCodeValue": 156,
           "icon": "radio_button_checked",
@@ -1331,6 +1495,7 @@
         {
           "id": "custom_3",
           "buttonName": "Custom3",
+          "button_name": "AMPLIFIER_CUSTOM3",
           "label": "Custom3",
           "irCodeValue": 157,
           "icon": "radio_button_checked",
@@ -1339,6 +1504,7 @@
         {
           "id": "custom_4",
           "buttonName": "Custom4",
+          "button_name": "AMPLIFIER_CUSTOM4",
           "label": "Custom4",
           "irCodeValue": 158,
           "icon": "radio_button_checked",
@@ -1347,6 +1513,7 @@
         {
           "id": "custom_5",
           "buttonName": "Custom5",
+          "button_name": "AMPLIFIER_CUSTOM5",
           "label": "Custom5",
           "irCodeValue": 159,
           "icon": "radio_button_checked",
@@ -1356,11 +1523,12 @@
     },
     {
       "deviceTypeId": 103,
-      "deviceType": "Projector",
+      "deviceType": "PROJECTOR",
       "buttons": [
         {
           "id": "power",
           "buttonName": "Projector Power",
+          "button_name": "PROJECTOR_POWER",
           "label": "Power",
           "irCodeValue": 200,
           "icon": "power_settings_new",
@@ -1369,6 +1537,7 @@
         {
           "id": "home",
           "buttonName": "Projector Home",
+          "button_name": "PROJECTOR_HOME",
           "label": "Home",
           "irCodeValue": 201,
           "icon": "home",
@@ -1377,6 +1546,7 @@
         {
           "id": "input",
           "buttonName": "Projector Source",
+          "button_name": "PROJECTOR_SOURCE",
           "label": "Source",
           "irCodeValue": 202,
           "icon": "input",
@@ -1385,6 +1555,7 @@
         {
           "id": "settings",
           "buttonName": "Projector Settings",
+          "button_name": "PROJECTOR_SETTINGS",
           "label": "Settings",
           "irCodeValue": 203,
           "icon": "settings",
@@ -1393,6 +1564,7 @@
         {
           "id": "vol_up",
           "buttonName": "Projector Volume +",
+          "button_name": "PROJECTOR_VOLUME_UP",
           "label": "VOL +",
           "irCodeValue": 204,
           "icon": "volume_up",
@@ -1401,6 +1573,7 @@
         {
           "id": "mute",
           "buttonName": "Projector Mute",
+          "button_name": "PROJECTOR_MUTE",
           "label": "Mute",
           "irCodeValue": 205,
           "icon": "volume_off",
@@ -1409,6 +1582,7 @@
         {
           "id": "menu",
           "buttonName": "Projector Menu",
+          "button_name": "PROJECTOR_MENU",
           "label": "Menu",
           "irCodeValue": 206,
           "icon": "menu",
@@ -1417,6 +1591,7 @@
         {
           "id": "vol_down",
           "buttonName": "Projector Volume -",
+          "button_name": "PROJECTOR_VOLUME_DOWN",
           "label": "VOL -",
           "irCodeValue": 207,
           "icon": "volume_down",
@@ -1425,6 +1600,7 @@
         {
           "id": "play",
           "buttonName": "Projector Play",
+          "button_name": "PROJECTOR_PLAY",
           "label": "Play",
           "irCodeValue": 208,
           "icon": "play_arrow",
@@ -1433,6 +1609,7 @@
         {
           "id": "pause",
           "buttonName": "Projector Pause",
+          "button_name": "PROJECTOR_PAUSE",
           "label": "Pause",
           "irCodeValue": 209,
           "icon": "pause",
@@ -1441,6 +1618,7 @@
         {
           "id": "stop",
           "buttonName": "Projector Stop",
+          "button_name": "PROJECTOR_STOP",
           "label": "Stop",
           "irCodeValue": 210,
           "icon": "stop",
@@ -1449,6 +1627,7 @@
         {
           "id": "back",
           "buttonName": "Projector Back",
+          "button_name": "PROJECTOR_BACK",
           "label": "Back",
           "irCodeValue": 211,
           "icon": "arrow_back",
@@ -1457,6 +1636,7 @@
         {
           "id": "rewind",
           "buttonName": "Projector Fast Rewind",
+          "button_name": "PROJECTOR_FAST_REWIND",
           "label": "Rewind",
           "irCodeValue": 212,
           "icon": "fast_rewind",
@@ -1465,6 +1645,7 @@
         {
           "id": "forward",
           "buttonName": "Projector Fast Forward",
+          "button_name": "PROJECTOR_FAST_FORWARD",
           "label": "Forward",
           "irCodeValue": 213,
           "icon": "fast_forward",
@@ -1473,6 +1654,7 @@
         {
           "id": "up",
           "buttonName": "Projector Tracker Up",
+          "button_name": "PROJECTOR_TRACKER_UP",
           "label": "Up",
           "irCodeValue": 214,
           "icon": "keyboard_arrow_up",
@@ -1481,6 +1663,7 @@
         {
           "id": "down",
           "buttonName": "Projector Tracker Down",
+          "button_name": "PROJECTOR_TRACKER_DOWN",
           "label": "Down",
           "irCodeValue": 215,
           "icon": "keyboard_arrow_down",
@@ -1489,6 +1672,7 @@
         {
           "id": "left",
           "buttonName": "Projector Tracker Left",
+          "button_name": "PROJECTOR_TRACKER_LEFT",
           "label": "Left",
           "irCodeValue": 216,
           "icon": "keyboard_arrow_left",
@@ -1497,6 +1681,7 @@
         {
           "id": "right",
           "buttonName": "Projector Tracker Right",
+          "button_name": "PROJECTOR_TRACKER_RIGHT",
           "label": "Right",
           "irCodeValue": 217,
           "icon": "keyboard_arrow_right",
@@ -1505,6 +1690,7 @@
         {
           "id": "ok",
           "buttonName": "Projector Tracker OK",
+          "button_name": "PROJECTOR_TRACKER_OK",
           "label": "OK",
           "irCodeValue": 218,
           "icon": "radio_button_checked",
@@ -1513,6 +1699,7 @@
         {
           "id": "custom_1",
           "buttonName": "Custom1",
+          "button_name": "PROJECTOR_CUSTOM1",
           "label": "Custom1",
           "irCodeValue": 264,
           "icon": "radio_button_checked",
@@ -1521,6 +1708,7 @@
         {
           "id": "custom_2",
           "buttonName": "Custom2",
+          "button_name": "PROJECTOR_CUSTOM2",
           "label": "Custom2",
           "irCodeValue": 265,
           "icon": "radio_button_checked",
@@ -1529,6 +1717,7 @@
         {
           "id": "custom_3",
           "buttonName": "Custom3",
+          "button_name": "PROJECTOR_CUSTOM3",
           "label": "Custom3",
           "irCodeValue": 266,
           "icon": "radio_button_checked",
@@ -1537,6 +1726,7 @@
         {
           "id": "custom_4",
           "buttonName": "Custom4",
+          "button_name": "PROJECTOR_CUSTOM4",
           "label": "Custom4",
           "irCodeValue": 267,
           "icon": "radio_button_checked",
@@ -1545,6 +1735,7 @@
         {
           "id": "custom_5",
           "buttonName": "Custom5",
+          "button_name": "PROJECTOR_CUSTOM5",
           "label": "Custom5",
           "irCodeValue": 268,
           "icon": "radio_button_checked",
@@ -1554,11 +1745,12 @@
     },
     {
       "deviceTypeId": 104,
-      "deviceType": "Fan",
+      "deviceType": "FAN",
       "buttons": [
         {
           "id": "power",
           "buttonName": "FAN POWER",
+          "button_name": "FAN_POWER",
           "label": "Power",
           "irCodeValue": 1,
           "icon": "power_settings_new",
@@ -1567,6 +1759,7 @@
         {
           "id": "speed_up",
           "buttonName": "FAN SPEED UP",
+          "button_name": "FAN_SPEED_UP",
           "label": "Speed +",
           "irCodeValue": 2,
           "icon": "add",
@@ -1575,6 +1768,7 @@
         {
           "id": "speed_down",
           "buttonName": "FAN SPEED DOWN",
+          "button_name": "FAN_SPEED_DOWN",
           "label": "Speed -",
           "irCodeValue": 3,
           "icon": "remove",
@@ -1583,6 +1777,7 @@
         {
           "id": "swing",
           "buttonName": "FAN SWING",
+          "button_name": "FAN_SWING",
           "label": "Swing",
           "irCodeValue": 4,
           "icon": "swap_horiz",
@@ -1591,6 +1786,7 @@
         {
           "id": "timer",
           "buttonName": "FAN TIMER",
+          "button_name": "FAN_TIMER",
           "label": "Timer",
           "irCodeValue": 5,
           "icon": "timer",
@@ -1599,6 +1795,7 @@
         {
           "id": "mode",
           "buttonName": "FAN MODE",
+          "button_name": "FAN_MODE",
           "label": "Mode",
           "irCodeValue": 6,
           "icon": "autorenew",
@@ -1607,6 +1804,7 @@
         {
           "id": "custom_1",
           "buttonName": "Custom1",
+          "button_name": "FAN_CUSTOM1",
           "label": "Custom1",
           "irCodeValue": 66,
           "icon": "radio_button_checked",
@@ -1615,6 +1813,7 @@
         {
           "id": "custom_2",
           "buttonName": "Custom2",
+          "button_name": "FAN_CUSTOM2",
           "label": "Custom2",
           "irCodeValue": 67,
           "icon": "radio_button_checked",
@@ -1623,6 +1822,7 @@
         {
           "id": "custom_3",
           "buttonName": "Custom3",
+          "button_name": "FAN_CUSTOM3",
           "label": "Custom3",
           "irCodeValue": 68,
           "icon": "radio_button_checked",
@@ -1631,6 +1831,7 @@
         {
           "id": "custom_4",
           "buttonName": "Custom4",
+          "button_name": "FAN_CUSTOM4",
           "label": "Custom4",
           "irCodeValue": 69,
           "icon": "radio_button_checked",
@@ -1639,6 +1840,7 @@
         {
           "id": "custom_5",
           "buttonName": "Custom5",
+          "button_name": "FAN_CUSTOM5",
           "label": "Custom5",
           "irCodeValue": 70,
           "icon": "radio_button_checked",
@@ -1653,6 +1855,7 @@
         {
           "id": "power",
           "buttonName": "DTH POWER",
+          "button_name": "DTH_POWER",
           "label": "Power",
           "irCodeValue": 40,
           "icon": "power_settings_new",
@@ -1661,6 +1864,7 @@
         {
           "id": "vol_down",
           "buttonName": "DTH Volume -",
+          "button_name": "DTH_VOLUME_DOWN",
           "label": "VOL -",
           "irCodeValue": 42,
           "icon": "volume_down",
@@ -1669,6 +1873,7 @@
         {
           "id": "vol_up",
           "buttonName": "DTH Volume +",
+          "button_name": "DTH_VOLUME_UP",
           "label": "VOL +",
           "irCodeValue": 43,
           "icon": "volume_up",
@@ -1677,6 +1882,7 @@
         {
           "id": "ch_up",
           "buttonName": "DTH Channel +",
+          "button_name": "DTH_CHANNEL_UP",
           "label": "CH +",
           "irCodeValue": 50,
           "icon": "add",
@@ -1685,6 +1891,7 @@
         {
           "id": "ch_down",
           "buttonName": "DTH Channel -",
+          "button_name": "DTH_CHANNEL_DOWN",
           "label": "CH -",
           "irCodeValue": 49,
           "icon": "remove",
@@ -1693,6 +1900,7 @@
         {
           "id": "mute",
           "buttonName": "DTH Mute",
+          "button_name": "DTH_MUTE",
           "label": "Mute",
           "irCodeValue": 44,
           "icon": "volume_off",
@@ -1701,6 +1909,7 @@
         {
           "id": "ok",
           "buttonName": "DTH OK button",
+          "button_name": "DTH_OK_BUTTON",
           "label": "OK",
           "irCodeValue": 55,
           "icon": "radio_button_checked",
@@ -1709,6 +1918,7 @@
         {
           "id": "right",
           "buttonName": "DTH OK R Arrow",
+          "button_name": "DTH_OK_R_ARROW",
           "label": "Right",
           "irCodeValue": 52,
           "icon": "keyboard_arrow_right",
@@ -1717,6 +1927,7 @@
         {
           "id": "left",
           "buttonName": "DTH OK L Arrow",
+          "button_name": "DTH_OK_L_ARROW",
           "label": "Left",
           "irCodeValue": 51,
           "icon": "keyboard_arrow_left",
@@ -1725,6 +1936,7 @@
         {
           "id": "up",
           "buttonName": "DTH OK U Arrow",
+          "button_name": "DTH_OK_U_ARROW",
           "label": "Up",
           "irCodeValue": 53,
           "icon": "keyboard_arrow_up",
@@ -1733,6 +1945,7 @@
         {
           "id": "down",
           "buttonName": "DTH OK D Arrow",
+          "button_name": "DTH_OK_D_ARROW",
           "label": "Down",
           "irCodeValue": 54,
           "icon": "keyboard_arrow_down",
@@ -1741,6 +1954,7 @@
         {
           "id": "guide",
           "buttonName": "DTH Guide",
+          "button_name": "DTH_GUIDE",
           "label": "Guide",
           "irCodeValue": 45,
           "icon": "menu_book",
@@ -1749,6 +1963,7 @@
         {
           "id": "favourite",
           "buttonName": "DTH Favorite",
+          "button_name": "DTH_FAVORITE",
           "label": "Fav",
           "irCodeValue": 46,
           "icon": "favorite",
@@ -1757,6 +1972,7 @@
         {
           "id": "menu",
           "buttonName": "DTH Menu",
+          "button_name": "DTH_MENU",
           "label": "Menu",
           "irCodeValue": 47,
           "icon": "menu",
@@ -1765,6 +1981,7 @@
         {
           "id": "exit",
           "buttonName": "DTH exit",
+          "button_name": "DTH_EXIT",
           "label": "Exit",
           "irCodeValue": 48,
           "icon": "close",
@@ -1773,6 +1990,7 @@
         {
           "id": "num_1",
           "buttonName": "DTH BUTTON 1",
+          "button_name": "DTH_BUTTON_1",
           "label": "1",
           "irCodeValue": 56,
           "icon": "looks_one",
@@ -1781,6 +1999,7 @@
         {
           "id": "num_2",
           "buttonName": "DTH BUTTON 2",
+          "button_name": "DTH_BUTTON_2",
           "label": "2",
           "irCodeValue": 57,
           "icon": "looks_two",
@@ -1789,6 +2008,7 @@
         {
           "id": "num_3",
           "buttonName": "DTH BUTTON 3",
+          "button_name": "DTH_BUTTON_3",
           "label": "3",
           "irCodeValue": 58,
           "icon": "looks_3",
@@ -1797,6 +2017,7 @@
         {
           "id": "num_4",
           "buttonName": "DTH BUTTON 4",
+          "button_name": "DTH_BUTTON_4",
           "label": "4",
           "irCodeValue": 59,
           "icon": "looks_4",
@@ -1805,6 +2026,7 @@
         {
           "id": "num_5",
           "buttonName": "DTH BUTTON 5",
+          "button_name": "DTH_BUTTON_5",
           "label": "5",
           "irCodeValue": 60,
           "icon": "looks_5",
@@ -1813,6 +2035,7 @@
         {
           "id": "num_6",
           "buttonName": "DTH BUTTON 6",
+          "button_name": "DTH_BUTTON_6",
           "label": "6",
           "irCodeValue": 61,
           "icon": "looks_6",
@@ -1821,6 +2044,7 @@
         {
           "id": "num_7",
           "buttonName": "DTH BUTTON 7",
+          "button_name": "DTH_BUTTON_7",
           "label": "7",
           "irCodeValue": 62,
           "icon": "filter_7",
@@ -1829,6 +2053,7 @@
         {
           "id": "num_8",
           "buttonName": "DTH BUTTON 8",
+          "button_name": "DTH_BUTTON_8",
           "label": "8",
           "irCodeValue": 63,
           "icon": "filter_8",
@@ -1837,6 +2062,7 @@
         {
           "id": "num_9",
           "buttonName": "DTH BUTTON 9",
+          "button_name": "DTH_BUTTON_9",
           "label": "9",
           "irCodeValue": 64,
           "icon": "filter_9",
@@ -1845,6 +2071,7 @@
         {
           "id": "num_0",
           "buttonName": "DTH BUTTON 0",
+          "button_name": "DTH_BUTTON_0",
           "label": "0",
           "irCodeValue": 65,
           "icon": "filter_0",
@@ -1853,6 +2080,7 @@
         {
           "id": "custom_1",
           "buttonName": "Custom1",
+          "button_name": "DTH_CUSTOM1",
           "label": "Custom1",
           "irCodeValue": 71,
           "icon": "radio_button_checked",
@@ -1861,6 +2089,7 @@
         {
           "id": "custom_2",
           "buttonName": "Custom2",
+          "button_name": "DTH_CUSTOM2",
           "label": "Custom2",
           "irCodeValue": 72,
           "icon": "radio_button_checked",
@@ -1869,6 +2098,7 @@
         {
           "id": "custom_3",
           "buttonName": "Custom3",
+          "button_name": "DTH_CUSTOM3",
           "label": "Custom3",
           "irCodeValue": 73,
           "icon": "radio_button_checked",
@@ -1877,6 +2107,7 @@
         {
           "id": "custom_4",
           "buttonName": "Custom4",
+          "button_name": "DTH_CUSTOM4",
           "label": "Custom4",
           "irCodeValue": 74,
           "icon": "radio_button_checked",
@@ -1885,6 +2116,7 @@
         {
           "id": "custom_5",
           "buttonName": "Custom5",
+          "button_name": "DTH_CUSTOM5",
           "label": "Custom5",
           "irCodeValue": 75,
           "icon": "radio_button_checked",
