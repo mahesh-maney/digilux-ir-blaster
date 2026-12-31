@@ -13,6 +13,8 @@ import hashlib
 import json
 import os
 import re
+from html import escape
+from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INFRA = os.path.dirname(HERE)
@@ -42,24 +44,43 @@ def logo_data_uri(path: str | None) -> str | None:
 
 TEMPLATE =os.path.join(HERE, "index.html")
 PLACEHOLDER = "/*__REVIEW_CONFIG__*/null"
+# Marker left in the HTML body for the deploy script to replace with the live
+# API base URL. It sits outside the script, so the CSP hash is unaffected.
+API_BASE_PLACEHOLDER = "__IR_API_BASE__"
 
 
 def _sha256(text: str) -> str:
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'"
 
 
-def render(settings: dict) -> tuple[str, str]:
+def render(settings: dict, *, api_base: str | None = None,
+           embed_csp: bool = False) -> tuple[str, str]:
     """Return (html, content_security_policy) for these settings.
 
     settings: authMode ("cognito" | "local"), region, clientId, reviewerGroup,
-    and optionally logo (a data: URI, see logo_data_uri) and logoAlt.
+    and optionally logo (a data: URI, see logo_data_uri), logoAlt and brand.
+
+    api_base: when set, the page takes its API base from the body attribute
+    `data-ir-api-base` instead of deriving it from its own path (the page is
+    hosted away from the API, e.g. in a public S3 bucket). Passing
+    API_BASE_PLACEHOLDER leaves the value for the deploy script to fill in.
+    embed_csp: embed the policy as a <meta> tag too (needed when served as a
+    static S3 object, where no response headers can be configured).
     """
+    settings = dict(settings)
+    if not settings.get("brand"):
+        settings["brand"] = settings.get("logoAlt") or ""
     with open(TEMPLATE, encoding="utf-8") as fh:
         html = fh.read()
     if html.count(PLACEHOLDER) != 1:
         raise ValueError("review page template must contain the config placeholder once")
     # json.dumps never emits "</", so the value cannot close the script element.
     html = html.replace(PLACEHOLDER, json.dumps(settings, sort_keys=True).replace("</", "<\\/"))
+    if api_base:
+        if html.count("<body>") != 1:
+            raise ValueError("review page template must contain one plain <body> tag")
+        html = html.replace(
+            "<body>", f'<body data-ir-api-base="{escape(api_base, quote=True)}">', 1)
 
     scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
     styles = re.findall(r"<style>(.*?)</style>", html, flags=re.S)
@@ -69,7 +90,14 @@ def render(settings: dict) -> tuple[str, str]:
     connect = ["'self'"]
     if settings.get("authMode") == "cognito":
         connect.append(settings.get("cognitoDomain", "https://auth.digilux.co.in"))
-    csp = "; ".join((
+    if api_base:
+        if API_BASE_PLACEHOLDER in api_base:
+            connect.append(f"https://*.execute-api.{settings['region']}.amazonaws.com")
+        else:
+            parts = urlsplit(api_base)
+            if parts.scheme and parts.netloc:
+                connect.append(f"{parts.scheme}://{parts.netloc}")
+    directives = [
         "default-src 'none'",
         f"script-src {_sha256(scripts[0])}",
         f"style-src {_sha256(styles[0])}",
@@ -78,7 +106,15 @@ def render(settings: dict) -> tuple[str, str]:
         "base-uri 'none'",
         "form-action 'none'",
         "frame-ancestors 'none'",
-    ))
+    ]
+    csp = "; ".join(directives)
+    if embed_csp:
+        # frame-ancestors is ignored in a <meta> policy; leave it out there.
+        meta_content = escape(
+            "; ".join(d for d in directives if not d.startswith("frame-ancestors ")),
+            quote=True)
+        meta = f'<meta http-equiv="Content-Security-Policy" content="{meta_content}">\n'
+        html = html.replace("<title>", meta + "<title>", 1)
     return html, csp
 
 

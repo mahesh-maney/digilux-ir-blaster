@@ -121,10 +121,13 @@ def _size_guard(event) -> None:
 def _render(result, *, started):
     """Attach the latency header. The status code is never changed."""
     envelope = dict(result)
-    envelope["headers"] = {
+    headers = {
         **envelope.get("headers", {}),
         "X-Response-Time-Ms": str(int((time.time() - started) * 1000)),
     }
+    if config.CORS_ALLOW_ORIGIN:
+        headers["Access-Control-Allow-Origin"] = config.CORS_ALLOW_ORIGIN
+    envelope["headers"] = headers
     return envelope
 
 

@@ -31,7 +31,7 @@ from aws_cdk import (
 )
 from constructs import Construct
 
-from stacks.features import resolve_features
+from stacks.features import resolve_features, review_ui_public_origin
 
 # Pinned so a deploy never depends on the build machine's architecture.
 # The functions are pure Python with no packaged dependencies.
@@ -179,6 +179,7 @@ class LambdaStack(Stack):
             "METRICS_ENVIRONMENT": config.get("metricsEnvironment", "ir"),
             "METRICS_NAMESPACE": config.get("metricsNamespace", "IRMetrics"),
             "METRICS_ENABLED": str(features["metrics"]).lower(),
+            "CORS_ALLOW_ORIGIN": review_ui_public_origin(config) or "",
             "LOG_LEVEL": config.get("logLevel", "INFO"),
             "IDEMPOTENCY_LEASE_SECONDS": str(config.get("idempotencyLeaseSeconds", 15)),
             "AUDIT_ENABLED": str(config.get("auditEnabled", True)).lower(),

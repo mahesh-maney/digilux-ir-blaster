@@ -72,7 +72,7 @@ def resolve_features(config: dict) -> dict:
 def stack_suffixes(config: dict) -> tuple:
     features = resolve_features(config)
     suffixes = ["storage", "lambda"]
-    if features["review"] or features["docs"]:
+    if (features["review"] and not config.get("reviewUiPublic")) or features["docs"]:
         suffixes.append("review-ui")
     suffixes.append("api")
     if features["alarms"]:
@@ -121,6 +121,11 @@ def config_values(config: dict) -> dict:
     values["prefix"] = str(config["namePrefix"])
     for key, default in PLACEHOLDER_DEFAULTS.items():
         values[key] = str(config.get(key) or default)
+    public = config.get("reviewUiPublic")
+    if isinstance(public, dict) and public:
+        values["reviewUiBucket"] = str(public.get("bucket", ""))
+        values["reviewUiRegion"] = str(public.get("region", ""))
+        values["reviewUiPrefix"] = str(public.get("prefix") or "ir-review").strip("/")
     return values
 
 
@@ -136,9 +141,15 @@ def expand_manifest(manifest: dict, config: dict) -> list[dict]:
 
     Groups/entries may declare `requires_any_features`: they apply only when at
     least one of the named features is enabled (e.g. alarms, review UI).
+    `review_ui` is the derived feature "the review-ui stack is synthesized"
+    (a privately served review page or the docs page).
+    Entries may declare `requires_config_key`: they apply only when the config
+    has that (truthy) block, e.g. `reviewUiPublic`.
     """
     values = config_values(config)
     features = resolve_features(config)
+    features["review_ui"] = ((features["review"] and not config.get("reviewUiPublic"))
+                             or features["docs"])
     entries = []
     for group in manifest["groups"]:
         required_group = group.get("requires_any_features")
@@ -147,6 +158,9 @@ def expand_manifest(manifest: dict, config: dict) -> list[dict]:
         for index, entry in enumerate(group["entries"]):
             required_entry = entry.get("requires_any_features")
             if required_entry and not any(features.get(name) for name in required_entry):
+                continue
+            required_key = entry.get("requires_config_key")
+            if required_key and not config.get(required_key):
                 continue
             resources = [_expand(r, values) for r in entry["resources"]]
             probes = entry.get("probes") or [
@@ -174,6 +188,7 @@ def build_clients(region: str) -> dict:
         "ddb": boto3.client("dynamodb", region_name=region),
         "sm": boto3.client("secretsmanager", region_name=region),
         "cfn": boto3.client("cloudformation", region_name=region),
+        "s3": boto3.client("s3", region_name=region),
     }
 
 
@@ -319,6 +334,31 @@ def check_prerequisites(config: dict, clients: dict, identity: dict) -> list[dic
             add("Pagination signing secret", "info",
                 f"secret {secret} not found",
                 "The deploy script will create it (random key) during deployment.")
+
+    public = config.get("reviewUiPublic")
+    if isinstance(public, dict) and public:
+        bucket = str(public.get("bucket", ""))
+        public_region = public.get("region", "")
+        try:
+            s3_client = clients.get("s3")
+            if s3_client is None:
+                s3_client = boto3.client("s3", region_name=public_region or config["region"])
+            s3_client.head_bucket(Bucket=bucket)
+            add("Public review page S3 bucket", "ok",
+                f"bucket {bucket} ({public_region}) reachable; the review page is "
+                f"uploaded under {values['reviewUiPrefix']}/")
+        except ClientError as exc:
+            code = _error_code(exc)
+            if _is_access_denied(code):
+                add("Public review page S3 bucket", "error",
+                    f"cannot access bucket {bucket} ({code})",
+                    "Needs s3:ListBucket on the bucket and s3:PutObject on the page prefix.",
+                    fatal=True)
+            else:
+                add("Public review page S3 bucket", "error",
+                    f"bucket {bucket} not reachable ({code})",
+                    "Check reviewUiPublic.bucket/region or the bucket's existence.",
+                    fatal=True)
 
     for suffix in stack_suffixes(config):
         stack_name = f"{values['prefix']}-{suffix}"

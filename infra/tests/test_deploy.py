@@ -5,6 +5,7 @@ No AWS calls and no CDK synthesis: fake synth output + in-memory AWS clients.
 """
 import json
 import os
+import re
 import sys
 import tempfile
 import zipfile
@@ -78,13 +79,21 @@ with_review_domain = br.merge_config(
 check("a client reviewDomain is kept when supplied",
       with_review_domain.get("reviewDomain") == review_domain,
       with_review_domain.get("reviewDomain"))
-client_platform = {"domainName": "api.example.com", "basePath": "smarthome",
-                   "restApiId": "abc123", "rootResourceId": "r1",
-                   "v1ResourceId": "r2", "stageName": "prod"}
+client_platform = {"domainName": "api.example.com", "restApiId": "abc123",
+                   "rootResourceId": "r1", "v1ResourceId": "r2", "stageName": "prod"}
 with_platform = br.merge_config({**CLIENT_CONFIG, "platformApi": client_platform}, BASE)
 check("a client platformApi is kept when supplied",
       with_platform.get("platformApi") == client_platform,
       with_platform.get("platformApi"))
+check("a non-vendor platform domain drops any basePath",
+      "basePath" not in br.merge_config(
+          {**CLIENT_CONFIG, "platformApi": {**client_platform, "basePath": "smarthome"}},
+          BASE)["platformApi"])
+digilux_platform = {**client_platform, "domainName": "iot.digilux.co.in",
+                    "basePath": "smarthome"}
+check("the vendor platform domain keeps its basePath",
+      br.merge_config({**CLIENT_CONFIG, "platformApi": digilux_platform}, BASE)
+      ["platformApi"].get("basePath") == "smarthome")
 check("assets bucket derives from prefix/account/region",
       br.assets_bucket_name(merged)
       == f"{PREFIX}-assets-{ACCOUNT}-{REGION}")
@@ -333,7 +342,7 @@ class FakeS3:
         self.exists = True
         return {}
 
-    def put_bucket_public_access_block(self, Bucket, PublicAccessBlockConfiguration):
+    def put_public_access_block(self, Bucket, PublicAccessBlockConfiguration):
         self.secured.append(("pab", Bucket))
 
     def put_bucket_encryption(self, Bucket, ServerSideEncryptionConfiguration):
@@ -548,6 +557,44 @@ with tempfile.TemporaryDirectory() as tmp:
     check("existing secret is skipped",
           dp.ensure_pagination_secret(existing_sm, "x") == "exists"
           and not existing_sm.created)
+
+# ── guard: every boto3 client method used by the deploy scripts exists ────────
+# An earlier version called `s3.put_bucket_public_access_block` (not a boto3
+# method; the real name is `put_public_access_block`) and the fakes hid it
+# until a live deploy. This checks the code against botocore's real clients.
+import boto3  # noqa: E402
+
+BOTO_CLIENTS = {
+    "s3": "s3", "s3_client": "s3",
+    "sm": "secretsmanager", "sm_client": "secretsmanager",
+    "cfn": "cloudformation", "cfn_client": "cloudformation",
+    "cognito": "cognito-idp", "cognito_client": "cognito-idp",
+    "ddb": "dynamodb", "ddb_client": "dynamodb",
+    "sts": "sts", "sts_client": "sts",
+    "iam": "iam", "iam_client": "iam",
+}
+real_clients = {
+    service: boto3.client(service, region_name="us-east-1",
+                          aws_access_key_id="x", aws_secret_access_key="x")
+    for service in sorted(set(BOTO_CLIENTS.values()))
+}
+bad_calls, scanned = [], set()
+for script in ("deploy.py", "check_permissions.py"):
+    source = (Path(ROOT) / "deploy" / script).read_text()
+    for var, method in re.findall(
+            r"\b([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\s*\(", source):
+        service = BOTO_CLIENTS.get(var)
+        if service:
+            scanned.add(f"{var}.{method}")
+            if not hasattr(real_clients[service], method):
+                bad_calls.append(f"{script}: {var}.{method}")
+    for service, method in re.findall(
+            r"clients\[\s*[\"']([a-z]+)[\"']\s*\]\.([a-z_][a-z0-9_]*)\s*\(", source):
+        scanned.add(f"clients[{service}].{method}")
+        if service in real_clients and not hasattr(real_clients[service], method):
+            bad_calls.append(f"{script}: clients[{service}].{method}")
+check("every boto3 client method used by the deploy scripts exists",
+      not bad_calls and len(scanned) >= 20, (bad_calls, sorted(scanned)))
 
 print(f"\n{PASS} passed, {len(FAIL)} failed")
 for f in FAIL:

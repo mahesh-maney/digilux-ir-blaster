@@ -45,6 +45,41 @@ REQUIRED_CLIENT_KEYS = (
 # page is enabled.
 UI_REQUIRED_CLIENT_KEYS = ("cognitoDomain", "reviewUiCognitoClientId")
 BUNDLE_FILES = ("deploy.py", "check_permissions.py", "permissions.json")
+S3_BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+S3_PREFIX = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+DIGILUX_DOMAIN_SUFFIX = "digilux.co.in"
+REVIEW_UI_PUBLIC_DEFAULT_PREFIX = "ir-review"
+
+
+def is_digilux_domain(domain_name) -> bool:
+    host = str(domain_name or "").strip().lower().rstrip("/")
+    return host == DIGILUX_DOMAIN_SUFFIX or host.endswith("." + DIGILUX_DOMAIN_SUFFIX)
+
+
+def platform_base_path(platform) -> str:
+    """Effective `platformApi.basePath`: only Digilux domains carry one."""
+    if not isinstance(platform, dict):
+        return ""
+    if not is_digilux_domain(platform.get("domainName", "")):
+        return ""
+    return str(platform.get("basePath") or "").strip("/")
+
+
+def review_ui_public_block(config: dict):
+    block = config.get("reviewUiPublic")
+    return block if isinstance(block, dict) and block else None
+
+
+def review_ui_public_details(config: dict):
+    """Resolved public review-page location, or None when not configured."""
+    block = review_ui_public_block(config)
+    if not block:
+        return None
+    prefix = str(block.get("prefix") or REVIEW_UI_PUBLIC_DEFAULT_PREFIX).strip("/")
+    key = f"{prefix}/index.html"
+    origin = f"https://{block['bucket']}.s3.{block['region']}.amazonaws.com"
+    return {"bucket": block["bucket"], "region": block["region"],
+            "prefix": prefix, "key": key, "url": f"{origin}/{key}"}
 
 
 def resolve_features(config: dict) -> dict:
@@ -71,7 +106,7 @@ def stack_order(config: dict) -> tuple:
     """Stacks synthesized for this config, in dependency order."""
     features = resolve_features(config)
     order = ["storage", "lambda"]
-    if features["review"] or features["docs"]:
+    if (features["review"] and not review_ui_public_block(config)) or features["docs"]:
         order.append("review-ui")
     order.append("api")
     if features["alarms"]:
@@ -124,10 +159,26 @@ def validate_config(config: dict) -> None:
     if platform is not None:
         if not isinstance(platform, dict):
             raise ValueError("platformApi must be an object")
-        for key in ("domainName", "basePath", "restApiId", "rootResourceId",
+        for key in ("domainName", "restApiId", "rootResourceId",
                     "v1ResourceId", "stageName"):
             if not isinstance(platform.get(key), str) or not platform[key].strip():
                 raise ValueError(f"platformApi.{key} must be a non-empty string")
+        if "basePath" in platform and not isinstance(platform["basePath"], str):
+            raise ValueError("platformApi.basePath must be a string")
+    public = config.get("reviewUiPublic")
+    if public is not None:
+        if not isinstance(public, dict):
+            raise ValueError("reviewUiPublic must be an object")
+        if not features["review"]:
+            raise ValueError("reviewUiPublic requires the review feature to be enabled")
+        if not isinstance(public.get("bucket"), str) or not S3_BUCKET_NAME.match(public["bucket"]):
+            raise ValueError("reviewUiPublic.bucket must be a valid S3 bucket name")
+        if not isinstance(public.get("region"), str) or not re.match(
+                r"^[a-z]{2}(-[a-z]+)+-\d$", public["region"]):
+            raise ValueError("reviewUiPublic.region must be an AWS region (e.g. us-east-1)")
+        prefix = public.get("prefix", REVIEW_UI_PUBLIC_DEFAULT_PREFIX)
+        if not isinstance(prefix, str) or not S3_PREFIX.match(prefix.strip("/")):
+            raise ValueError("reviewUiPublic.prefix must be a simple object key prefix")
     review = config.get("reviewDomain")
     if review is not None:
         if not isinstance(review, dict):
@@ -156,14 +207,18 @@ def merge_config(client_config: dict, base_path=DEFAULT_BASE_CONFIG) -> dict:
     for key in ("platformApi", "reviewDomain", "metricsNamespace"):
         if key not in client_config:
             merged.pop(key, None)
-    # When neither page is enabled, drop the dev-only login settings the
-    # client did not supply (client id, hosted-domain URL, Digilux logo).
-    features = resolve_features(merged)
-    if not (features["review"] or features["docs"]):
-        for key in ("reviewUiCognitoClientId", "cognitoDomain",
-                    "reviewUiLogoFile", "reviewUiLogoAlt"):
-            if key not in client_config:
-                merged.pop(key, None)
+    # Dev-only login/branding settings never leak into a client bundle: the
+    # client must supply its own (both login keys are required when review or
+    # docs is enabled; the logo/brand are optional).
+    for key in ("reviewUiCognitoClientId", "cognitoDomain",
+                "reviewUiLogoFile", "reviewUiLogoAlt", "reviewUiBrand"):
+        if key not in client_config:
+            merged.pop(key, None)
+    # The platform base path (/smarthome) is a Digilux-only concept; client
+    # domains expose the platform API at the root, so drop it for them.
+    platform = merged.get("platformApi")
+    if isinstance(platform, dict) and not is_digilux_domain(platform.get("domainName", "")):
+        merged["platformApi"] = {k: v for k, v in platform.items() if k != "basePath"}
     validate_config(merged)
     return merged
 
@@ -248,6 +303,31 @@ def package_stack_assets(synth_dir: Path, stack_name: str,
     return packaged
 
 
+def render_review_page(config: dict) -> tuple[str, str]:
+    """Render the review page for public S3 hosting.
+
+    The API base is left as the renderer's placeholder for the deploy script
+    to fill in once the API URL exists; it lives in a body attribute, so the
+    script's CSP hash stays valid.
+    """
+    if str(INFRA) not in sys.path:
+        sys.path.insert(0, str(INFRA))
+    from review_ui.render import API_BASE_PLACEHOLDER, logo_data_uri, render
+
+    settings = {
+        "authMode": "cognito",
+        "region": config["region"],
+        "clientId": config["reviewUiCognitoClientId"],
+        "cognitoDomain": config.get("cognitoDomain", ""),
+        "reviewerGroup": config.get("reviewerGroup", "admin"),
+        "logo": logo_data_uri(config.get("reviewUiLogoFile")),
+        "logoAlt": config.get("reviewUiLogoAlt", config["namePrefix"]),
+        "brand": (config.get("reviewUiBrand") or config.get("reviewUiLogoAlt")
+                  or config["namePrefix"]),
+    }
+    return render(settings, api_base=API_BASE_PLACEHOLDER, embed_csp=True)
+
+
 def build_bundle_from_synth(merged_config: dict, synth_dir, out_dir,
                             source_commit: str | None = None) -> dict:
     """Create the bundle directory from an already-synthesized cdk.out."""
@@ -299,6 +379,17 @@ def build_bundle_from_synth(merged_config: dict, synth_dir, out_dir,
     (out_dir / "client_config.json").write_text(
         json.dumps(config, indent=2) + "\n")
 
+    # Public review page (reviewUiPublic): rendered here and uploaded into the
+    # existing S3 bucket by deploy.py once the API URL is known.
+    review_page = None
+    details = review_ui_public_details(config)
+    if details:
+        page_html, _csp = render_review_page(config)
+        page_path = out_dir / "review" / "index.html"
+        page_path.parent.mkdir(exist_ok=True)
+        page_path.write_text(page_html, encoding="utf-8")
+        review_page = {"file": "review/index.html", **details}
+
     files = []
     for path in sorted(out_dir.rglob("*")):
         if path.is_file() and path.name != "bundle.json":
@@ -322,6 +413,8 @@ def build_bundle_from_synth(merged_config: dict, synth_dir, out_dir,
         "assets": sorted(all_assets.values(), key=lambda a: a["key"]),
         "files": files,
     }
+    if review_page:
+        bundle["review_ui_page"] = review_page
     (out_dir / "bundle.json").write_text(json.dumps(bundle, indent=2) + "\n")
     return bundle
 

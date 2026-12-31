@@ -4,24 +4,32 @@
   "namePrefix": "honeywell-ir",
   "apiStageName": "prod",
   "features": {
-    "review": false,
+    "review": true,
     "docs": false,
     "alarms": false,
     "metrics": false
   },
   "cognitoUserPoolId": "ap-south-1_XXXXXXXXX",
+  "cognitoDomain": "https://auth.honeywell.example.com",
+  "reviewUiCognitoClientId": "xxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "reviewerGroup": "admin",
+  "reviewUiLogoAlt": "Honeywell",
+  "reviewUiPublic": {
+    "bucket": "hon-nucleus-shared-qa",
+    "region": "us-east-1",
+    "prefix": "ir-review"
+  },
   "readScope": "smarthome_server/read",
   "writeScope": "smarthome_server/write",
   "deviceDataTable": "honeywell_device_data",
   "deviceInventoryTable": "honeywell_device_inventory",
   "paginationSecret": "honeywell-ir-pagination",
   "platformApi": {
-    "domainName": "api.honeywell.example.com",
-    "basePath": "smarthome",
+    "domainName": "api.nucleus.honeywell.co",
     "restApiId": "xxxxxxxxxx",
     "rootResourceId": "xxxxxxxxxx",
     "v1ResourceId": "xxxxxxxxxx",
-    "stageName": "smarthome"
+    "stageName": "prod"
   },
   "alertEmails": []
 }

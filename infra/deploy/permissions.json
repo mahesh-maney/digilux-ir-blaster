@@ -1,7 +1,7 @@
 {
   "version": 1,
   "target": "prebuilt-cloudformation-bundle",
-  "description": "Permissions required by the client engineer's identity to deploy the IR Blaster prebuilt CloudFormation bundle (storage, lambda, api and the optional review-ui/alarms stacks), create the pagination secret and finish post-deploy configuration. Resource templates use {account}, {region}, {prefix}, {paginationSecret}, {cognitoUserPoolId}, {deviceDataTable}, {deviceInventoryTable}.",
+  "description": "Permissions required by the client engineer's identity to deploy the IR Blaster prebuilt CloudFormation bundle (storage, lambda, api and the optional review-ui/alarms stacks), create the pagination secret, upload the public review page (when reviewUiPublic is set) and finish post-deploy configuration. Resource templates use {account}, {region}, {prefix}, {paginationSecret}, {cognitoUserPoolId}, {deviceDataTable}, {deviceInventoryTable}, and (with reviewUiPublic) {reviewUiBucket}, {reviewUiRegion}, {reviewUiPrefix}.",
   "groups": [
     {
       "id": "cloudformation",
@@ -93,6 +93,33 @@
             "arn:aws:s3:::{prefix}-probe-bucket/probe"
           ],
           "why": "Upload release assets (and the review/docs pages when enabled) and delete old objects during deployment."
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "resources": [
+            "arn:aws:s3:::{reviewUiBucket}"
+          ],
+          "probes": [
+            "arn:aws:s3:::{reviewUiBucket}"
+          ],
+          "requires_config_key": "reviewUiPublic",
+          "why": "Confirm the client-provided public review bucket exists (its policy and attributes are never modified)."
+        },
+        {
+          "actions": [
+            "s3:GetObject",
+            "s3:PutObject"
+          ],
+          "resources": [
+            "arn:aws:s3:::{reviewUiBucket}/{reviewUiPrefix}/*"
+          ],
+          "probes": [
+            "arn:aws:s3:::{reviewUiBucket}/{reviewUiPrefix}/probe"
+          ],
+          "requires_config_key": "reviewUiPublic",
+          "why": "Upload the review web page into the existing public bucket under its own prefix (no other objects are touched)."
         }
       ]
     },
@@ -199,8 +226,7 @@
           ],
           "why": "The review-UI stack creates the AWS-CLI layer used by its bucket-deployment custom resource.",
           "requires_any_features": [
-            "review",
-            "docs"
+            "review_ui"
           ]
         }
       ]
@@ -217,7 +243,8 @@
         "AWS::ApiGateway::Deployment",
         "AWS::ApiGateway::Stage",
         "AWS::ApiGateway::DomainName",
-        "AWS::ApiGateway::BasePathMapping"
+        "AWS::ApiGateway::BasePathMapping",
+        "AWS::ApiGateway::GatewayResponse"
       ],
       "entries": [
         {
@@ -257,8 +284,7 @@
           ],
           "why": "Create the optional review custom domain and its root base path mapping to the IR API stage.",
           "requires_any_features": [
-            "review",
-            "docs"
+            "review_ui"
           ]
         }
       ]

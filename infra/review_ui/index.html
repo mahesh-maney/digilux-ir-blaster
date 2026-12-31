@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Digilux IR · Code review</title>
+<title>IR · Code review</title>
 <style>
 :root {
   --bg: #f6f7f9; --panel: #fff; --ink: #1d2330; --muted: #667085; --line: #e3e6eb;
@@ -266,6 +266,8 @@ button.legend-row:hover { background: #f6f7f9; }
 <script>
 "use strict";
 const CONFIG = /*__REVIEW_CONFIG__*/null;
+const BRAND = CONFIG.brand || CONFIG.logoAlt || "";
+if (BRAND) document.title = BRAND + " IR · Code review";
 
 // ── tiny DOM helper: data only ever goes in through textContent ─────────────
 function el(tag, attrs, ...children) {
@@ -291,14 +293,18 @@ function mount(...nodes) { $root.replaceChildren(...nodes); }
 function brand(title) {
   const mark = CONFIG.logo
     ? el("img", { src: CONFIG.logo, alt: CONFIG.logoAlt || "Logo" })
-    : el("span", { class: "wordmark" }, CONFIG.logoAlt || "DIGILUX");
+    : el("span", { class: "wordmark" }, BRAND || "IR");
   return el("div", { class: "brand" }, mark, title ? el("h1", { class: "title" }, title) : null);
 }
 
 // ── settings and API location ───────────────────────────────────────────────
-// The page is served at <stage>/review on the IR API, so the API is the same
-// origin: no cross-origin access is needed.
-const API_BASE = location.pathname.replace(/\/review(\/(index\.html)?)?$/, "") + "/api/v1/ir";
+// When served at <stage>/review on the IR API, the API is the same origin.
+// A page hosted elsewhere (e.g. a public S3 bucket) carries its API base in
+// the body's data-ir-api-base attribute instead.
+const API_BASE = (document.body.dataset.irApiBase
+  || CONFIG.apiBase
+  || location.pathname.replace(/\/review(\/(index\.html)?)?$/, "") + "/api/v1/ir"
+).replace(/\/+$/, "");
 const GROUP = CONFIG.reviewerGroup || "admin";
 const BULK_CHUNK = 50;
 const MIN_CHARS = 3;
@@ -679,7 +685,7 @@ function showLogin(message) {
     user.focus();
     return;
   }
-  const button = el("button", { class: "primary", type: "button" }, "Sign in with Digilux");
+  const button = el("button", { class: "primary", type: "button" }, "Sign in" + (BRAND ? " with " + BRAND : ""));
   button.addEventListener("click", async () => {
     err.hidden = true; button.disabled = true;
     try { await startSignIn(); }
@@ -688,7 +694,7 @@ function showLogin(message) {
   mount(el("div", { class: "login-wrap" }, el("form", { class: "login", onsubmit: (ev) => ev.preventDefault() },
     el("div", { class: "login-brand" }, brand()),
     el("h1", {}, "IR code review"),
-    el("p", { class: "sub" }, "Sign in with your Digilux account."),
+    el("p", { class: "sub" }, BRAND ? "Sign in with your " + BRAND + " account." : "Sign in with your account."),
     err, button)));
   button.focus();
 }

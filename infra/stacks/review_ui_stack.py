@@ -23,7 +23,7 @@ from constructs import Construct
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from review_ui.render import logo_data_uri, render, render_docs  # noqa: E402
-from stacks.features import resolve_features  # noqa: E402
+from stacks.features import resolve_features, review_ui_public  # noqa: E402
 
 PAGE_KEY = "review/index.html"
 DOCS_KEY = "docs/index.html"
@@ -38,20 +38,25 @@ class ReviewUiStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         features = resolve_features(config)
-        if not (features["review"] or features["docs"]):
+        # With `reviewUiPublic` the review page is served from an external
+        # public S3 bucket, so this stack only hosts docs (if enabled).
+        external_review_page = bool(review_ui_public(config))
+        if not ((features["review"] and not external_review_page) or features["docs"]):
             raise ValueError(
                 "ReviewUiStack is not needed when review and docs are disabled")
+        if features["docs"] and not config.get("reviewUiCognitoClientId"):
+            raise ValueError("reviewUiCognitoClientId must be set to deploy the docs page")
 
         client_id = config.get("reviewUiCognitoClientId")
-        if not client_id:
-            raise ValueError("reviewUiCognitoClientId must be set to deploy the review page")
         self.page_key = PAGE_KEY
         self.docs_key = DOCS_KEY
         self.docs_redirect_key = DOCS_REDIRECT_KEY
         html = docs_html = redirect_html = None
         self.content_security_policy = None
         self.docs_content_security_policy = None
-        if features["review"]:
+        if features["review"] and not external_review_page:
+            if not client_id:
+                raise ValueError("reviewUiCognitoClientId must be set to deploy the review page")
             html, self.content_security_policy = render({
                 "authMode": "cognito",
                 "region": config["region"],
@@ -60,6 +65,9 @@ class ReviewUiStack(Stack):
                 "reviewerGroup": config.get("reviewerGroup", "admin"),
                 "logo": logo_data_uri(config.get("reviewUiLogoFile")),
                 "logoAlt": config.get("reviewUiLogoAlt", config["namePrefix"]),
+                "brand": (config.get("reviewUiBrand")
+                          or config.get("reviewUiLogoAlt")
+                          or config["namePrefix"]),
             })
         if features["docs"]:
             docs_html, self.docs_content_security_policy, redirect_html = render_docs(

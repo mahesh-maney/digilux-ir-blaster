@@ -48,7 +48,7 @@ HONEYWELL_CONFIG = {
     "deviceInventoryTable": "honeywell_device_inventory",
     "paginationSecret": f"{PREFIX}-pagination",
     "platformApi": {
-        "domainName": "api.honeywell.example.com", "basePath": "smarthome",
+        "domainName": "api.honeywell.example.com",
         "restApiId": "abc123", "rootResourceId": "r1",
         "v1ResourceId": "r2", "stageName": "smarthome",
     },
@@ -277,7 +277,7 @@ class FakeS3:
         self.created.append(Bucket)
         return {}
 
-    def put_bucket_public_access_block(self, **kwargs):
+    def put_public_access_block(self, **kwargs):
         pass
 
     def put_bucket_encryption(self, **kwargs):
@@ -321,7 +321,7 @@ class FakeCfn:
                 {"OutputKey": "ApiBaseUrl",
                  "OutputValue": "https://abc123.execute-api.ap-south-1.amazonaws.com/prod/"},
                 {"OutputKey": "PlatformApiBaseUrl",
-                 "OutputValue": "https://api.honeywell.example.com/smarthome/api/v1/ir"},
+                 "OutputValue": "https://api.honeywell.example.com/api/v1/ir"},
             ]
         self.stacks[StackName] = {
             "StackName": StackName, "StackStatus": "CREATE_COMPLETE", "Outputs": outputs}
@@ -361,7 +361,7 @@ check("app-only outputs carry api_base and platform_api_base only",
       result["outputs"].get("api_base")
       == "https://abc123.execute-api.ap-south-1.amazonaws.com/prod/"
       and result["outputs"].get("platform_api_base")
-      == "https://api.honeywell.example.com/smarthome/api/v1/ir"
+      == "https://api.honeywell.example.com/api/v1/ir"
       and "review_url" not in result["outputs"] and "docs_url" not in result["outputs"],
       result["outputs"])
 

@@ -10,6 +10,11 @@ import os
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
 LOG_DEBUG_SAMPLE = float(os.environ.get("LOG_DEBUG_SAMPLE", "0"))
 
+# Browser access: set to the public review page's origin when the review page
+# is hosted away from the API (public S3 bucket); empty keeps responses
+# same-origin only (no Access-Control-Allow-Origin header).
+CORS_ALLOW_ORIGIN = os.environ.get("CORS_ALLOW_ORIGIN", "")
+
 # Redaction: comma-separated keys whose values are never logged.
 REDACT_KEYS = {
     k.strip().lower()

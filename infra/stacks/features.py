@@ -17,6 +17,13 @@ Omitted features default to enabled, so existing configs keep their behaviour.
 
 FEATURE_NAMES = ("review", "docs", "alarms", "metrics")
 
+# `platformApi.basePath` is a Digilux platform concept (iot.digilux.co.in
+# /smarthome). Client deployments expose the API at the domain root, so the
+# base path is only honoured for Digilux domains.
+DIGILUX_DOMAIN_SUFFIX = "digilux.co.in"
+
+REVIEW_UI_PUBLIC_DEFAULT_PREFIX = "ir-review"
+
 
 def resolve_features(config: dict) -> dict:
     raw = config.get("features")
@@ -39,3 +46,63 @@ def resolve_features(config: dict) -> dict:
 def ui_enabled(features: dict) -> bool:
     """The review-ui stack hosts the review page and/or the docs page."""
     return bool(features["review"] or features["docs"])
+
+
+def is_digilux_domain(domain_name: str) -> bool:
+    host = str(domain_name or "").strip().lower().rstrip("/")
+    return host == DIGILUX_DOMAIN_SUFFIX or host.endswith("." + DIGILUX_DOMAIN_SUFFIX)
+
+
+def platform_base_path(platform: dict | None) -> str:
+    """Effective `platformApi.basePath`: empty for any non-Digilux domain.
+
+    Digilux serves the platform API under `/smarthome`; client domains map the
+    platform API at the root, so a stale basePath is ignored there.
+    """
+    if not isinstance(platform, dict):
+        return ""
+    if not is_digilux_domain(platform.get("domainName", "")):
+        return ""
+    return str(platform.get("basePath") or "").strip("/")
+
+
+def review_ui_public(config: dict) -> dict | None:
+    """Optional `reviewUiPublic` block: host the review page as an object in an
+    existing public S3 bucket instead of the private review-ui stack."""
+    block = config.get("reviewUiPublic")
+    return block if isinstance(block, dict) and block else None
+
+
+def review_ui_public_prefix(config: dict) -> str:
+    block = review_ui_public(config)
+    if not block:
+        return ""
+    return str(block.get("prefix") or REVIEW_UI_PUBLIC_DEFAULT_PREFIX).strip("/")
+
+
+def review_ui_public_key(config: dict) -> str | None:
+    block = review_ui_public(config)
+    if not block:
+        return None
+    return f"{review_ui_public_prefix(config)}/index.html"
+
+
+def review_ui_public_origin(config: dict) -> str | None:
+    block = review_ui_public(config)
+    if not block:
+        return None
+    return f"https://{block['bucket']}.s3.{block['region']}.amazonaws.com"
+
+
+def review_ui_public_url(config: dict) -> str | None:
+    block = review_ui_public(config)
+    if not block:
+        return None
+    return f"{review_ui_public_origin(config)}/{review_ui_public_key(config)}"
+
+
+def ui_stack_needed(config: dict, features: dict) -> bool:
+    """ReviewUiStack hosts only privately served pages: the review page when
+    not hosted publicly, and/or the docs page."""
+    return bool((features["review"] and not review_ui_public(config))
+                or features["docs"])

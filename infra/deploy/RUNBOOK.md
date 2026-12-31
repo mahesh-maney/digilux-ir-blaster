@@ -12,7 +12,7 @@ deploys (omitted switches default to `true`):
 
 | Feature | What it adds | Off means |
 |---|---|---|
-| `review` | review Lambda, `/api/v1/ir/submissions*`, `/stats`, `/review` page | no review workflow, no review page |
+| `review` | review Lambda, `/api/v1/ir/submissions*`, `/stats`, review page (private bucket `/review`, or public S3 page with `reviewUiPublic`) | no review workflow, no review page |
 | `docs` | Swagger UI `/docs` and `/docs/oauth2-redirect.html` | no API docs page |
 | `alarms` | alarms stack, SNS alerts topic + email subscriptions | no alarms/SNS |
 | `metrics` | custom CloudWatch metrics (EMF) + X-Ray tracing + API stage metrics | no custom metrics/tracing |
@@ -32,6 +32,20 @@ The full profile (all four `true`, the default when `features` is omitted)
 adds the review-ui and alarms stacks (5 stacks total), the review Lambda/RBAC,
 `/review` + `/docs`, callback URLs, alarms/SNS and metrics.
 
+**Public review page (`reviewUiPublic`)** — review enabled, page hosted in an
+existing public S3 bucket instead of the private review-ui bucket:
+- the review Lambda, `/submissions*`, `/stats` routes and the page still deploy;
+- no `{prefix}-review-ui` stack is created unless `docs` is also enabled;
+- the release bundle carries the rendered review page (`review/index.html`);
+  `deploy.py --apply` uploads it (single object) under
+  `{reviewUiPublic.prefix}/index.html` in `reviewUiPublic.bucket` and adds the
+  page URL to the app client callback URLs;
+- the page calls the dedicated IR API URL (`ApiBaseUrl` + `api/v1/ir`); the
+  API allows that S3 origin (CORS on Lambda responses, OPTIONS preflight and
+  authorizer 4xx/5xx gateway responses);
+- the bucket's policy and attributes are never modified and no other objects
+  are touched.
+
 ## Before the call (vendor + client)
 
 1. Client config values collected (non-secret):
@@ -39,14 +53,19 @@ adds the review-ui and alarms stacks (5 stacks total), the review Lambda/RBAC,
      (`smarthome_server/read|write`), platform device table names
      (`deviceDataTable`, `deviceInventoryTable` — used by the best-effort
      device-ownership check on learn), pagination secret name;
-   - `platformApi` block (domainName, basePath, restApiId, rootResourceId,
-     v1ResourceId, stageName) to mirror `/api/v1/ir/*` onto the client's
-     existing platform REST API/custom domain; omit for the dedicated IR API
-     URL only;
-   - `features` block (all `false` for the app-only profile);
-   - full profile only: Cognito hosted domain, existing app client id
-     (`reviewUiCognitoClientId`, public PKCE client), reviewer group, reviewer
-     logo/alt (`reviewUiLogoFile`, `reviewUiLogoAlt`), optional alert emails.
+   - `platformApi` block (domainName, restApiId, rootResourceId,
+     v1ResourceId, stageName; `basePath` is optional and only honoured on
+     the vendor's own platform domain — client domains expose the platform
+     API at the root) to mirror `/api/v1/ir/*` onto the client's existing platform
+     REST API/custom domain; omit for the dedicated IR API URL only;
+   - `features` block;
+   - review/docs enabled: Cognito hosted domain, existing app client id
+     (`reviewUiCognitoClientId`, public PKCE client), reviewer group, optional
+     logo/alt/brand (`reviewUiLogoFile`, `reviewUiLogoAlt`, `reviewUiBrand`),
+     optional alert emails;
+   - `reviewUiPublic` block (`bucket`, `region`, optional `prefix` default
+     `ir-review`) when the review page is hosted in an existing public S3
+     bucket — `features.review` must be `true`.
      The release side builds the bundle with:
    `python deploy/build_release.py --config client.json --out ir-blast-bundle`
    (see `client_config.honeywell.example.json` / `client_config.example.json`).
@@ -57,7 +76,8 @@ adds the review-ui and alarms stacks (5 stacks total), the review Lambda/RBAC,
      `deployer-policy.json` (or prepares a scoped deployment role).
 3. Platform checks: Cognito pool exists; resource server has both scopes;
    device tables exist (otherwise `device_verified` is simply false for
-   learns); full profile only: app client exists.
+   learns); review/docs enabled: app client exists and the public review
+   bucket (`reviewUiPublic.bucket`) is reachable and its prefix writable.
 4. Master codes: the Honeywell build ships with its contracted master codes;
    seeding them into the codes table is handled separately (mechanism to be
    agreed).
@@ -87,12 +107,16 @@ first), and the check is rerun.
 4. create/update the enabled CloudFormation stacks in order:
    `{prefix}-storage`, `-lambda`, [`-review-ui`], `-api`, [`-alarms`]
    (change sets; failed stack stops the run with recent stack events)
-5. add `/review` and `/docs/oauth2-redirect.html` callback URLs to the
-   existing app client (only when review or docs is enabled; skipped otherwise)
-6. wait for the `user-index` GSI on `{prefix}-submissions` to become ACTIVE
-7. smoke checks: unauthenticated API → 401; `/review` → 200 HTML and
+5. when `reviewUiPublic` is set: upload the review page object (with its API
+   base filled in from `ApiBaseUrl`) to `s3://{bucket}/{prefix}/index.html`
+   in the existing public bucket (only that object is written)
+6. add the review page URL and `/docs/oauth2-redirect.html` callback URLs to
+   the existing app client (only when review or docs is enabled; skipped
+   otherwise)
+7. wait for the `user-index` GSI on `{prefix}-submissions` to become ACTIVE
+8. smoke checks: unauthenticated API → 401; review page → 200 HTML and
    `/docs` → 200 HTML only when those features are enabled
-8. write `ir-deploy-report/deploy-report.json`
+9. write `ir-deploy-report/deploy-report.json`
 
 If `alarms` is enabled and `alertEmails` is non-empty, SNS sends a
 confirmation email that a human must click; leave `alertEmails` empty to
@@ -101,9 +125,12 @@ avoid that manual step.
 ## Outputs / next
 
 - API base: `.../<stage>/` (from the `ApiBaseUrl` output)
-- Platform-mirrored API: `https://<domainName>/<basePath>/api/v1/ir` when
-  `platformApi` is set (`PlatformApiBaseUrl` output)
-- Review page (review feature): `.../review`
+- Platform-mirrored API: `https://<domainName>/api/v1/ir` (plus `/<basePath>`
+  only on the vendor's own platform domain) when `platformApi` is set
+  (`PlatformApiBaseUrl` output)
+- Review page (review feature): `.../review`, or the public S3 URL
+  `https://<bucket>.s3.<region>.amazonaws.com/<prefix>/index.html` with
+  `reviewUiPublic`
 - Swagger UI (docs feature): `.../docs`
 - Re-run `--apply` with a newer bundle to upgrade; re-running unchanged is a
   no-op per stack (CloudFormation reports no updates).

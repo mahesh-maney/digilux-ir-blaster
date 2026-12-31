@@ -36,6 +36,9 @@ CAPABILITIES = ["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM", "CAPABILITY_AUTO_EXPAN
 STACK_CREATE_TIMEOUT = 1800
 CHANGE_SET_TIMEOUT = 300
 INDEX_TIMEOUT = 600
+# Left in the rendered review page by build_release.py; replaced with the live
+# API base (ApiBaseUrl + api/v1/ir) when the page is uploaded to S3.
+REVIEW_API_BASE_MARKER = "__IR_API_BASE__"
 
 
 class DeployError(RuntimeError):
@@ -99,6 +102,13 @@ def load_bundle(bundle_dir) -> tuple[dict, dict]:
     for asset in bundle.get("assets", []):
         if not (bundle_dir / asset["file"]).is_file():
             raise ValueError(f"asset file missing: {asset['file']}")
+    page = bundle.get("review_ui_page")
+    if page:
+        for key in ("file", "bucket", "region", "key", "url"):
+            if not page.get(key):
+                raise ValueError(f"bundle review_ui_page missing {key}")
+        if not (bundle_dir / page["file"]).is_file():
+            raise ValueError(f"review page file missing: {page['file']}")
     return bundle, config_path
 
 
@@ -130,7 +140,7 @@ def ensure_assets_bucket(s3_client, bucket: str, region: str) -> bool:
                 f"cannot access assets bucket {bucket}: "
                 f"{code} {_error_message(exc)}")
     try:
-        s3_client.put_bucket_public_access_block(
+        s3_client.put_public_access_block(
             Bucket=bucket,
             PublicAccessBlockConfiguration={
                 "BlockPublicAcls": True, "IgnorePublicAcls": True,
@@ -158,6 +168,24 @@ def upload_assets(s3_client, bucket: str, bundle_dir: Path, assets: list[dict]) 
                 f"{_error_message(exc)}")
         uploaded += 1
     return uploaded
+
+
+def upload_review_page(s3_client, page: dict, html_text: str) -> None:
+    """Put the rendered review page into the client's existing public bucket.
+
+    Only the page object under the configured prefix is written; the bucket
+    itself (policy, attributes, other objects) is never modified.
+    """
+    try:
+        s3_client.put_object(
+            Bucket=page["bucket"], Key=page["key"],
+            Body=html_text.encode("utf-8"),
+            ContentType="text/html; charset=utf-8",
+            CacheControl="no-cache")
+    except ClientError as exc:
+        raise DeployError(
+            f"upload failed for review page {page['key']} in {page['bucket']}: "
+            f"{_error_code(exc)} {_error_message(exc)}")
 
 
 def ensure_pagination_secret(sm_client, secret_name: str) -> str:
@@ -472,6 +500,9 @@ def run_deploy(bundle_dir, *, mode="dry-run", config_path=None,
         raise ValueError("client config does not match the bundle (account/region/prefix)")
     if clients is None:
         clients = build_clients(config["region"])
+        page = bundle.get("review_ui_page")
+        if page and page.get("region") and page["region"] != config["region"]:
+            clients["s3_review"] = boto3.client("s3", region_name=page["region"])
 
     permission_result = cp.run(
         config_path, output_dir,
@@ -501,6 +532,7 @@ def run_deploy(bundle_dir, *, mode="dry-run", config_path=None,
                 "assets_bucket": bundle["assets_bucket"],
                 "asset_count": len(bundle.get("assets", [])),
                 "pagination_secret": config["paginationSecret"],
+                "review_page": bundle.get("review_ui_page"),
                 "permission_result": permission_result,
                 "report_path": permission_result["report_path"]}
 
@@ -558,6 +590,22 @@ def run_deploy(bundle_dir, *, mode="dry-run", config_path=None,
                       "api_base": api_base, "review_url": review_url,
                       "docs_url": docs_url})
         log(f"API base {api_base}")
+
+        review_page = bundle.get("review_ui_page")
+        if review_page:
+            page_text = (bundle_dir / review_page["file"]).read_text(encoding="utf-8")
+            if REVIEW_API_BASE_MARKER not in page_text:
+                raise DeployError(
+                    f"review page {review_page['file']} has no API base placeholder")
+            api_ir = api_base.rstrip("/") + "/api/v1/ir"
+            upload_review_page(
+                clients.get("s3_review") or clients["s3"], review_page,
+                page_text.replace(REVIEW_API_BASE_MARKER, api_ir))
+            steps.append({"step": "upload-review-page", "status": "ok",
+                          "bucket": review_page["bucket"],
+                          "key": review_page["key"], "url": review_page["url"]})
+            log(f"review page uploaded to s3://{review_page['bucket']}/"
+                f"{review_page['key']} ({review_page['url']})")
 
         if review_url or docs_url:
             callback_result = update_app_client_callbacks(
@@ -639,6 +687,10 @@ def print_deploy_result(result: dict) -> None:
         for index, item in enumerate(result["plan"], 4):
             print(f"  {index}. {item['action']} stack {item['stack']} "
                   f"({item['template']})")
+        if result.get("review_page"):
+            page = result["review_page"]
+            print(f"  + upload review page to s3://{page['bucket']}/{page['key']}"
+                  f" ({page['url']})")
         print(f"Permission report: {result['report_path']}")
         return
     if result["stage"] == "apply":
