@@ -68,6 +68,8 @@ class ReviewUiStack(Stack):
                 "brand": (config.get("reviewUiBrand")
                           or config.get("reviewUiLogoAlt")
                           or config["namePrefix"]),
+                "adminCatalogPrefix": ("/admin"
+                                       if config.get("cognitoAdminPoolId") else ""),
             })
         if features["docs"]:
             docs_html, self.docs_content_security_policy, redirect_html = render_docs(

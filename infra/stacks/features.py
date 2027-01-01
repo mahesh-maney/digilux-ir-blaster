@@ -14,8 +14,11 @@ instead of silently enabling the wrong surface.
 
 Omitted features default to enabled, so existing configs keep their behaviour.
 """
+import re
 
 FEATURE_NAMES = ("review", "docs", "alarms", "metrics")
+
+COGNITO_POOL_ID = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d_[A-Za-z0-9]+$")
 
 # `platformApi.basePath` is a Digilux platform concept (iot.digilux.co.in
 # /smarthome). Client deployments expose the API at the domain root, so the
@@ -106,3 +109,20 @@ def ui_stack_needed(config: dict, features: dict) -> bool:
     not hosted publicly, and/or the docs page."""
     return bool((features["review"] and not review_ui_public(config))
                 or features["docs"])
+
+
+def split_admin_pool(config: dict) -> bool:
+    """True when the review/admin users live in a separate Cognito pool.
+
+    `cognitoAdminPoolId` (optional) names the reviewer pool; when absent the
+    review page and review routes keep using the app pool (`cognitoUserPoolId`).
+    """
+    value = config.get("cognitoAdminPoolId")
+    return isinstance(value, str) and bool(value.strip())
+
+
+def cognito_admin_pool_id(config: dict) -> str:
+    """Reviewer/admin pool id; falls back to the app pool in single-pool mode."""
+    if split_admin_pool(config):
+        return config["cognitoAdminPoolId"].strip()
+    return str(config.get("cognitoUserPoolId") or "")

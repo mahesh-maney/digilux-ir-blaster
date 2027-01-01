@@ -55,9 +55,20 @@ def _lookup(sub: str, pool_id: str, attribute: str) -> str | None:
     return label
 
 
+def _pool_ids() -> list[str]:
+    """Pools to look subs up in: app pool first, then the reviewer/admin pool
+    (split-pool deployments keep submitters and reviewers in different pools)."""
+    pools = []
+    for env in ("COGNITO_USER_POOL_ID", "COGNITO_ADMIN_USER_POOL_ID"):
+        pool = os.environ.get(env, "").strip()
+        if pool and pool not in pools:
+            pools.append(pool)
+    return pools
+
+
 def labels(subs) -> dict:
     """Map sub -> friendly label. Unknown/failed subs are omitted."""
-    pool_id = os.environ.get("COGNITO_USER_POOL_ID", "").strip()
+    pools = _pool_ids()
     attribute = os.environ.get("USER_LABEL_ATTRIBUTE", DEFAULT_ATTRIBUTE).strip() or DEFAULT_ATTRIBUTE
     try:
         cache_seconds = int(os.environ.get("USER_LABEL_CACHE_SECONDS",
@@ -65,7 +76,7 @@ def labels(subs) -> dict:
     except ValueError:
         cache_seconds = DEFAULT_CACHE_SECONDS
     wanted = sorted({s for s in subs if isinstance(s, str) and s})
-    if not pool_id or not wanted:
+    if not pools or not wanted:
         return {}
     now = time.time()
     result = {}
@@ -75,7 +86,11 @@ def labels(subs) -> dict:
             if cached[1]:
                 result[sub] = cached[1]
             continue
-        label = _lookup(sub, pool_id, attribute)
+        label = None
+        for pool_id in pools:
+            label = _lookup(sub, pool_id, attribute)
+            if label:
+                break
         _cache[sub] = (now, label)
         if label:
             result[sub] = label

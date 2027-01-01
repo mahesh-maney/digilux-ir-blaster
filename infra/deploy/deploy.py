@@ -373,7 +373,9 @@ def stack_outputs(cfn_client, stack_name: str) -> dict:
 
 def update_app_client_callbacks(cognito_client, config: dict,
                                 review_url: str | None, docs_url: str | None) -> dict:
-    pool = config["cognitoUserPoolId"]
+    # In split-pool mode (`cognitoAdminPoolId`) the review/docs app client
+    # lives in the reviewer pool; otherwise it is in the app pool.
+    pool = (config.get("cognitoAdminPoolId") or config["cognitoUserPoolId"]).strip()
     client_id = config["reviewUiCognitoClientId"]
     docs_redirect = docs_url.rstrip("/") + "/oauth2-redirect.html" if docs_url else None
     try:

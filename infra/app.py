@@ -21,7 +21,7 @@ from stacks.lambda_stack import LambdaStack
 from stacks.api_stack import ApiStack
 from stacks.alarms_stack import AlarmsStack
 from stacks.review_ui_stack import ReviewUiStack
-from stacks.features import resolve_features, ui_stack_needed
+from stacks.features import COGNITO_POOL_ID, resolve_features, ui_stack_needed
 
 CONFIG_DIR = os.path.join(os.path.dirname(__file__), "config")
 
@@ -108,6 +108,23 @@ def validate_review_ui_public(config: dict, features: dict) -> None:
         raise ValueError("reviewUiPublic.prefix must be a simple object key prefix")
 
 
+def validate_cognito_admin_pool(config: dict) -> None:
+    """`cognitoAdminPoolId` (optional) is the separate reviewer/admin Cognito
+    pool used by the review page; when set it must be a pool id in this
+    deployment's region (a REST Cognito authorizer only accepts its own region)."""
+    value = config.get("cognitoAdminPoolId")
+    if value is None:
+        return
+    if not isinstance(value, str) or not COGNITO_POOL_ID.match(value.strip()):
+        raise ValueError(
+            "cognitoAdminPoolId must be a Cognito user pool id (e.g. us-east-1_ABC123)")
+    pool_region = value.strip().split("_", 1)[0]
+    if pool_region != config.get("region"):
+        raise ValueError(
+            f"cognitoAdminPoolId region {pool_region} does not match config region "
+            f"{config.get('region')}")
+
+
 def validate_review_domain(config: dict) -> None:
     """`reviewDomain` (optional) attaches a custom domain to the dedicated IR
     API at the root, e.g. https://ir-codes.digilux.co.in/review."""
@@ -132,6 +149,7 @@ else:
     config = load_config(env_name)
 validate_rate_limits(config)
 validate_platform_api(config)
+validate_cognito_admin_pool(config)
 validate_review_domain(config)
 features = resolve_features(config)
 validate_review_ui_public(config, features)

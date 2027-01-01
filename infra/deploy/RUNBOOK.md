@@ -46,6 +46,24 @@ existing public S3 bucket instead of the private review-ui bucket:
 - the bucket's policy and attributes are never modified and no other objects
   are touched.
 
+**Split reviewer pool (`cognitoAdminPoolId`)** — optional, when reviewers live
+in a Cognito pool separate from app users:
+- `cognitoUserPoolId` stays the **app pool** (app tokens, app routes, submitter
+  labels); `cognitoAdminPoolId` is the **reviewer/admin pool**;
+  `reviewUiCognitoClientId` and `cognitoDomain` belong to the admin pool.
+- The admin pool needs the `smarthome_server` resource server (`read`/`write`
+  scopes), a public PKCE app client (auth-code flow, scopes `openid email
+  smarthome_server/read smarthome_server/write`, callback = review page URL),
+  its hosted domain, and a reviewer group (`reviewerGroup`).
+- The dedicated IR API gets a second Cognito authorizer for the admin pool:
+  `/submissions*` and `/stats` accept admin-pool tokens; app routes accept
+  only app-pool tokens. Admin-only catalog reads are exposed at
+  `/api/v1/ir/admin/manufacturers` and `/api/v1/ir/admin/buttons` for the
+  review page (the shared `/manufacturers` and `/buttons` remain app-pool).
+- Review routes are not mirrored onto the platform API in split mode.
+- `reviewViewers` are admin-pool subs; labels resolve submitter subs in the
+  app pool and reviewer subs in the admin pool.
+
 ## Before the call (vendor + client)
 
 1. Client config values collected (non-secret):
@@ -53,6 +71,7 @@ existing public S3 bucket instead of the private review-ui bucket:
      (`smarthome_server/read|write`), platform device table names
      (`deviceDataTable`, `deviceInventoryTable` — used by the best-effort
      device-ownership check on learn), pagination secret name;
+   - optional `cognitoAdminPoolId` for split reviewer pools (see above);
    - `platformApi` block (domainName, restApiId, rootResourceId,
      v1ResourceId, stageName; `basePath` is optional and only honoured on
      the vendor's own platform domain — client domains expose the platform
@@ -60,7 +79,8 @@ existing public S3 bucket instead of the private review-ui bucket:
      REST API/custom domain; omit for the dedicated IR API URL only;
    - `features` block;
    - review/docs enabled: Cognito hosted domain, existing app client id
-     (`reviewUiCognitoClientId`, public PKCE client), reviewer group, optional
+     (`reviewUiCognitoClientId`, public PKCE client — in the admin pool when
+     `cognitoAdminPoolId` is set), reviewer group, optional
      logo/alt/brand (`reviewUiLogoFile`, `reviewUiLogoAlt`, `reviewUiBrand`),
      optional alert emails;
    - `reviewUiPublic` block (`bucket`, `region`, optional `prefix` default
@@ -76,8 +96,10 @@ existing public S3 bucket instead of the private review-ui bucket:
      `deployer-policy.json` (or prepares a scoped deployment role).
 3. Platform checks: Cognito pool exists; resource server has both scopes;
    device tables exist (otherwise `device_verified` is simply false for
-   learns); review/docs enabled: app client exists and the public review
-   bucket (`reviewUiPublic.bucket`) is reachable and its prefix writable.
+   learns); review/docs enabled: app client exists (in the admin pool when
+   `cognitoAdminPoolId` is set, which also needs its own pool + scopes) and
+   the public review bucket (`reviewUiPublic.bucket`) is reachable and its
+   prefix writable.
 4. Master codes: the Honeywell build ships with its contracted master codes;
    seeding them into the codes table is handled separately (mechanism to be
    agreed).

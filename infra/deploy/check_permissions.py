@@ -126,6 +126,9 @@ def config_values(config: dict) -> dict:
         values["reviewUiBucket"] = str(public.get("bucket", ""))
         values["reviewUiRegion"] = str(public.get("region", ""))
         values["reviewUiPrefix"] = str(public.get("prefix") or "ir-review").strip("/")
+    admin_pool = config.get("cognitoAdminPoolId")
+    if isinstance(admin_pool, str) and admin_pool.strip():
+        values["cognitoAdminPoolId"] = admin_pool.strip()
     return values
 
 
@@ -246,61 +249,70 @@ def check_prerequisites(config: dict, clients: dict, identity: dict) -> list[dic
             f"account {identity['account']}, region {config['region']}")
 
     pool = values["cognitoUserPoolId"]
-    try:
-        clients["cognito"].describe_user_pool(UserPoolId=pool)
-        add("Cognito user pool", "ok", f"pool {pool} found")
-    except ClientError as exc:
-        code = _error_code(exc)
-        if _is_access_denied(code):
-            add("Cognito user pool", "error",
-                f"cannot describe pool {pool} ({code})",
-                "The engineer needs cognito-idp:DescribeUserPool on this pool.", fatal=True)
-        else:
-            add("Cognito user pool", "error", f"pool {pool} not found ({code})",
-                "The IR API authorizer and review login need this pool.", fatal=True)
-
+    admin_pool = values.get("cognitoAdminPoolId")
     read_scope = values["readScope"]
     write_scope = values["writeScope"]
     identifier = read_scope.split("/", 1)[0]
     wanted = {read_scope, write_scope}
-    try:
-        servers = clients["cognito"].list_resource_servers(
-            UserPoolId=pool, MaxResults=50).get("ResourceServers", [])
-        found = next((s for s in servers if s.get("Identifier") == identifier), None)
-        scopes = {sc.get("ScopeName") for sc in (found or {}).get("Scopes", [])}
-        if found and wanted <= {f"{identifier}/{s}" for s in scopes}:
-            add("Cognito OAuth resource server/scopes", "ok",
-                f"{identifier} has scopes {', '.join(sorted(scopes))}")
-        else:
-            add("Cognito OAuth resource server/scopes", "error",
-                f"resource server {identifier!r} with scopes read/write was not found",
-                "The IR API validates smarthome_server/read|write access tokens.", fatal=True)
-    except ClientError as exc:
-        code = _error_code(exc)
-        add("Cognito OAuth resource server/scopes", "error",
-            f"cannot list resource servers on pool {pool} ({code})",
-            "Needs cognito-idp:ListResourceServers.", fatal=True)
+
+    def pool_rows(label, pool_id):
+        prefix = f"{label} " if label else ""
+        try:
+            clients["cognito"].describe_user_pool(UserPoolId=pool_id)
+            add(f"{prefix}Cognito user pool", "ok", f"pool {pool_id} found")
+        except ClientError as exc:
+            code = _error_code(exc)
+            if _is_access_denied(code):
+                add(f"{prefix}Cognito user pool", "error",
+                    f"cannot describe pool {pool_id} ({code})",
+                    "The engineer needs cognito-idp:DescribeUserPool on this pool.", fatal=True)
+            else:
+                add(f"{prefix}Cognito user pool", "error", f"pool {pool_id} not found ({code})",
+                    "The IR API authorizer and review login need this pool.", fatal=True)
+        try:
+            servers = clients["cognito"].list_resource_servers(
+                UserPoolId=pool_id, MaxResults=50).get("ResourceServers", [])
+            found = next((s for s in servers if s.get("Identifier") == identifier), None)
+            scopes = {sc.get("ScopeName") for sc in (found or {}).get("Scopes", [])}
+            if found and wanted <= {f"{identifier}/{s}" for s in scopes}:
+                add(f"{prefix}Cognito OAuth resource server/scopes", "ok",
+                    f"{identifier} has scopes {', '.join(sorted(scopes))}")
+            else:
+                add(f"{prefix}Cognito OAuth resource server/scopes", "error",
+                    f"resource server {identifier!r} with scopes read/write was not found",
+                    "The IR API validates smarthome_server/read|write access tokens.", fatal=True)
+        except ClientError as exc:
+            code = _error_code(exc)
+            add(f"{prefix}Cognito OAuth resource server/scopes", "error",
+                f"cannot list resource servers on pool {pool_id} ({code})",
+                "Needs cognito-idp:ListResourceServers.", fatal=True)
+
+    pool_rows("", pool)
+    if admin_pool:
+        pool_rows("Admin", admin_pool)
+    client_pool = admin_pool or pool
 
     features = resolve_features(config)
     if features["review"] or features["docs"]:
         client_id = config.get("reviewUiCognitoClientId")
         try:
             data = clients["cognito"].describe_user_pool_client(
-                UserPoolId=pool, ClientId=client_id).get("UserPoolClient", {})
+                UserPoolId=client_pool, ClientId=client_id).get("UserPoolClient", {})
             callbacks = data.get("CallbackURLs") or []
             add("Cognito app client", "ok",
-                f"client {client_id} found; callback URLs: {', '.join(callbacks) or 'none'}",
+                f"client {client_id} found in pool {client_pool}; "
+                f"callback URLs: {', '.join(callbacks) or 'none'}",
                 "Review/docs callback URLs are added after the API URL is known.")
         except ClientError as exc:
             code = _error_code(exc)
             if _is_access_denied(code):
                 add("Cognito app client", "error",
-                    f"cannot describe client {client_id} on pool {pool} ({code})",
+                    f"cannot describe client {client_id} on pool {client_pool} ({code})",
                     "Needs cognito-idp:DescribeUserPoolClient; review UI OAuth login depends on it.",
                     fatal=True)
             else:
                 add("Cognito app client", "error",
-                    f"client {client_id} not found on pool {pool} ({code})",
+                    f"client {client_id} not found on pool {client_pool} ({code})",
                     "Set reviewUiCognitoClientId in the config to the existing app client.",
                     fatal=True)
 

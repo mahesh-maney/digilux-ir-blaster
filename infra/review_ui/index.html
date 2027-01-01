@@ -306,6 +306,9 @@ const API_BASE = (document.body.dataset.irApiBase
   || location.pathname.replace(/\/review(\/(index\.html)?)?$/, "") + "/api/v1/ir"
 ).replace(/\/+$/, "");
 const GROUP = CONFIG.reviewerGroup || "admin";
+// Split-pool deployments (`cognitoAdminPoolId`) expose admin-only catalog
+// reads under /admin so the review page's tokens never touch app routes.
+const CATALOG_PREFIX = CONFIG.adminCatalogPrefix || "";
 const BULK_CHUNK = 50;
 const MIN_CHARS = 3;
 const REJECT_PRESETS = [
@@ -1517,7 +1520,7 @@ function buttonDecision(d) {
   const existingName = el("input", { type: "text", list: listId, placeholder: "Mapped button name, e.g. TV_POWER", "aria-label": "Existing button" });
   const code = ENDPOINT_CODES[d.device_type];
   if (code !== undefined) {
-    api("GET", "/buttons?device_type=" + code).then(data => {
+    api("GET", CATALOG_PREFIX + "/buttons?device_type=" + code).then(data => {
       datalist.replaceChildren(...(data.buttons || []).map(b => el("option", { value: b.button_name })));
     }).catch(() => {});
   }
@@ -1601,7 +1604,7 @@ function correctionNode(primary, draft, onDeviceTypeChange) {
   const mfr = el("input", { type: "text", maxlength: "128", value: draft.manufacturer,
     list: "mfr-options", "aria-label": "Manufacturer" });
   const mfrList = el("datalist", { id: "mfr-options" });
-  api("GET", "/manufacturers?limit=200").then(data => mfrList.replaceChildren(
+  api("GET", CATALOG_PREFIX + "/manufacturers?limit=200").then(data => mfrList.replaceChildren(
     ...(data.manufacturers || []).map(m => el("option", { value: m.name })))).catch(() => {});
   const supported = Object.keys(ENDPOINT_CODES);
   const types = supported.includes(draft.device_type) ? supported : [draft.device_type, ...supported];

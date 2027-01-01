@@ -49,6 +49,13 @@ S3_BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 S3_PREFIX = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 DIGILUX_DOMAIN_SUFFIX = "digilux.co.in"
 REVIEW_UI_PUBLIC_DEFAULT_PREFIX = "ir-review"
+COGNITO_POOL_ID = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d_[A-Za-z0-9]+$")
+
+
+def split_admin_pool(config: dict) -> bool:
+    """True when reviewers live in a separate Cognito pool (`cognitoAdminPoolId`)."""
+    value = config.get("cognitoAdminPoolId")
+    return isinstance(value, str) and bool(value.strip())
 
 
 def is_digilux_domain(domain_name) -> bool:
@@ -146,6 +153,16 @@ def validate_config(config: dict) -> None:
     for key in ("paginationSecret", "cognitoUserPoolId", "reviewUiCognitoClientId"):
         if config.get(key) and not re.match(r"^[A-Za-z0-9_.:/=+@-]{1,256}$", str(config[key])):
             raise ValueError(f"{key} contains unsupported characters")
+    admin_pool = config.get("cognitoAdminPoolId")
+    if admin_pool is not None:
+        if not isinstance(admin_pool, str) or not COGNITO_POOL_ID.match(admin_pool.strip()):
+            raise ValueError(
+                "cognitoAdminPoolId must be a Cognito user pool id (e.g. us-east-1_ABC123)")
+        if admin_pool.strip().split("_", 1)[0] != config["region"]:
+            raise ValueError("cognitoAdminPoolId region must match config region")
+        if not (features["review"] or features["docs"]):
+            raise ValueError(
+                "cognitoAdminPoolId requires the review or docs feature to be enabled")
     if not isinstance(config.get("endpointTypes"), dict) or not config["endpointTypes"]:
         raise ValueError("endpointTypes must be a non-empty object")
     emails = config.get("alertEmails")
@@ -324,6 +341,7 @@ def render_review_page(config: dict) -> tuple[str, str]:
         "logoAlt": config.get("reviewUiLogoAlt", config["namePrefix"]),
         "brand": (config.get("reviewUiBrand") or config.get("reviewUiLogoAlt")
                   or config["namePrefix"]),
+        "adminCatalogPrefix": "/admin" if split_admin_pool(config) else "",
     }
     return render(settings, api_base=API_BASE_PLACEHOLDER, embed_csp=True)
 

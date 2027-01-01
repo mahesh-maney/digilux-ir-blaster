@@ -10,6 +10,7 @@
     "metrics": false
   },
   "cognitoUserPoolId": "ap-south-1_XXXXXXXXX",
+  "cognitoAdminPoolId": "ap-south-1_YYYYYYYYY",
   "cognitoDomain": "https://auth.honeywell.example.com",
   "reviewUiCognitoClientId": "xxxxxxxxxxxxxxxxxxxxxxxxxx",
   "reviewerGroup": "admin",

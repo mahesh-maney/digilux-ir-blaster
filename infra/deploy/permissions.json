@@ -1,7 +1,7 @@
 {
   "version": 1,
   "target": "prebuilt-cloudformation-bundle",
-  "description": "Permissions required by the client engineer's identity to deploy the IR Blaster prebuilt CloudFormation bundle (storage, lambda, api and the optional review-ui/alarms stacks), create the pagination secret, upload the public review page (when reviewUiPublic is set) and finish post-deploy configuration. Resource templates use {account}, {region}, {prefix}, {paginationSecret}, {cognitoUserPoolId}, {deviceDataTable}, {deviceInventoryTable}, and (with reviewUiPublic) {reviewUiBucket}, {reviewUiRegion}, {reviewUiPrefix}.",
+  "description": "Permissions required by the client engineer's identity to deploy the IR Blaster prebuilt CloudFormation bundle (storage, lambda, api and the optional review-ui/alarms stacks), create the pagination secret, upload the public review page (when reviewUiPublic is set) and finish post-deploy configuration. Resource templates use {account}, {region}, {prefix}, {paginationSecret}, {cognitoUserPoolId}, {deviceDataTable}, {deviceInventoryTable}, and (with reviewUiPublic) {reviewUiBucket}, {reviewUiRegion}, {reviewUiPrefix}, and (with cognitoAdminPoolId) {cognitoAdminPoolId}.",
   "groups": [
     {
       "id": "cloudformation",
@@ -198,10 +198,6 @@
             "lambda:AddPermission",
             "lambda:RemovePermission",
             "lambda:GetPolicy",
-            "lambda:CreateEventSourceMapping",
-            "lambda:UpdateEventSourceMapping",
-            "lambda:DeleteEventSourceMapping",
-            "lambda:GetEventSourceMapping",
             "lambda:InvokeFunction"
           ],
           "resources": [
@@ -211,6 +207,32 @@
             "arn:aws:lambda:{region}:{account}:function:{prefix}-probe"
           ],
           "why": "Publish versions behind live aliases, permissions, custom-resource provider Lambdas; custom resources invoke those Lambdas."
+        },
+        {
+          "actions": [
+            "lambda:CreateEventSourceMapping"
+          ],
+          "resources": [
+            "*"
+          ],
+          "probes": [
+            "*"
+          ],
+          "why": "Create event source mappings for Lambda functions."
+        },
+        {
+          "actions": [
+            "lambda:UpdateEventSourceMapping",
+            "lambda:DeleteEventSourceMapping",
+            "lambda:GetEventSourceMapping"
+          ],
+          "resources": [
+            "arn:aws:lambda:{region}:{account}:event-source-mapping:*"
+          ],
+          "probes": [
+            "arn:aws:lambda:{region}:{account}:event-source-mapping:00000000-0000-0000-0000-000000000000"
+          ],
+          "why": "Manage Lambda event source mappings."
         },
         {
           "actions": [
@@ -334,7 +356,18 @@
       "entries": [
         {
           "actions": [
-            "kms:CreateKey",
+            "kms:CreateKey"
+          ],
+          "resources": [
+            "*"
+          ],
+          "probes": [
+            "*"
+          ],
+          "why": "Create the customer-managed data key."
+        },
+        {
+          "actions": [
             "kms:DescribeKey",
             "kms:EnableKeyRotation",
             "kms:GetKeyPolicy",
@@ -354,7 +387,6 @@
           "actions": [
             "kms:CreateAlias",
             "kms:DeleteAlias",
-            "kms:DescribeKey",
             "kms:UpdateAlias"
           ],
           "resources": [
@@ -500,6 +532,39 @@
             "docs"
           ],
           "why": "Add the /review and /docs/oauth2-redirect.html callback URLs to the existing app client after the API URL is known."
+        },
+        {
+          "actions": [
+            "cognito-idp:DescribeUserPool",
+            "cognito-idp:ListResourceServers",
+            "cognito-idp:DescribeResourceServer"
+          ],
+          "resources": [
+            "arn:aws:cognito-idp:{region}:{account}:userpool/{cognitoAdminPoolId}"
+          ],
+          "probes": [
+            "arn:aws:cognito-idp:{region}:{account}:userpool/{cognitoAdminPoolId}"
+          ],
+          "requires_config_key": "cognitoAdminPoolId",
+          "why": "Verify the separate review/admin Cognito pool and its OAuth resource-server scopes."
+        },
+        {
+          "actions": [
+            "cognito-idp:DescribeUserPoolClient",
+            "cognito-idp:UpdateUserPoolClient"
+          ],
+          "resources": [
+            "arn:aws:cognito-idp:{region}:{account}:userpool/{cognitoAdminPoolId}"
+          ],
+          "probes": [
+            "arn:aws:cognito-idp:{region}:{account}:userpool/{cognitoAdminPoolId}"
+          ],
+          "requires_any_features": [
+            "review",
+            "docs"
+          ],
+          "requires_config_key": "cognitoAdminPoolId",
+          "why": "Add the review/docs callback URLs to the review app client in the admin Cognito pool."
         }
       ]
     },

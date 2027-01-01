@@ -408,18 +408,27 @@ class LambdaStack(Stack):
         secret_arn_action(review_role)
         grant_logging(review_role)
         grant_kms(review_role)
-        # The review page shows friendly submitter labels (email by default)
-        # instead of raw Cognito sub UUIDs. Read-only, scoped to the shared pool.
+        # The review page shows friendly submitter/reviewer labels (email by
+        # default) instead of raw Cognito sub UUIDs. Submitters live in the app
+        # pool; with `cognitoAdminPoolId` reviewers live in the admin pool, so
+        # the Lambda looks labels up in both pools (read-only AdminGetUser).
         review_env = {}
         if config.get("cognitoUserPoolId"):
             review_env = {
                 "COGNITO_USER_POOL_ID": config["cognitoUserPoolId"],
                 "USER_LABEL_ATTRIBUTE": config.get("userLabelAttribute", "email"),
             }
+            label_pools = [config["cognitoUserPoolId"]]
+            admin_pool = config.get("cognitoAdminPoolId")
+            if isinstance(admin_pool, str) and admin_pool.strip():
+                admin_pool = admin_pool.strip()
+                review_env["COGNITO_ADMIN_USER_POOL_ID"] = admin_pool
+                if admin_pool not in label_pools:
+                    label_pools.append(admin_pool)
             review_role.add_to_policy(iam.PolicyStatement(
                 actions=["cognito-idp:AdminGetUser"],
                 resources=[f"arn:aws:cognito-idp:{self.region}:{self.account}:"
-                           f"userpool/{config['cognitoUserPoolId']}"],
+                           f"userpool/{pool}" for pool in label_pools],
             ))
         self.review_fn = make_fn("Review", "review.handler.handler", review_role,
                                  env=review_env)

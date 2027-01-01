@@ -53,6 +53,7 @@ from stacks.features import (
     review_ui_public,
     review_ui_public_origin,
     review_ui_public_url,
+    split_admin_pool,
 )
 
 
@@ -61,6 +62,8 @@ from stacks.features import (
 CORS_REVIEW_PATHS = frozenset({
     "/api/v1/ir/manufacturers",
     "/api/v1/ir/buttons",
+    "/api/v1/ir/admin/manufacturers",
+    "/api/v1/ir/admin/buttons",
     "/api/v1/ir/submissions",
     "/api/v1/ir/submissions/bulk",
     "/api/v1/ir/submissions/{submission_id}",
@@ -166,10 +169,30 @@ class ApiStack(Stack):
             identity_source="method.request.header.Authorization",
         )
 
+        # Split-pool mode (`cognitoAdminPoolId`): reviewers live in a separate
+        # Cognito pool, so the review page's routes get their own authorizer.
+        # A REST Cognito authorizer trusts one pool, so app routes keep the
+        # app-pool authorizer and admin tokens are accepted only on the
+        # review routes and the admin-only catalog reads.
+        admin_authorizer = None
+        if split_admin_pool(config):
+            admin_authorizer = apigw.CognitoUserPoolsAuthorizer(
+                self,
+                "IrAdminAuthorizer",
+                cognito_user_pools=[
+                    cognito.UserPool.from_user_pool_id(
+                        self, "IrAdminUserPool", config["cognitoAdminPoolId"].strip()
+                    )
+                ],
+                authorizer_name=f"{prefix}-admin-authorizer",
+                identity_source="method.request.header.Authorization",
+            )
+
         v1 = self.rest_api.root.add_resource("api").add_resource("v1")
         routes = self._ir_route_tree(
             v1,
             authorizer=authorizer,
+            admin_authorizer=admin_authorizer,
             catalog_fn=catalog_fn,
             codes_fn=codes_fn,
             learn_fn=learn_fn,
@@ -186,7 +209,7 @@ class ApiStack(Stack):
             stats.add_method(
                 "GET", routes["review_integration"],
                 authorization_type=apigw.AuthorizationType.COGNITO,
-                authorizer=authorizer,
+                authorizer=admin_authorizer or authorizer,
                 authorization_scopes=[config.get("readScope", "smarthome_server/read")],
             )
             if cors_origin and stats.path in CORS_REVIEW_PATHS:
@@ -263,7 +286,7 @@ class ApiStack(Stack):
 
     def _ir_route_tree(self, v1, *, authorizer, catalog_fn, codes_fn,
                        learn_fn, review_fn, read_scope, write_scope,
-                       cors_origin=None):
+                       cors_origin=None, admin_authorizer=None):
         """Add the /api/v1/ir routes under `v1`; return the created constructs.
 
         Used for both the dedicated IR API and the platform API mirror, so the
@@ -286,6 +309,11 @@ class ApiStack(Stack):
             authorizer=authorizer,
             authorization_scopes=[write_scope],
         )
+        # Review routes use the admin-pool authorizer in split-pool mode; in
+        # single-pool mode (Digilux dev) they keep the app-pool authorizer.
+        review_authorizer = admin_authorizer or authorizer
+        review_auth_kwargs = dict(auth_kwargs, authorizer=review_authorizer)
+        review_write_kwargs = dict(write_kwargs, authorizer=review_authorizer)
         created = []
 
         def resource(parent, name):
@@ -307,6 +335,17 @@ class ApiStack(Stack):
         for name in ("manufacturers", "device-types", "models", "buttons"):
             method(resource(ir, name), "GET", catalog_integration, **auth_kwargs)
 
+        # Admin-only catalog reads for the review page (split-pool mode):
+        # the shared /manufacturers and /buttons routes belong to the app pool,
+        # so the review page calls these instead.
+        if admin_authorizer is not None:
+            admin = resource(ir, "admin")
+            admin_read_kwargs = dict(auth_kwargs, authorizer=admin_authorizer)
+            method(resource(admin, "manufacturers"), "GET", catalog_integration,
+                   **admin_read_kwargs)
+            method(resource(admin, "buttons"), "GET", catalog_integration,
+                   **admin_read_kwargs)
+
         # ── codes: retrieval for the app (GET) ────────────────────────────
         codes = resource(ir, "codes")
         codes_integration = apigw.LambdaIntegration(codes_fn, proxy=True)
@@ -317,14 +356,17 @@ class ApiStack(Stack):
         if review_fn is not None:
             review_integration = apigw.LambdaIntegration(review_fn, proxy=True)
             submissions = resource(ir, "submissions")
-            method(submissions, "GET", review_integration, **auth_kwargs)
+            method(submissions, "GET", review_integration, **review_auth_kwargs)
             submission = resource(submissions, "{submission_id}")
-            method(submission, "GET", review_integration, **auth_kwargs)
-            method(resource(submission, "approve"), "POST", review_integration, **write_kwargs)
-            method(resource(submission, "reject"), "POST", review_integration, **write_kwargs)
+            method(submission, "GET", review_integration, **review_auth_kwargs)
+            method(resource(submission, "approve"), "POST", review_integration,
+                   **review_write_kwargs)
+            method(resource(submission, "reject"), "POST", review_integration,
+                   **review_write_kwargs)
             # A static segment outranks {submission_id}, so /submissions/bulk
             # never reaches the per-submission routes.
-            method(resource(submissions, "bulk"), "POST", review_integration, **write_kwargs)
+            method(resource(submissions, "bulk"), "POST", review_integration,
+                   **review_write_kwargs)
 
         # ── app learn/download (Cognito access token) ─────────────────────
         # The Flutter app invokes both; the controller role below is retained
@@ -369,13 +411,16 @@ class ApiStack(Stack):
             authorizer_name=f"{config['namePrefix']}-platform-authorizer",
             identity_source="method.request.header.Authorization",
         )
+        # Split-pool mode: review routes belong to the admin pool's authorizer
+        # on the dedicated IR API, so they are not mirrored onto the app-pool
+        # platform API.
         routes = self._ir_route_tree(
             v1,
             authorizer=authorizer,
             catalog_fn=catalog_fn,
             codes_fn=codes_fn,
             learn_fn=learn_fn,
-            review_fn=review_fn,
+            review_fn=None if split_admin_pool(config) else review_fn,
             read_scope=config.get("readScope", "smarthome_server/read"),
             write_scope=config.get("writeScope", "smarthome_server/write"),
         )
