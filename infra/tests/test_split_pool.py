@@ -104,6 +104,10 @@ check("review page uses the admin catalog prefix in split mode",
       and "digilux" not in page_text.lower())
 
 api_tpl = json.loads((bundle_dir / "templates" / "api.json").read_text())
+api_text = (bundle_dir / "templates" / "api.json").read_text()
+check("split-pool API template exceeds CloudFormation's inline TemplateBody "
+      "limit (deploy uses TemplateURL)",
+      dp.template_body_too_large(api_text), len(api_text))
 resources = {k: v["Properties"] for k, v in api_tpl["Resources"].items()
              if v["Type"] == "AWS::ApiGateway::Resource"}
 methods = {k: v["Properties"] for k, v in api_tpl["Resources"].items()

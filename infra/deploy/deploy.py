@@ -36,9 +36,42 @@ CAPABILITIES = ["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM", "CAPABILITY_AUTO_EXPAN
 STACK_CREATE_TIMEOUT = 1800
 CHANGE_SET_TIMEOUT = 300
 INDEX_TIMEOUT = 600
+# CloudFormation CreateChangeSet accepts TemplateBody only up to 51200
+# characters; larger templates (e.g. the review API with CORS + admin routes)
+# are uploaded to the assets bucket and passed as TemplateURL instead.
+TEMPLATE_BODY_LIMIT = 51200
 # Left in the rendered review page by build_release.py; replaced with the live
 # API base (ApiBaseUrl + api/v1/ir) when the page is uploaded to S3.
 REVIEW_API_BASE_MARKER = "__IR_API_BASE__"
+
+
+def template_body_too_large(template_body: str) -> bool:
+    return len(template_body.encode("utf-8")) > TEMPLATE_BODY_LIMIT
+
+
+def template_upload_key(stack_name: str, template_body: str) -> str:
+    digest = hashlib.sha256(template_body.encode("utf-8")).hexdigest()[:16]
+    return f"cfn-templates/{stack_name}-{digest}.json"
+
+
+def upload_template_if_needed(s3_client, bucket: str, region: str,
+                              stack_name: str, template_body: str) -> str | None:
+    """Return a TemplateURL for an oversized template; None means use TemplateBody.
+
+    Oversized templates are uploaded to the assets bucket (the deploy identity
+    already has PutObject there) under a content-addressed key.
+    """
+    if not template_body_too_large(template_body):
+        return None
+    key = template_upload_key(stack_name, template_body)
+    try:
+        s3_client.put_object(Bucket=bucket, Key=key,
+                             Body=template_body.encode("utf-8"))
+    except ClientError as exc:
+        raise DeployError(
+            f"could not upload template for {stack_name} to {bucket}/{key}: "
+            f"{_error_code(exc)} {_error_message(exc)}")
+    return f"https://{bucket}.s3.{region}.amazonaws.com/{key}"
 
 
 class DeployError(RuntimeError):
@@ -308,18 +341,23 @@ def wait_for_stack(cfn_client, stack_name: str, action: str,
 
 
 def deploy_stack(cfn_client, stack_name: str, template_body: str, *,
+                 template_url: str | None = None,
                  sleep=time.sleep, timeout: int = STACK_CREATE_TIMEOUT) -> dict:
     exists = stack_exists(cfn_client, stack_name)
     change_set_name = f"ir-{uuid.uuid4().hex[:8]}-{int(time.time())}"[:60]
+    params = {
+        "StackName": stack_name,
+        "ChangeSetName": change_set_name,
+        "ChangeSetType": "UPDATE" if exists else "CREATE",
+        "Capabilities": CAPABILITIES,
+        "Description": "IR Blaster deployment",
+    }
+    if template_url:
+        params["TemplateURL"] = template_url
+    else:
+        params["TemplateBody"] = template_body
     try:
-        cfn_client.create_change_set(
-            StackName=stack_name,
-            TemplateBody=template_body,
-            ChangeSetName=change_set_name,
-            ChangeSetType="UPDATE" if exists else "CREATE",
-            Capabilities=CAPABILITIES,
-            Description="IR Blaster deployment",
-        )
+        cfn_client.create_change_set(**params)
     except ClientError as exc:
         raise DeployError(
             f"could not create change set for {stack_name}: "
@@ -567,9 +605,16 @@ def run_deploy(bundle_dir, *, mode="dry-run", config_path=None,
 
         for stack in bundle["stacks"]:
             template_body = (bundle_dir / stack["template"]).read_text()
+            template_url = upload_template_if_needed(
+                clients["s3"], bundle["assets_bucket"], config["region"],
+                stack["stack_name"], template_body)
+            if template_url:
+                log(f"template {stack['stack_name']} exceeds "
+                    f"{TEMPLATE_BODY_LIMIT} chars; uploaded as TemplateURL "
+                    f"{template_url}")
             result = deploy_stack(
                 clients["cfn"], stack["stack_name"], template_body,
-                sleep=sleep, timeout=wait_timeout)
+                template_url=template_url, sleep=sleep, timeout=wait_timeout)
             steps.append({"step": "deploy-stack", "status": "ok", **result})
             log(f"stack {result['stack']} {result['action']}"
                 + (f" ({result['status']})" if result.get("status") else ""))

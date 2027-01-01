@@ -357,8 +357,9 @@ class FakeCfn:
             raise err("ValidationError", f"Stack with id {StackName} does not exist")
         return {"Stacks": [self.stacks[StackName]]}
 
-    def create_change_set(self, StackName, TemplateBody, ChangeSetName,
-                          ChangeSetType, Capabilities, Description):
+    def create_change_set(self, StackName, ChangeSetName, ChangeSetType,
+                          Capabilities, Description, TemplateBody=None,
+                          TemplateURL=None):
         self.change_sets[ChangeSetName] = {"Status": "CREATE_COMPLETE",
                                            "stack": StackName, "type": ChangeSetType}
         return {"Id": ChangeSetName}

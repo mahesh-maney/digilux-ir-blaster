@@ -596,6 +596,58 @@ for script in ("deploy.py", "check_permissions.py"):
 check("every boto3 client method used by the deploy scripts exists",
       not bad_calls and len(scanned) >= 20, (bad_calls, sorted(scanned)))
 
+# ── oversized CloudFormation templates go through TemplateURL ────────────────
+class TemplateUrlCfn:
+    """CloudFormation double that rejects TemplateBody over the API limit."""
+
+    def __init__(self):
+        self.calls = []
+        self.created = False
+
+    def describe_stacks(self, StackName):
+        if not self.created:
+            raise err("ValidationError", f"Stack with id {StackName} does not exist")
+        return {"Stacks": [{"StackName": StackName, "StackStatus": "CREATE_COMPLETE"}]}
+
+    def create_change_set(self, **kwargs):
+        self.calls.append(kwargs)
+        if "TemplateBody" in kwargs and len(kwargs["TemplateBody"]) > 51200:
+            raise err("ValidationError",
+                      "Member must have length less than or equal to 51200")
+        return {}
+
+    def describe_change_set(self, ChangeSetName, StackName):
+        return {"Status": "CREATE_COMPLETE"}
+
+    def execute_change_set(self, ChangeSetName, StackName):
+        self.created = True
+
+
+check("template size threshold is CloudFormation's 51200",
+      not dp.template_body_too_large("x" * 51200)
+      and dp.template_body_too_large("x" * 51201))
+large = "x" * 60000
+key = dp.template_upload_key("client-ir-api", large)
+check("oversized template helper uploads to the assets bucket and returns a URL",
+      key.startswith("cfn-templates/client-ir-api-") and key.endswith(".json")
+      and dp.upload_template_if_needed(
+          FakeS3(), "client-ir-assets", "ap-south-1", "client-ir-api", "x" * 100) is None,
+      key)
+s3 = FakeS3()
+url = dp.upload_template_if_needed(
+    s3, "client-ir-assets", "ap-south-1", "client-ir-api", large)
+check("oversized template is uploaded under a content-addressed key",
+      url == f"https://client-ir-assets.s3.ap-south-1.amazonaws.com/{key}"
+      and ("client-ir-assets", key) in s3.objects
+      and s3.objects[("client-ir-assets", key)] == large.encode("utf-8"), url)
+cfn = TemplateUrlCfn()
+res = dp.deploy_stack(cfn, "client-ir-api", "", template_url=url,
+                      sleep=lambda _: None)
+check("deploy_stack sends TemplateURL and omits TemplateBody",
+      res["action"] == "created" and cfn.calls
+      and cfn.calls[0].get("TemplateURL") == url
+      and "TemplateBody" not in cfn.calls[0], cfn.calls)
+
 print(f"\n{PASS} passed, {len(FAIL)} failed")
 for f in FAIL:
     print("  FAIL:", f)
