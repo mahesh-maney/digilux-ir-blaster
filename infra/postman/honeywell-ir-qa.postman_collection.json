@@ -1,0 +1,3896 @@
+{
+  "info": {
+    "name": "Honeywell IR QA",
+    "description": "Honeywell IR QA \u2014 API regression collection.\n\n**Import**: this collection + `honeywell-ir-qa.postman_environment.json`.\n\n- **Environment (one time)**: fill `appCognitoClientId` + `appTokenEndpoint` (QA app-pool OAuth client/token URL), `reviewerCognitoClientId` + `reviewerTokenEndpoint` (QA reviewer/admin-pool OAuth client/token URL), and `refreshToken` / `reviewerRefreshToken` (Cognito refresh tokens for an app user and for a reviewer in the `admin` group). The collection refreshes access tokens automatically.\n- **baseUrl** is the dedicated IR API; review routes are only on the dedicated API.\n- **Run order**: folders 1 -> 8. Models are fresh per run and the manufacturer is created by the first learn, so the collection can be re-run on a clean or populated account.\n- Response envelope: `{success, code, message, data}`; errors carry the DGIR code.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. App: learn",
+      "item": [
+        {
+          "name": "Check manufacturer list (optional on a clean account)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?device_type=101",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "101"
+                }
+              ]
+            },
+            "description": "Lists manufacturers for TV when the account already has data; a clean account starts empty \u2014 learn creates the manufacturer from the `manufacturer` variable (name)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const want = (pm.variables.get('manufacturer') || '').toUpperCase();",
+                  "const list = (pm.response.json().data || {}).manufacturers || [];",
+                  "const found = list.find(m => (m.name || '').toUpperCase() === want);",
+                  "if (found && found.id !== null && found.id !== undefined) {",
+                  "    pm.collectionVariables.set('manufacturerId', String(found.id));",
+                  "}",
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('manufacturers is a list', () => pm.expect(list).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learn a code  [new key]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "POST /api/v1/ir/codes/learn (app, Cognito access token). The pre-request script mints a fresh Idempotency-Key.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));",
+                  "// New model per run so a re-run does not hit an already-approved master (208).",
+                  "const genModel = 'IR-POSTMAN-' + Date.now();",
+                  "if (pm.environment && pm.environment.name) { pm.environment.set('modelNumber', genModel); }",
+                  "else { pm.collectionVariables.set('modelNumber', genModel); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted for review (202)', () => pm.response.to.have.status(202));",
+                  "pm.test('recorded as a submission', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.action).to.eql('SUBMITTED');",
+                  "    pm.expect(d.review_status).to.eql('PENDING');",
+                  "    pm.collectionVariables.set('submissionId', d.submission_id);",
+                  "});",
+                  "pm.test('returns canonical name and integer SA button_id, no legacy_code', () => {\n    const d = pm.response.json().data;\n    pm.expect(d.button_name).to.eql('TV_POWER');\n    pm.expect(d.button_id).to.eql(35);\n    pm.expect(d).to.not.have.property('legacy_code');\n});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay same Idempotency-Key  [idempotent]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "A retry after a timeout must never write twice.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reuse the key minted by \"Learn a code  [new key]\" so this call is a replay.",
+                  "const prior = pm.collectionVariables.get('idemKey:Learn a code  [new key]');",
+                  "pm.variables.set('idemKey', prior || 'no-prior-key');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('replay returns the stored outcome', () => pm.response.to.have.status(202));",
+                  "pm.test('message mentions replay', () =>",
+                  "    pm.expect(pm.response.json().message.toLowerCase()).to.include('replay'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Different code for the same button (another user)  [202, own submission]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Nothing is rejected at learn time: the different code waits for a reviewer next to the first one.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"AABBCCDD\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted for review (202)', () => pm.response.to.have.status(202));",
+                  "pm.test('a separate submission, waiting for review', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.review_status).to.eql('PENDING');",
+                  "    pm.expect(d.submission_id).to.not.eql(pm.collectionVariables.get('submissionId'));",
+                  "    pm.collectionVariables.set('otherSubmissionId', d.submission_id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Key reuse, different payload  [expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 39,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reuse the key minted by \"Learn a code  [new key]\" so this call is a replay.",
+                  "const prior = pm.collectionVariables.get('idemKey:Learn a code  [new key]');",
+                  "pm.variables.set('idemKey', prior || 'no-prior-key');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('reuse refused', () => pm.response.to.have.status(409));",
+                  "pm.test('idempotency conflict code', () =>",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR208'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown device type  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "TV1 is not a device type (AC, TV, AMPLIFIER, PROJECTOR, FAN, DTH; endpoint codes 100-105). Button names are not refused any more: an unknown one goes to review (folder 7).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 999,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('unknown device type refused (400)', () => pm.response.to.have.status(400));",
+                  "pm.test('names the device_type field', () =>",
+                  "    pm.expect(pm.response.json().details.field).to.eql('device_type'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Opaque code string  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": \"E0E040BF\",\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('non-object button_code refused with 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing Idempotency-Key  [accepted]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('learn without Idempotency-Key is accepted', () => pm.expect(pm.response.code).to.be.oneOf([202, 208]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Reviewer: approve or reject",
+      "description": "Learned codes wait here until a reviewer decides. Only users in the Cognito group `admin` may call these routes; anyone else gets 403 REVIEWER_NOT_AUTHORIZED. Approve writes the code to the master table; until then download and the catalog do not show it.",
+      "item": [
+        {
+          "name": "List pending submissions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions?status=PENDING&limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions?status=PENDING&limit=100"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const first = pm.response.json().data;",
+                  "pm.test('list is PENDING submissions', () => {",
+                  "    pm.expect(first.status).to.eql('PENDING');",
+                  "    pm.expect(first.submissions.every(s => s.review_status === 'PENDING')).to.eql(true);",
+                  "});",
+                  "pm.test('the different code is waiting', (done) => {",
+                  "    const want = pm.collectionVariables.get('otherSubmissionId');",
+                  "    const seen = first.submissions.map(s => s.submission_id);",
+                  "    let token = first.next_token;",
+                  "    const step = () => {",
+                  "        if (seen.includes(want)) { done(); return; }",
+                  "        if (!token) {",
+                  "            pm.test('other submission found in PENDING list', () => pm.expect(seen).to.include(want));",
+                  "            done();",
+                  "            return;",
+                  "        }",
+                  "        pm.sendRequest({",
+                  "            url: pm.variables.get('baseUrl') + '/api/v1/ir/submissions?status=PENDING&limit=100&next_token=' + encodeURIComponent(token),",
+                  "            header: { Authorization: pm.variables.get('reviewerAccessToken') }",
+                  "        }, (err, res) => {",
+                  "            if (err || res.code !== 200) { pm.expect.fail('list page failed'); done(); return; }",
+                  "            const d = res.json().data;",
+                  "            d.submissions.forEach(s => seen.push(s.submission_id));",
+                  "            token = d.next_token;",
+                  "            step();",
+                  "        });",
+                  "    };",
+                  "    step();",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submission detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('shows the code and how it compares to the master', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.button_code).to.be.an('object');",
+                  "    pm.expect(d.master_comparison).to.be.oneOf(",
+                  "        ['NO_MASTER', 'SAME_AS_MASTER', 'DIFFERS_FROM_MASTER']);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve the learned code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{submissionId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{submissionId}}",
+                "approve"
+              ]
+            },
+            "description": "Approve copies the code into the master table and the catalog.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"verified with the remote\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// 409 on a re-run: the same code was approved by an earlier run.",
+                  "pm.test('approved, or already approved earlier', () =>",
+                  "    pm.expect([200, 409]).to.include(pm.response.code));",
+                  "pm.test('written to the master table', () => {",
+                  "    const b = pm.response.json();",
+                  "    if (pm.response.code === 200) {",
+                  "        pm.expect(b.data.review_status).to.eql('APPROVED');",
+                  "        pm.expect(b.data.master_action).to.be.oneOf(['INSERTED', 'ALREADY_MASTER']);",
+                  "    } else {",
+                  "        pm.expect(b.code).to.eql('DGIR203');",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve a different code over the master  [expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}",
+                "approve"
+              ]
+            },
+            "description": "Replacing a master needs \"replace_master\": true. Without it the reviewer sees both codes and decides.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('refused with 409', () => pm.response.to.have.status(409));",
+                  "pm.test('MASTER_CODE_EXISTS, with both codes', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e.code).to.eql('DGIR204');",
+                  "    pm.expect(e.details.master_code).to.be.an('object');",
+                  "    pm.expect(e.details.submitted_code).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject without a reason  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}",
+                "reject"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('reason required', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject the different code",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{otherSubmissionId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{otherSubmissionId}}",
+                "reject"
+              ]
+            },
+            "description": "The master is untouched. Learning the same code again puts it back in the queue.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"wrong button captured\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('rejected', () =>",
+                  "    pm.expect(pm.response.json().data.review_status).to.eql('REJECTED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown submission  [expect 404]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/00000000000000000000000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "00000000000000000000000000000000"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('not found', () => pm.response.to.have.status(404));",
+                  "pm.test('DGIR202', () =>",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR202'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2b. Reviewer: bulk review and stats",
+      "item": [
+        {
+          "name": "Learn for bulk approve [202]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{bulkModel}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"PSAT32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0C03E\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted for review (202)', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('bulkSid1', pm.response.json().data.submission_id);"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('bulkModel', 'IR-BULK-' + Date.now());"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learn for bulk reject [202]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{bulkModel}}\",\n  \"button_id\": 39,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"PSAT32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0D02F\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted for review (202)', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('bulkSid2', pm.response.json().data.submission_id);"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('bulkModel', 'IR-BULK-' + Date.now());"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bulk approve [200]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/bulk",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "bulk"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"approve\",\n  \"submission_ids\": [\n    \"{{bulkSid1}}\"\n  ],\n  \"note\": \"PSAT bulk approve\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('bulk approve applied', () => { pm.expect(d.action).to.eql('approve'); pm.expect(d.requested).to.eql(1); pm.expect(d.succeeded).to.eql(1); pm.expect(d.results[0].ok).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bulk reject [200]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/bulk",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "bulk"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"reject\",\n  \"submission_ids\": [\n    \"{{bulkSid2}}\"\n  ],\n  \"reason\": \"PSAT bulk reject\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('bulk reject applied', () => { pm.expect(d.action).to.eql('reject'); pm.expect(d.requested).to.eql(1); pm.expect(d.succeeded).to.eql(1); pm.expect(d.results[0].ok).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Review dashboard stats [200]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/stats?view=overview&range=7d",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "stats"
+              ],
+              "query": [
+                {
+                  "key": "view",
+                  "value": "overview"
+                },
+                {
+                  "key": "range",
+                  "value": "7d"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('aggregates returned', () => pm.expect(pm.response.json().data).to.be.an('object'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. App: download",
+      "item": [
+        {
+          "name": "Resolve manufacturer id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?device_type=101",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "101"
+                }
+              ]
+            },
+            "description": "The catalog reads take integer ids; capture this manufacturer's id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const want = (pm.variables.get('manufacturer') || '').toUpperCase();",
+                  "const list = (pm.response.json().data || {}).manufacturers || [];",
+                  "const found = list.find(m => (m.name || '').toUpperCase() === want);",
+                  "if (found && found.id !== null && found.id !== undefined) {",
+                  "    pm.collectionVariables.set('manufacturerId', String(found.id));",
+                  "}",
+                  "pm.test('manufacturer id resolved', () => pm.expect(found && found.id != null).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download a model",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "POST /api/v1/ir/codes/download (app, Cognito access token). Plain JSON over HTTPS.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('codes returned', () => pm.expect(pm.response.json().data.codes).to.be.an('array'));",
+                  "pm.test('counts reported', () => pm.expect(pm.response.json().data.total_codes).to.be.a('number'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download after a cursor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "after_button_id returns only codes after that integer button_id (resume a download).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{modelNumber}}\",\n  \"after_button_id\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('cursor accepted', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown model  [200, empty]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"X1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('empty success', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.total_codes).to.eql(0);",
+                  "    pm.expect(d.codes).to.eql([]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. App: catalog (Cognito, signed-in user)",
+      "item": [
+        {
+          "name": "List manufacturers",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ]
+            },
+            "description": "Any signed-in user may read; only approved codes are listed. No Cognito group is needed to read (reviewing needs admin)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "    pm.test('returns {name, id} objects', () => {",
+                  "        const m = pm.response.json().data.manufacturers;",
+                  "        pm.expect(m).to.be.an('array');",
+                  "        m.forEach(x => {",
+                  "            pm.expect(x.name).to.be.a('string');",
+                  "            pm.expect(x.id).to.be.a('number');",
+                  "        });",
+                  "    });",
+                  "pm.test('plain JSON envelope', () =>",
+                  "    pm.expect(pm.response.json().format).to.be.undefined);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List manufacturers for a device type",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?device_type=101",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "101",
+                  "description": null
+                }
+              ]
+            },
+            "description": "For an app that asks for the device type first: only manufacturers with codes for that device type."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('filtered by device type', () =>",
+                  "    pm.expect(pm.response.json().data.device_type).to.eql(pm.variables.get('deviceType').toUpperCase()));",
+                  "    pm.test('returns {name, id} objects', () => {",
+                  "        const m = pm.response.json().data.manufacturers;",
+                  "        pm.expect(m).to.be.an('array');",
+                  "        m.forEach(x => {",
+                  "            pm.expect(x.name).to.be.a('string');",
+                  "            pm.expect(x.id).to.be.a('number');",
+                  "        });",
+                  "    });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const want = (pm.variables.get('manufacturer') || '').toUpperCase();",
+                  "const list = (pm.response.json().data || {}).manufacturers || [];",
+                  "const found = list.find(m => (m.name || '').toUpperCase() === want);",
+                  "if (found && found.id !== null && found.id !== undefined) {",
+                  "    pm.collectionVariables.set('manufacturerId', String(found.id));",
+                  "}",
+                  "pm.test('manufacturer id resolved', () => pm.expect(found && found.id != null).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List device types",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/device-types?manufacturer={{manufacturerId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "device-types"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturerId}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('device types are {id, name} objects', () => {",
+                  "    const types = pm.response.json().data.device_types;",
+                  "    types.forEach(t => {",
+                  "        pm.expect(t.name).to.be.a('string');",
+                  "        pm.expect(t.id === null || typeof t.id === 'number').to.eql(true);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List all device types (no filter)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/device-types",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "device-types"
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('the six firmware endpoint types, no next page', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.next_token).to.eql(null);",
+                  "    pm.expect(d.device_types).to.eql([",
+                  "        {id: 100, name: 'AC'}, {id: 102, name: 'AMPLIFIER'}, {id: 105, name: 'DTH'}, {id: 104, name: 'FAN'},",
+                  "        {id: 103, name: 'PROJECTOR'}, {id: 101, name: 'TV'}]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "All device types (page 1 of 2)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/device-types?limit=4",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "device-types"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "4",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('first page of four', () => pm.expect(d.device_types).to.eql([",
+                  "    {id: 100, name: 'AC'}, {id: 102, name: 'AMPLIFIER'}, {id: 105, name: 'DTH'}, {id: 104, name: 'FAN'}]));",
+                  "",
+                  "pm.test('a next token is issued', () => pm.expect(d.next_token).to.be.a('string'));",
+                  "pm.collectionVariables.set('dtNextToken', d.next_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "All device types (page 2 of 2)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/device-types?limit=4&next_token={{dtNextToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "device-types"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "4",
+                  "description": null
+                },
+                {
+                  "key": "next_token",
+                  "value": "{{dtNextToken}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('second page completes the list', () => pm.expect(d.device_types).to.eql([{id: 103, name: 'PROJECTOR'}, {id: 101, name: 'TV'}]));",
+                  "pm.test('no more pages', () => pm.expect(d.next_token).to.eql(null));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List models",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturerId}}&device_type=101",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "models"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturerId}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "101",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('has models', () => pm.expect(pm.response.json().data.models).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List buttons (dictionary)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=101&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "101",
+                  "description": null
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('has buttons', () => pm.expect(pm.response.json().data.buttons).to.be.an('array'));",
+                  "pm.test('versioned dictionary', () => pm.expect(pm.response.json().data.dictionary_version).to.be.a('number'));",
+                  "pm.test('captures a next token for paging', () => {",
+                  "    const t = pm.response.json().data.next_token;",
+                  "    if (t) { pm.collectionVariables.set('nextToken', t); }",
+                  "});",
+                  "pm.test('buttons carry only button_name and button_id', () => {",
+                  "    const keys = pm.response.json().data.buttons.map(b => Object.keys(b).sort().join(','));",
+                  "    pm.expect(keys.every(k => k === 'button_id,button_name')).to.eql(true);",
+                  "});",
+                  "pm.test('button_id values are integers from the final mapping', () => {\n    const buttons = pm.response.json().data.buttons;\n    pm.expect(buttons.length).to.be.above(0);\n    buttons.forEach(b => pm.expect(b.button_id).to.be.a('number'));\n});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Next page (token)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=101&limit=10&next_token={{nextToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "101",
+                  "description": null
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": null
+                },
+                {
+                  "key": "next_token",
+                  "value": "{{nextToken}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "Uses the next_token captured by the previous request."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));",
+                  "pm.test('paged response', () => pm.expect(pm.response.json().data.buttons).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get codes for a model",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{modelNumber}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturerId}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "101",
+                  "description": null
+                },
+                {
+                  "key": "model_number",
+                  "value": "{{modelNumber}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "The app reads codes with GET. Bulk download is POST /codes/download (app, Cognito access token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200, or 404 when nothing has been learned yet', () =>",
+                  "    pm.expect([200, 404]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Security and errors",
+      "item": [
+        {
+          "name": "App user lists submissions  [200 view-only, or 403 if not listed]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions"
+              ]
+            },
+            "description": "The `username` login must NOT be in the admin group."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('view-only listed viewer (200) or non-reviewer (403)', () => {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200, 403]);",
+                  "    if (pm.response.code === 403) {",
+                  "        pm.expect(pm.response.json().code).to.eql('DGIR102');",
+                  "    } else {",
+                  "        pm.expect(pm.response.json().data).to.have.property('submissions');",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "No token  [expect 401]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('API Gateway refuses', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App user learns without device_id  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Learn needs an AWS signature; a Cognito token is refused by API Gateway before any code runs.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{modelNumber}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E040BF\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mint a unique Idempotency-Key for THIS request. Stored under a per-request",
+                  "// variable so the replay test can deliberately reuse it.",
+                  "const name = pm.info.requestName || 'req';",
+                  "const varName = 'idemKey:' + name;",
+                  "if (!pm.collectionVariables.get(varName)) {",
+                  "    pm.collectionVariables.set(varName,",
+                  "        'pm-' + Date.now() + '-' + Math.floor(Math.random() * 1e6));",
+                  "}",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get(varName));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('device_id is required', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App user may bulk-download  [200]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{modelNumber}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('download allowed', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing required field  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/models?manufacturer={{manufacturerId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "models"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturerId}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('missing device_type refused', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported device type  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=106",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "106",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('unsupported category refused', () => pm.response.to.have.status(400));",
+                  "pm.test('says the device type is not found', () => {",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.code).to.eql('DGIR006');",
+                  "    pm.expect(b.message).to.eql('This device type is not found');",
+                  "    pm.expect(b.details || {}).to.not.have.property('supported');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bad pagination token  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/manufacturers?next_token=v1.k1.garbage.sig",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "manufacturers"
+              ],
+              "query": [
+                {
+                  "key": "next_token",
+                  "value": "v1.k1.garbage.sig",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('token rejected', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Limit above maximum  [expect 400]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/buttons?device_type=101&limit=999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "buttons"
+              ],
+              "query": [
+                {
+                  "key": "device_type",
+                  "value": "101",
+                  "description": null
+                },
+                {
+                  "key": "limit",
+                  "value": "999",
+                  "description": null
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('limit bounds enforced', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Namespaces (learn and approve tags)",
+      "description": "Code namespaces: GENERAL by default, a custom tag from learn, overridden by approve. Run the folder in order (Run folder). Each run uses a new test model under {{manufacturer}}/{{deviceType}}.",
+      "item": [
+        {
+          "name": "Learn, tagged acme  [202, ACME]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Learn with \"namespace\": \"acme\". The tag is stored upper-case. The first request of this folder picks a new test model ({{nsModel}}) so the folder can be run again and again.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"acme\",\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// New model per run: every learn below starts from a clean slate.",
+                  "pm.collectionVariables.set('nsModel', 'IR-NS-' + Date.now());",
+                  "// A fresh Idempotency-Key every run (kept for the 409 check below).",
+                  "const k = 'pm-ns-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.collectionVariables.set('nsKey:' + pm.info.requestName, k);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
+                  "pm.test('tagged ACME', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.namespace).to.eql('ACME');",
+                  "    pm.collectionVariables.set('nsSid1', d.submission_id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learn, no tag  [202, GENERAL]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "No namespace in the body: the code is GENERAL.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 39,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E09966\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh Idempotency-Key every run (kept for the 409 check below).",
+                  "const k = 'pm-ns-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.collectionVariables.set('nsKey:' + pm.info.requestName, k);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
+                  "pm.test('defaults to GENERAL', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.namespace).to.eql('GENERAL');",
+                  "    pm.collectionVariables.set('nsSid2', d.submission_id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learn, no tag  [202, GENERAL]  (second button)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Another untagged code; it is approved without a tag and stays GENERAL.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 37,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0E01F\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh Idempotency-Key every run (kept for the 409 check below).",
+                  "const k = 'pm-ns-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.collectionVariables.set('nsKey:' + pm.info.requestName, k);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
+                  "pm.test('defaults to GENERAL', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.namespace).to.eql('GENERAL');",
+                  "    pm.collectionVariables.set('nsSid3', d.submission_id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submission detail shows the tag  [ACME]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{nsSid1}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{nsSid1}}"
+              ]
+            },
+            "description": "The reviewer sees the learned tag before approving."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('shows namespace ACME', () => pm.expect(pm.response.json().data.namespace).to.eql('ACME'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve, no tag  [keeps ACME]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{nsSid1}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{nsSid1}}",
+                "approve"
+              ]
+            },
+            "description": "Approve without a namespace: the master gets the learned tag.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"namespace test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('approved (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('master tagged ACME', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.review_status).to.eql('APPROVED');",
+                  "    pm.expect(d.master_action).to.eql('INSERTED');",
+                  "    pm.expect(d.namespace).to.eql('ACME');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve with \"beta\"  [reviewer re-tags: BETA]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{nsSid2}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{nsSid2}}",
+                "approve"
+              ]
+            },
+            "description": "The approve body's namespace overrides the learned one (GENERAL here).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"namespace test\",\n  \"namespace\": \"beta\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('approved (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('master tagged BETA', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.review_status).to.eql('APPROVED');",
+                  "    pm.expect(d.master_action).to.eql('INSERTED');",
+                  "    pm.expect(d.namespace).to.eql('BETA');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve, no tag  [stays GENERAL]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{nsSid3}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{nsSid3}}",
+                "approve"
+              ]
+            },
+            "description": "Untagged learn, untagged approve: GENERAL.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"namespace test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('approved (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('master tagged GENERAL', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.review_status).to.eql('APPROVED');",
+                  "    pm.expect(d.master_action).to.eql('INSERTED');",
+                  "    pm.expect(d.namespace).to.eql('GENERAL');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App: get codes  [ACME / BETA / GENERAL]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{nsModel}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturerId}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "101",
+                  "description": null
+                },
+                {
+                  "key": "model_number",
+                  "value": "{{nsModel}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "The app sees every code with its namespace. Namespaces don't restrict reads yet."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('each code carries its namespace', () => {",
+                  "    const got = {};",
+                  "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.namespace; });",
+                  "    pm.expect(got).to.eql({TV_POWER: 'ACME', TV_SOURCE: 'BETA', TV_VOLUME_UP: 'GENERAL'});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App: download  [ACME / BETA / GENERAL]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/download",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "download"
+              ]
+            },
+            "description": "The download response returns the same tags.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturerId}}\",\n  \"device_type\": \"101\",\n  \"model_number\": \"{{nsModel}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('each code carries its namespace', () => {",
+                  "    const got = {};",
+                  "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.namespace; });",
+                  "    pm.expect(got).to.eql({TV_POWER: 'ACME', TV_SOURCE: 'BETA', TV_VOLUME_UP: 'GENERAL'});",
+                  "});",
+                  "pm.test('download codes expose integer button_id and no legacy_code', () => {\n    const codes = pm.response.json().data.codes;\n    codes.forEach(c => { pm.expect(c).to.have.property('button_id'); pm.expect(c).to.not.have.property('legacy_code'); });\n});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App: codes learned before namespaces  [GENERAL]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{modelNumber}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturerId}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "101",
+                  "description": null
+                },
+                {
+                  "key": "model_number",
+                  "value": "{{modelNumber}}",
+                  "description": null
+                }
+              ]
+            },
+            "description": "Codes stored before this feature have no tag and read as GENERAL."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('every code is GENERAL', () => {",
+                  "    const codes = pm.response.json().data.codes;",
+                  "    pm.expect(codes.length).to.be.above(0);",
+                  "    codes.forEach(c => pm.expect(c.namespace).to.eql('GENERAL'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learn with an invalid tag  [expect 400]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Tags are 1-64 characters of A-Z, 0-9, '_' or '-'.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"has space\",\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh Idempotency-Key every run (kept for the 409 check below).",
+                  "const k = 'pm-ns-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.collectionVariables.set('nsKey:' + pm.info.requestName, k);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('points at the namespace field', () =>",
+                  "    pm.expect(pm.response.json().details.field).to.eql('namespace'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same Idempotency-Key, other tag  [expect 409]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Same key and body as 'Learn, tagged acme' but tagged OTHER: a different request, so it is refused instead of replayed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{nsModel}}\",\n  \"button_id\": 35,\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A05F\"\n  },\n  \"namespace\": \"other\",\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Reuse the key of 'Learn, tagged acme  [202, ACME]' on purpose.",
+                  "pm.variables.set('idemKey', pm.collectionVariables.get('nsKey:Learn, tagged acme  [202, ACME]') || 'no-prior-key');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409, not a replay', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Learned buttons (mapped dictionary only)",
+      "description": "The 232-button mapping is fixed and bundled in the Lambda code. Learn accepts mapped button_id or button_name only; unmapped names are rejected (DGIR003/INVALID_BUTTON_ID). Reviewers may correct a submission to another mapped button; no new buttons or aliases are created.",
+      "item": [
+        {
+          "name": "Learn an unmapped button_name \"pwr btn\"  [422]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "Unmapped button names are rejected: DGIR003 INVALID_BUTTON_ID (422).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}\",\n  \"button_name\": \"pwr btn\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0A15E\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// New model per run.",
+                  "pm.collectionVariables.set('btnModel', 'IR-BTN-' + Date.now());",
+                  "const k = 'pm-btn-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('422 INVALID_BUTTON_ID', () => {",
+                  "    pm.response.to.have.status(422);",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR003');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Learn mapped button_name TV_SOURCE on a fresh model  [202]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes/learn",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes",
+                "learn"
+              ]
+            },
+            "description": "A mapped button_name is accepted and resolves to integer button_id 39.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"{{manufacturer}}\",\n  \"device_type\": 101,\n  \"model_number\": \"{{btnModel}}-2\",\n  \"button_name\": \"TV_SOURCE\",\n  \"button_code\": {\n    \"format\": \"DECODED\",\n    \"protocol\": \"SAMSUNG32\",\n    \"frequency_hz\": 38000,\n    \"bit_length\": 32,\n    \"data\": \"E0E0B24D\"\n  },\n  \"device_id\": \"{{deviceId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "const k = 'pm-btn-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);",
+                  "pm.variables.set('idemKey', k);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('accepted (202)', () => pm.response.to.have.status(202));",
+                  "pm.test('button_name TV_SOURCE with button_id 39', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.button_name).to.eql('TV_SOURCE');",
+                  "    pm.expect(d.button_id).to.eql(39);",
+                  "    pm.collectionVariables.set('btnSid2', d.submission_id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Correct to an unmapped button_name  [422]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{btnSid2}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{btnSid2}}",
+                "approve"
+              ]
+            },
+            "description": "Correction must be one of the 232 mapped buttons.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"button_name\": \"NOT_A_MAPPED_BUTTON\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('422 INVALID_BUTTON_ID', () => {",
+                  "    pm.response.to.have.status(422);",
+                  "    pm.expect(pm.response.json().code).to.eql('DGIR003');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve, corrected to TV_POWER  [200]",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{reviewerAccessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/submissions/{{btnSid2}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "submissions",
+                "{{btnSid2}}",
+                "approve"
+              ]
+            },
+            "description": "Correct TV_SOURCE -> mapped TV_POWER (button_id 35): CORRECTED; no aliases or new buttons.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"button test\",\n  \"button_name\": \"TV_POWER\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('approved (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('saved as mapped TV_POWER with integer button_id 35', () => {",
+                  "    const d = pm.response.json().data;",
+                  "    pm.expect(d.button_name).to.eql('TV_POWER');",
+                  "    pm.expect(d.button_id).to.eql(35);",
+                  "    pm.expect(d.button_decision).to.eql('CORRECTED');",
+                  "    pm.expect(d.master_action).to.eql('INSERTED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "App: get codes  [TV_POWER 35]",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text",
+                "disabled": false
+              },
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "type": "text",
+                "disabled": false
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ir/codes?manufacturer={{manufacturerId}}&device_type=101&model_number={{btnModel}}-2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ir",
+                "codes"
+              ],
+              "query": [
+                {
+                  "key": "manufacturer",
+                  "value": "{{manufacturerId}}",
+                  "description": null
+                },
+                {
+                  "key": "device_type",
+                  "value": "101",
+                  "description": null
+                },
+                {
+                  "key": "model_number",
+                  "value": "{{btnModel}}-2",
+                  "description": null
+                }
+              ]
+            },
+            "description": "The corrected code is served under TV_POWER with integer button_id 35."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('codes map to TV_POWER with button_id 35', () => {",
+                  "    const got = {};",
+                  "    pm.response.json().data.codes.forEach(c => { got[c.button_name] = c.button_id; });",
+                  "    pm.expect(got).to.eql({TV_POWER: 35});",
+                  "});",
+                  "pm.test('codes expose button_id and no legacy_code', () => {",
+                  "    const codes = pm.response.json().data.codes;",
+                  "    codes.forEach(c => { pm.expect(c).to.have.property('button_id'); pm.expect(c).to.not.have.property('legacy_code'); });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Automatic authentication for every request in this collection.",
+          "//   app requests (Authorization: {{accessToken}})          -> app-pool access token,",
+          "//       refreshed with appCognitoClientId + appTokenEndpoint from refreshToken.",
+          "//   reviewer requests (Authorization: {{reviewerAccessToken}}) -> admin-pool access token,",
+          "//       refreshed with reviewerCognitoClientId + reviewerTokenEndpoint from reviewerRefreshToken.",
+          "// The API validates Cognito ACCESS tokens (custom scopes), not ID tokens.",
+          "const get = (k) => pm.variables.get(k);",
+          "const store = (k, v) => {",
+          "    if (pm.environment && pm.environment.name) { pm.environment.set(k, v); }",
+          "    else { pm.collectionVariables.set(k, v); }",
+          "};",
+          "const SKEW_MS = 2 * 60 * 1000;",
+          "",
+          "function jwtExpiryMs(token) {",
+          "    try {",
+          "        let part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+          "        while (part.length % 4) { part += '='; }",
+          "        return JSON.parse(atob(part)).exp * 1000;",
+          "    } catch (e) { return 0; }",
+          "}",
+          "",
+          "const authHeader = pm.request.headers.get('Authorization') || '';",
+          "const login = authHeader.indexOf('reviewerAccessToken') >= 0",
+          "    ? { token: 'reviewerAccessToken', refresh: 'reviewerRefreshToken', who: 'reviewer',",
+          "        endpoint: get('reviewerTokenEndpoint'), clientId: get('reviewerCognitoClientId') }",
+          "    : authHeader.indexOf('accessToken') >= 0",
+          "        ? { token: 'accessToken', refresh: 'refreshToken', who: 'app',",
+          "            endpoint: get('appTokenEndpoint'), clientId: get('appCognitoClientId') } : null;",
+          "",
+          "if (login) {",
+          "    const token = get(login.token);",
+          "    if (!token || jwtExpiryMs(token) - Date.now() < SKEW_MS) {",
+          "        const refresh = get(login.refresh);",
+          "        if (!refresh) {",
+          "            throw new Error('This request needs the ' + login.who + ' login: set '",
+          "                + login.refresh + ' in the environment (and the ' + login.who",
+          "                + ' token endpoint / client id).');",
+          "        }",
+          "        if (!login.endpoint || !login.clientId) {",
+          "            throw new Error('Missing ' + login.who + ' token endpoint or client id in the environment.');",
+          "        }",
+          "        pm.sendRequest({",
+          "            url: login.endpoint,",
+          "            method: 'POST',",
+          "            header: { 'Content-Type': 'application/x-www-form-urlencoded' },",
+          "            body: { mode: 'raw', raw: 'grant_type=refresh_token&client_id='",
+          "                + encodeURIComponent(login.clientId)",
+          "                + '&refresh_token=' + encodeURIComponent(refresh) }",
+          "        }, (err, res) => {",
+          "            const r = !err && res.code === 200 && res.json();",
+          "            if (r && r.access_token) {",
+          "                store(login.token, r.access_token);",
+          "                if (r.refresh_token) { store(login.refresh, r.refresh_token); }",
+          "                console.log('refreshed ' + login.who + ' access token');",
+          "            } else {",
+          "                console.error('Token refresh failed (' + (err || res.code) + ') for ' + login.who",
+          "                    + ' \u2014 refresh token expired? Set a fresh ' + login.refresh + '.');",
+          "            }",
+          "        });",
+          "    }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://pisdmzodv0.execute-api.us-east-1.amazonaws.com/api"
+    },
+    {
+      "key": "region",
+      "value": "us-east-1"
+    },
+    {
+      "key": "appCognitoClientId",
+      "value": ""
+    },
+    {
+      "key": "appTokenEndpoint",
+      "value": "https://auth.nucleusqa.honeywell.com/oauth2/token"
+    },
+    {
+      "key": "reviewerCognitoClientId",
+      "value": "8u8p4sor4e9h6jnfko66rvkoq"
+    },
+    {
+      "key": "reviewerTokenEndpoint",
+      "value": ""
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "refreshToken",
+      "value": ""
+    },
+    {
+      "key": "reviewerAccessToken",
+      "value": ""
+    },
+    {
+      "key": "reviewerRefreshToken",
+      "value": ""
+    },
+    {
+      "key": "manufacturer",
+      "value": "PSATQA"
+    },
+    {
+      "key": "deviceType",
+      "value": "TV"
+    },
+    {
+      "key": "modelNumber",
+      "value": "IR-PSAT-1"
+    },
+    {
+      "key": "nsModel",
+      "value": ""
+    },
+    {
+      "key": "nsSid1",
+      "value": ""
+    },
+    {
+      "key": "nsSid2",
+      "value": ""
+    },
+    {
+      "key": "nsSid3",
+      "value": ""
+    },
+    {
+      "key": "btnModel",
+      "value": ""
+    },
+    {
+      "key": "btnSid1",
+      "value": ""
+    },
+    {
+      "key": "btnSid2",
+      "value": ""
+    },
+    {
+      "key": "btnSid3",
+      "value": ""
+    },
+    {
+      "key": "bulkModel",
+      "value": ""
+    },
+    {
+      "key": "bulkSid1",
+      "value": ""
+    },
+    {
+      "key": "bulkSid2",
+      "value": ""
+    },
+    {
+      "key": "dtNextToken",
+      "value": ""
+    },
+    {
+      "key": "deviceId",
+      "value": "psat-qa-device"
+    },
+    {
+      "key": "manufacturerId",
+      "value": ""
+    },
+    {
+      "key": "btnName3",
+      "value": ""
+    },
+    {
+      "key": "btnIsNew1",
+      "value": ""
+    },
+    {
+      "key": "nextToken",
+      "value": ""
+    }
+  ]
+}
